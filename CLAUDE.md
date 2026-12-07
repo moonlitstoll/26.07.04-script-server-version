@@ -382,6 +382,8 @@ Space: 재생/일시정지, Enter: 구간 반복, B: 분석 토글, ←/→: 문
 
 **묶음 반복 중 이전·다음은 두 가지 (2026-12-07 사용자 결정)**: 짧게(화면 ⏮⏭ 톡, ←/→) = 묶음은 그대로 두고 그 안에서 한 문장씩, 끝에서는 묶음 안에서 돈다(`useAudioPlayer#stepInLoopGroup` — 앵커를 안 옮긴다. `jumpToSentence`를 쓰면 그 문장부터 새 묶음이 된다). 길게(화면 ⏮⏭ 0.4초 꾹 `useHoldButton`, Shift+←/→, 잠금화면 버튼) = 이전·다음 묶음(`goPrevGroup`/`goNextGroup`). 묶음 반복이 아니면 전부 한 문장씩.
 
+**묶음 반복 중 문장을 누르면 (2026-12-08 사용자 결정)**: 누른 문장이 지금 묶음 안이면 묶음은 그대로 두고 그 문장으로만 간다, 묶음 밖이면 그 문장부터 새 묶음(`useAudioPlayer#tapSentence`, 판정 `loopGroups.js#isInsideLoopGroup`). 카드의 원문·번역 칸·시각 표시·가리기 번역 단서 네 자리 모두 같다(App이 `TranscriptItem`의 `jumpToSentence` 자리에 `tapSentence`를 넘긴다). ⏮⏭·키보드·'그 문장 보기'는 `jumpToSentence` 그대로.
+
 **단축키 규칙 (2026-11-27 점검, 사용자 보고 "문장을 누른 뒤 Space가 재생이 아니라 그쪽으로 스크롤")**:
 - **마우스로 누른 칸에 초점이 남아 있어도 Space·Enter는 단축키다.** 문장·해설 칸(`role=button tabIndex=0`)과 버튼은 마우스로 누르면 초점을 잡아, 뒤이은 Space·Enter가 '그 칸 다시 누르기'(문장 처음으로 되감기·풀이 접힘·▶ 다시 이동·[다음 문장] 한 번 더·고른 문장 풀림)로 먹혔다. `utils/inputModality.js#focusedByKeyboard`(마지막이 Tab이면 키보드, pointerdown이면 마우스)로 갈라 **Tab으로 온 경우만** 그 칸 누르기로 둔다 — 전역 핸들러와 `TranscriptItem#onKeyActivate` 둘 다 같은 함수를 본다. 버튼의 Space 누르기는 키를 뗄 때 일어나므로 단축키로 쓴 Space는 keyup도 막는다(`spaceTaken`, 안 막으면 재생이 두 번 바뀐다).
 - **뒤 화면을 가리는 창이 열려 있으면 쉰다** — `useEscapeToClose.js#hasOpenModal`(설정·편집 창·확인창·휴지통·기록 창·도움말). 예전엔 설정·자르기 창을 띄운 채 Space·→·Enter·B·]가 뒤 화면을 움직였다(자르기 미리 듣기와 본 영상 소리가 겹침). 창 안 버튼·입력은 브라우저 기본 동작 그대로. 팝오버(묶음·가리기·배속)는 `useEscapeToClose(onClose, { modal: false })`라 막지 않는다. **새 창을 만들면 `useEscapeToClose`를 걸 것** — 안 걸면 ESC도 안 되고 단축키도 뒤에서 먹는다. 도움말 창만 `?`로 다시 닫힌다(`helpOpen`).

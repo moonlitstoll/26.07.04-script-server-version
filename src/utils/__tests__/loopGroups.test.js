@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { slidingGroupBounds, stepWithinGroup } from '../loopGroups';
+import { slidingGroupBounds, stepWithinGroup, isInsideLoopGroup } from '../loopGroups';
 
 // 문장 시작 시각만 있으면 된다
 const line = (seconds) => ({ seconds });
@@ -58,5 +58,31 @@ describe('stepWithinGroup — 묶음 안에서 한 칸', () => {
         expect(stepWithinGroup(plain, null, 2, 1)).toBeNull();
         expect(stepWithinGroup(null, g, 2, 1)).toBeNull();
         expect(stepWithinGroup([], { start: 0, end: 0 }, 0, 1)).toBeNull();
+    });
+});
+
+describe('isInsideLoopGroup — 누른 문장이 지금 묶음 안인가', () => {
+    // 묶음 3, 기준 2번 → [2,3,4]
+    it('묶음 안 문장(가운데·끝·첫 문장)은 true', () => {
+        expect(isInsideLoopGroup(plain, 2, 3, 3)).toBe(true);
+        expect(isInsideLoopGroup(plain, 2, 3, 4)).toBe(true);
+        expect(isInsideLoopGroup(plain, 2, 3, 2)).toBe(true);
+    });
+
+    it('묶음 바로 앞·바로 뒤 문장은 false (그 문장부터 새 묶음)', () => {
+        expect(isInsideLoopGroup(plain, 2, 3, 1)).toBe(false);
+        expect(isInsideLoopGroup(plain, 2, 3, 5)).toBe(false);
+    });
+
+    it('같은 시각 형제는 묶음에 함께 든다: 기준 0·묶음 2 → [0..3]', () => {
+        expect(isInsideLoopGroup(siblings, 0, 2, 3)).toBe(true);
+        expect(isInsideLoopGroup(siblings, 0, 2, 4)).toBe(false);
+    });
+
+    it('묶음이 없으면(기준 없음·묶음 1·없는 문장) false', () => {
+        expect(isInsideLoopGroup(plain, null, 3, 3)).toBe(false);
+        expect(isInsideLoopGroup(plain, 2, 1, 2)).toBe(false);
+        expect(isInsideLoopGroup(plain, 2, 3, 99)).toBe(false);
+        expect(isInsideLoopGroup(null, 2, 3, 3)).toBe(false);
     });
 });

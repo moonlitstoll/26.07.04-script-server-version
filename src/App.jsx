@@ -279,7 +279,7 @@ const App = () => {
   const {
     videoRef, attachVideo, activeSentenceIdx, currentTime, duration, playbackRate, isGlobalLoopActive, isPlaying,
     manualScrollNonce, handleRateChange, seekTo, togglePlay, toggleLoop, setLoopActive, jumpToSentence,
-    handlePrev, handleNext, stepInLoopGroup, resetPlayerState, activeIdxRef, lastActionTimeRef, restoreTo,
+    handlePrev, handleNext, stepInLoopGroup, tapSentence, resetPlayerState, activeIdxRef, lastActionTimeRef, restoreTo,
     loopAnchorIdx, loopTargetIdxRef, prepareMediaRecover
   } = useAudioPlayer({ activeFile, bufferTime, loopGroupSize: effLoopN, speechOnly: !!config.speechOnlyEnabled, speechTailPad: config.speechTailPad });
   useLayoutEffect(() => { playerRecoverRef.current = { prepare: prepareMediaRecover, el: () => videoRef.current }; });
@@ -1373,7 +1373,7 @@ const App = () => {
                             isActive={isActive}
                             manualScrollNonce={isActive ? manualScrollNonce : 0}
                             seekTo={seekTo}
-                            jumpToSentence={jumpToSentence}
+                            jumpToSentence={tapSentence}
                             toggleLoop={toggleLoop}
                             isLooping={isActive && isGlobalLoopActive}
                             isGlobalLooping={isGlobalLoopActive}

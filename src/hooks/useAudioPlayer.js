@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { makeRemap } from '../utils/lineAnchors';
 import { pickRecover } from '../utils/mediaRecover';
-import { slidingGroupBounds, clampLoopGroupSize, stepWithinGroup } from '../utils/loopGroups';
+import { slidingGroupBounds, clampLoopGroupSize, stepWithinGroup, isInsideLoopGroup } from '../utils/loopGroups';
 import { clampRate } from '../utils/playbackRates';
 import { blockSpeechEnd, trimmedLoopEnd, gapSkipTarget, wrapSkipTarget, introSkipTarget, SPEECH_TAIL_PAD } from '../utils/speechSegments';
 
@@ -272,6 +272,23 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         seekTo(Math.max(0, data[target].seconds - bufferTime));
         return true;
     }, [activeFile, bufferTime, seekTo, setAnchor, moveActive]);
+
+    // 문장(원문·번역 칸·시각 표시·가리기 번역 단서)을 눌렀을 때 (2026-12-08 사용자 결정):
+    // 묶음 반복 중이고 누른 문장이 지금 묶음 안이면 묶음은 그대로 두고 그 문장으로만 간다
+    // (⏮⏭ 톡과 같은 방식 — 기준을 안 옮긴다). 묶음 밖이면 예전처럼 그 문장부터 새 묶음.
+    // 한 문장 반복·반복 꺼짐은 jumpToSentence 그대로.
+    const tapSentence = useCallback((index) => {
+        const data = activeFile?.data;
+        if (isGlobalLoopActiveRef.current && loopNRef.current > 1
+            && isInsideLoopGroup(data, loopTargetIdxRef.current, loopNRef.current, index)) {
+            triggerManualScroll();
+            stepPinRef.current = { idx: index, at: Date.now() };
+            moveActive(index);
+            seekTo(Math.max(0, data[index].seconds - bufferTime));
+            return;
+        }
+        jumpToSentence(index);
+    }, [activeFile, bufferTime, seekTo, moveActive, triggerManualScroll, jumpToSentence]);
 
     // High-Resolution Sync Engine (Absolute Tracking)
     // videoNode는 deps에만 두어 '비디오 마운트 시 재실행' 트리거로 쓰고, 실제 요소는 ref로 읽는다.
@@ -703,6 +720,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         handlePrev,
         handleNext,
         stepInLoopGroup,
+        tapSentence,
         resetPlayerState,
         restoreTo,
         prepareMediaRecover

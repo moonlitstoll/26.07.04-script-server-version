@@ -64,3 +64,17 @@ export const stepWithinGroup = (data, g, cur, dir) => {
     const next = (at + (dir > 0 ? 1 : -1) + stops.length) % stops.length;
     return stops[next];
 };
+
+/**
+ * 묶음 반복 중 문장을 눌렀을 때: 그 문장이 지금 묶음 안이면 true (묶음은 그대로 두고 그 문장으로만 간다).
+ * 묶음 밖이거나 묶음이 없으면 false (누른 문장부터 새 묶음).
+ * @param {Array<{seconds:number}>} data
+ * @param {number|null} anchor  지금 묶음의 기준 문장
+ * @param {number} n  묶음 크기
+ * @param {number} index  누른 문장
+ */
+export const isInsideLoopGroup = (data, anchor, n, index) => {
+    if (!Array.isArray(data) || !data[anchor] || !data[index]) return false;
+    const g = slidingGroupBounds(data, anchor, n);
+    return !!g && index >= g.start && index <= g.end;
+};
