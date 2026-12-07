@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { slidingGroupBounds, stepWithinGroup, isInsideLoopGroup } from '../loopGroups';
+import { slidingGroupBounds, stepWithinGroup, isInsideLoopGroup, pinStillPlaying } from '../loopGroups';
 
 // 문장 시작 시각만 있으면 된다
 const line = (seconds) => ({ seconds });
@@ -84,5 +84,36 @@ describe('isInsideLoopGroup — 누른 문장이 지금 묶음 안인가', () =>
         expect(isInsideLoopGroup(plain, 2, 1, 2)).toBe(false);
         expect(isInsideLoopGroup(plain, 2, 3, 99)).toBe(false);
         expect(isInsideLoopGroup(null, 2, 3, 3)).toBe(false);
+    });
+});
+
+describe('pinStillPlaying — 방금 고른 문장이 아직 나오는 중인가', () => {
+    // 점검에서 나온 모양: b 5.0 · c 5.6(0.6초짜리) · d 6.2 · e 12
+    const short = [0, 5, 5.6, 6.2, 12].map(line);
+
+    it('앞 여유 구간과 그 문장 안에서는 true', () => {
+        expect(pinStillPlaying(short, 2, 5.3, 0.3)).toBe(true);   // c 시작 0.3초 전(이동 직후 자리)
+        expect(pinStillPlaying(short, 2, 5.9, 0.3)).toBe(true);
+    });
+
+    it('다음 문장이 시작됐으면 false — c를 누르고 1.2초 뒤(6.5초)에는 이미 d', () => {
+        expect(pinStillPlaying(short, 2, 6.5, 0.3)).toBe(false);
+        expect(pinStillPlaying(short, 2, 6.2, 0.3)).toBe(false);  // 경계: d 시작 순간부터 d
+    });
+
+    it('묶음 처음으로 되감겨 그 문장보다 앞에 있으면 false', () => {
+        expect(pinStillPlaying(short, 3, 4.7, 0.3)).toBe(false);  // d를 골랐는데 재생은 b 앞
+    });
+
+    it('같은 시각 형제는 한 칸으로 본다 · 마지막 문장은 끝이 없다', () => {
+        expect(pinStillPlaying(siblings, 1, 3, 0.3)).toBe(true);   // 1·2·3번이 2초, 다음 칸은 6초
+        expect(pinStillPlaying(siblings, 1, 6, 0.3)).toBe(false);
+        expect(pinStillPlaying(short, 4, 99, 0.3)).toBe(true);
+    });
+
+    it('없는 문장·숫자가 아닌 위치는 false', () => {
+        expect(pinStillPlaying(short, 9, 5, 0.3)).toBe(false);
+        expect(pinStillPlaying(short, 2, NaN, 0.3)).toBe(false);
+        expect(pinStillPlaying(null, 2, 5, 0.3)).toBe(false);
     });
 });

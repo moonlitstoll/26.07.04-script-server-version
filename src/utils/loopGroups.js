@@ -78,3 +78,22 @@ export const isInsideLoopGroup = (data, anchor, n, index) => {
     const g = slidingGroupBounds(data, anchor, n);
     return !!g && index >= g.start && index <= g.end;
 };
+
+/**
+ * 방금 고른 문장(묶음 안 이동·묶음 안 누르기)이 아직 '지금 나오는 문장'인가.
+ * 재생 위치가 그 문장의 앞 여유 구간 ~ 다음 문장 시작 전이면 true.
+ * 짧은 문장(0.6초 "Ừ.")은 보호 시간(1.5초)보다 먼저 끝난다 — 지나간 뒤에도 그 문장을 기준으로 세면
+ * 이전·다음이 한 칸 어긋난다(2026-12-08 점검). 묶음 끝에서 처음으로 되감긴 뒤도 '지나간 것'이다.
+ * @param {Array<{seconds:number}>} data
+ * @param {number} idx   방금 고른 문장
+ * @param {number} now   재생 위치(초)
+ * @param {number} lead  문장 시작 앞에 두는 여유(초)
+ */
+export const pinStillPlaying = (data, idx, now, lead = 0) => {
+    if (!Array.isArray(data) || !data[idx] || !Number.isFinite(now)) return false;
+    const start = data[idx].seconds;
+    if (now < start - lead - 0.3) return false;                 // 되감겨서 앞에 있음
+    let j = idx + 1;
+    while (j < data.length && !(data[j].seconds > start)) j++;  // 같은 시각 형제는 건너뛴다
+    return j >= data.length || now < data[j].seconds;
+};

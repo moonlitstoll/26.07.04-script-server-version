@@ -380,7 +380,7 @@ blob URL은 '업로드 때 고른 File'을 가리키는 **임시 링크**다. �
 
 Space: 재생/일시정지, Enter: 구간 반복, B: 분석 토글, ←/→: 문장 이동(묶음 반복 중엔 묶음 안에서), Shift+←/→: 이전·다음 묶음, ↑/↓: 5초 탐색, `[`/`]`: 배속 -/+, `?`: 도움말 토글. **단축키를 추가하면 `ShortcutsHelp.jsx`의 목록도 함께 갱신할 것**(둘이 따로 관리됨). ←/→는 App의 `goPrev`/`goNext`에 위임(모드 인식).
 
-**묶음 반복 중 이전·다음은 두 가지 (2026-12-07 사용자 결정)**: 짧게(화면 ⏮⏭ 톡, ←/→) = 묶음은 그대로 두고 그 안에서 한 문장씩, 끝에서는 묶음 안에서 돈다(`useAudioPlayer#stepInLoopGroup` — 앵커를 안 옮긴다. `jumpToSentence`를 쓰면 그 문장부터 새 묶음이 된다). 길게(화면 ⏮⏭ 0.4초 꾹 `useHoldButton`, Shift+←/→, 잠금화면 버튼) = 이전·다음 묶음(`goPrevGroup`/`goNextGroup`). 묶음 반복이 아니면 전부 한 문장씩.
+**묶음 반복 중 이전·다음은 두 가지 (2026-12-07 사용자 결정)**: 짧게(화면 ⏮⏭ 톡, ←/→) = 묶음은 그대로 두고 그 안에서 한 문장씩, 끝에서는 묶음 안에서 돈다(`useAudioPlayer#stepInLoopGroup` — 앵커를 안 옮긴다. `jumpToSentence`를 쓰면 그 문장부터 새 묶음이 된다). 길게(화면 ⏮⏭ 0.4초 꾹 `useHoldButton`, Shift+←/→, 잠금화면 버튼) = 이전·다음 묶음(`goPrevGroup`/`goNextGroup`). 묶음 반복이 아니면 전부 한 문장씩. 방금 고른 문장을 기준으로 세는 것(`stepPinRef`)은 재생이 아직 그 문장에 있을 때만이다(`loopGroups.js#pinStillPlaying` — 짧은 문장은 보호 시간 1.5초보다 먼저 끝나 한 칸 어긋났다). 아직 한 번도 재생하지 않았으면 `stepInLoopGroup`·`stepLoopGroup` 둘 다 처리하지 않고 첫 문장부터 시작한다(2026-12-08 점검).
 
 **묶음 반복 중 문장을 누르면 (2026-12-08 사용자 결정)**: 누른 문장이 지금 묶음 안이면 묶음은 그대로 두고 그 문장으로만 간다, 묶음 밖이면 그 문장부터 새 묶음(`useAudioPlayer#tapSentence`, 판정 `loopGroups.js#isInsideLoopGroup`). 카드의 원문·번역 칸·시각 표시·가리기 번역 단서 네 자리 모두 같다(App이 `TranscriptItem`의 `jumpToSentence` 자리에 `tapSentence`를 넘긴다). ⏮⏭·키보드·'그 문장 보기'는 `jumpToSentence` 그대로.
 

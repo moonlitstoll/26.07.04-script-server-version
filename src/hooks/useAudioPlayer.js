@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { makeRemap } from '../utils/lineAnchors';
 import { pickRecover } from '../utils/mediaRecover';
-import { slidingGroupBounds, clampLoopGroupSize, stepWithinGroup, isInsideLoopGroup } from '../utils/loopGroups';
+import { slidingGroupBounds, clampLoopGroupSize, stepWithinGroup, isInsideLoopGroup, pinStillPlaying } from '../utils/loopGroups';
 import { clampRate } from '../utils/playbackRates';
 import { blockSpeechEnd, trimmedLoopEnd, gapSkipTarget, wrapSkipTarget, introSkipTarget, SPEECH_TAIL_PAD } from '../utils/speechSegments';
 
@@ -257,11 +257,17 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         if (!isGlobalLoopActiveRef.current || loopNRef.current <= 1 || !data?.length) return false;
         const anchor = loopTargetIdxRef.current;
         const hasAnchor = typeof anchor === 'number' && !!data[anchor];
-        const g = slidingGroupBounds(data, hasAnchor ? anchor : Math.max(0, activeIdxRef.current), loopNRef.current);
+        // 아직 한 번도 재생하지 않았으면(강조 문장도 묶음 기준도 없음) 여기서 옮기지 않는다
+        // → 부른 쪽이 첫 문장부터 시작한다. 안 그러면 '다음'이 첫 문장을 건너뛰고 둘째 문장으로 갔다.
+        if (!hasAnchor && activeIdxRef.current < 0) return false;
+        const g = slidingGroupBounds(data, hasAnchor ? anchor : activeIdxRef.current, loopNRef.current);
         if (!g) return false;
         // 연달아 누를 때: 화면 강조는 앞 여유 구간 동안 한 박자 늦을 수 있어, 방금 고른 문장을 기준으로 센다
+        // 단, 그 문장이 이미 지나갔으면(짧은 문장·되감김) 화면 강조를 따른다 — 안 그러면 한 칸 어긋난다
         const pin = stepPinRef.current;
-        const cur = (pin && Date.now() - pin.at < ACTION_GUARD_MS && pin.idx >= g.start && pin.idx <= g.end)
+        const v = videoRef.current;
+        const cur = (pin && Date.now() - pin.at < ACTION_GUARD_MS && pin.idx >= g.start && pin.idx <= g.end
+            && (!v || pinStillPlaying(data, pin.idx, v.currentTime, bufferTime)))
             ? pin.idx
             : activeIdxRef.current;
         const target = stepWithinGroup(data, g, cur, dir);

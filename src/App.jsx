@@ -331,9 +331,11 @@ const App = () => {
   const stepLoopGroup = useCallback((dir, cur) => {
     if (!isGlobalLoopActive || effLoopN <= 1 || transcriptData.length === 0) return false;
     const anchor = loopTargetIdxRef.current;
-    const base = (typeof anchor === 'number' && anchor >= 0 && anchor < transcriptData.length)
-      ? anchor
-      : (cur >= 0 && cur < transcriptData.length ? cur : 0);
+    const hasAnchor = typeof anchor === 'number' && anchor >= 0 && anchor < transcriptData.length;
+    // 아직 한 번도 재생하지 않았으면(묶음 기준도 강조 문장도 없음) 여기서 옮기지 않는다
+    // → stepNav가 첫 문장부터 시작한다. 안 그러면 '다음 묶음'이 첫 묶음을 건너뛰었다(2026-12-08 점검).
+    if (!hasAnchor && !(cur >= 0 && cur < transcriptData.length)) return false;
+    const base = hasAnchor ? anchor : cur;
     const g = slidingGroupBounds(transcriptData, base, effLoopN);
     if (!g) return false;
     let target;
