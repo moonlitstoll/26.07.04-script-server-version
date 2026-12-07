@@ -22,7 +22,6 @@ export const useHoldButton = (onTap, onHold, ms = HOLD_MS) => {
             timer.current = setTimeout(() => {
                 timer.current = null;
                 held.current = true;
-                try { navigator.vibrate?.(15); } catch { /* 진동 미지원 무시 */ }
                 cb.current.onHold?.();
             }, ms);
         },
