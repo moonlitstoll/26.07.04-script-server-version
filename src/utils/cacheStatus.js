@@ -66,3 +66,16 @@ export const isVideoName = (n) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(n || '')
 export function getCacheDisplayName(cacheKey) {
     return cacheKey.replace('gemini_analysis_', '').replace(/_\d+$/, '');
 }
+
+// 검색용으로 글자를 접는다: 성조·모음 기호를 떼고(Kiểm → kiem) đ → d, 대소문자 무시.
+// 휴대폰에서 베트남어 제목을 기호 없이 치면 못 찾았다(2026-12-08 점검: 'kiem chung' → 0건).
+export const foldForSearch = (s) => String(s || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .toLowerCase();
+
+// 대본 이름이 검색어에 맞는가. 검색어가 비면 늘 맞다. 기호를 넣어 쳐도(Kiểm) 맞는다.
+export const matchesSearch = (name, query) => {
+    const q = foldForSearch(query).trim();
+    return !q || foldForSearch(name).includes(q);
+};

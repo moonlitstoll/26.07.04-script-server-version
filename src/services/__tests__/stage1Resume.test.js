@@ -684,6 +684,40 @@ describe('맨 앞에서 끊기면 소리를 다시 자르지 않는다 (2026-11-
         expect(t.incompletes).toHaveLength(0);
     });
 
+    it('다시 보낸 요청이 빈 채 끊겨도 먼저 받은 줄은 남긴다 (2026-12-08 점검: 6줄이 사라지고 오류만 났다)', async () => {
+        const six = L(0, 'one.') + L(10, 'two.') + L(20, 'three.') + L(30, 'four.') + L(40, 'five.') + L(50, 'six.');
+        const t = setup([
+            { steps: [{ text: six + '[00:55.00] [남자] || sev' }] },   // 50초까지 받고 끊김
+            { steps: [] }, { steps: [] }, { steps: [] },              // 다시 보낸 요청 3번은 한 줄도 없이 닫힘
+        ], { segEnd: END, hardLimit: END });
+        const out = await t.run();
+        expect(secs(out)).toEqual([0, 10, 20, 30, 40, 50]);
+        expect(t.incompletes).toHaveLength(1);                     // '일부를 못 받았어요' 띠가 뜬다
+        expect(t.incompletes[0].at).toBe(50);
+    });
+
+    it('다시 보낸 요청이 더 적게 받고 끊기면 많이 받은 쪽을 남긴다', async () => {
+        const six = L(0, 'one.') + L(10, 'two.') + L(20, 'three.') + L(30, 'four.') + L(40, 'five.') + L(50, 'six.');
+        const t = setup([
+            { steps: [{ text: six + '[00:55.00] [남자] || sev' }] },
+            { steps: [{ text: L(0, 'one.') + '[00:10.00] [남자] || tw' }] },
+            { steps: [{ text: L(0, 'one.') + '[00:10.00] [남자] || tw' }] },
+            { steps: [{ text: L(0, 'one.') + '[00:10.00] [남자] || tw' }] },
+        ], { segEnd: END, hardLimit: END });
+        const out = await t.run();
+        expect(secs(out)).toEqual([0, 10, 20, 30, 40, 50]);
+    });
+
+    it('다시 보낸 요청이 끝까지 받으면 그 답을 쓴다 (먼저 받은 줄과 겹치지 않는다)', async () => {
+        const t = setup([
+            { steps: [{ text: L(0, 'one.') + L(10, 'two.') + '[00:15.00] [남자] || thr' }] },
+            { steps: [{ text: L(0, 'one.') + L(10, 'two.') + L(15, 'three.') + L(880, 'end.'), finish: 'STOP' }] },
+        ], { segEnd: END, hardLimit: END });
+        const out = await t.run();
+        expect(secs(out)).toEqual([0, 10, 15, 880]);
+        expect(t.incompletes).toHaveLength(0);
+    });
+
     it('1분 넘어서 끊기면 예전처럼 그 자리부터 잘라 이어받는다', async () => {
         const t = setup([
             { steps: [{ text: L(0, 'Here he is.') + L(65, 'Right here.') + '[01:10.00] [남자] || This gu' }] },

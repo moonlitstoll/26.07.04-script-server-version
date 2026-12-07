@@ -3,7 +3,7 @@ import {
     X, Upload, Search, FileVideo, Clock, Star, Trash2
 } from 'lucide-react';
 import TranscriptRow from './TranscriptRow';
-import { getCacheStatus, getCacheDisplayName, isVideoName, cloudStatusOf } from '../utils/cacheStatus';
+import { getCacheStatus, getCacheDisplayName, isVideoName, cloudStatusOf, matchesSearch } from '../utils/cacheStatus';
 import { readRecent, sortByRecent } from '../utils/recentOpen';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 
@@ -25,7 +25,6 @@ const CacheHistoryModal = ({
 
     // 로컬 + 클라우드를 "{name}_{size}" 기준으로 하나로 병합 (같은 녹음은 한 줄)
     const records = useMemo(() => {
-        const q = searchQuery.toLowerCase();
         const map = new Map();
         cacheKeys.forEach(key => {
             const id = favIdFromKey(key);
@@ -41,7 +40,7 @@ const CacheHistoryModal = ({
         const arr = [];
         for (const rec of map.values()) {
             const name = rec.localKey ? getCacheDisplayName(rec.localKey) : (rec.cloudItem?.name || '이름 없음');
-            if (q && !name.toLowerCase().includes(q)) continue;
+            if (!matchesSearch(name, searchQuery)) continue;
             arr.push({ ...rec, name });
         }
         // 로컬에 있는 것 우선 → 이름순
@@ -144,8 +143,18 @@ const CacheHistoryModal = ({
                     {analyzingFiles.length === 0 && records.length === 0 ? (
                         <div className="text-center py-20 text-slate-500 dark:text-slate-400">
                             <Clock size={48} className="mx-auto mb-4 opacity-20" />
-                            <p className="text-lg font-medium">저장된 대본이 없어요</p>
-                            <p className="text-sm">파일을 올리면 여기에 쌓입니다</p>
+                            {searchQuery.trim() ? (
+                                // 검색 결과만 없는 것 — 예전엔 '저장된 대본이 없어요'가 떠서 다 지워진 것처럼 보였다(2026-12-08 점검)
+                                <>
+                                    <p className="text-lg font-medium break-words">'{searchQuery.trim()}'에 맞는 대본이 없어요</p>
+                                    <p className="text-sm">검색어를 지우면 전체 목록이 보여요</p>
+                                </>
+                            ) : (
+                                <>
+                                    <p className="text-lg font-medium">저장된 대본이 없어요</p>
+                                    <p className="text-sm">파일을 올리면 여기에 쌓입니다</p>
+                                </>
+                            )}
                         </div>
                     ) : (
                         <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-4 space-y-1.5">

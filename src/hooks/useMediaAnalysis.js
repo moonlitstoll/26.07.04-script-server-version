@@ -893,7 +893,8 @@ export const useMediaAnalysis = ({
                     try {
                         const existing = await mediaStore.getFileFlexible(fItem.file.name, fItem.file.size);
                         if (existing) {
-                            if (showToast) showToast({ message: `영상 이미 저장됨 (${mbText(fItem.file.size)}) — 새로고침 유지 정상`, type: 'success' });
+                            // 이미 저장돼 있으면 알릴 게 없다. 예전엔 원인 찾기용으로 '영상 이미 저장됨 … 새로고침 유지 정상'을
+                            // 파일을 열 때마다 띄웠다(2026-07 진단용) — 2026-12-08 점검에서 뺌. 저장 완료·실패 안내는 그대로.
                         } else if (!fItem.file.size) {
                             if (showToast) showToast({ message: '영상 저장 불가: 빈 파일(0바이트) — 온디맨드/클라우드 파일일 수 있음', type: 'error' });
                         } else {

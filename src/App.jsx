@@ -755,6 +755,22 @@ const App = () => {
   // 목록에서 대본 열기. 지금 열려 있는 대본을 다시 누른 경우(재생 주소를 되살리려고 누르기도 한다) 듣던 문장을 기억해 둔다 —
   // 예전엔 loadCache가 재생 위치를 0초로 돌린 뒤, '이미 복원한 대본'이라 복원을 건너뛰어 처음으로 돌아갔다(2026-11-19 점검, 화면 재현).
   const reopenPosRef = useRef(null);
+  // 플레이어의 '연결하기'(원본 없는 대본에 영상 붙이기). 고른 파일이 이 대본의 영상(이름·크기)이 아니면 먼저 묻는다 —
+  // 예전엔 말없이 그 파일을 새로 열었고, 저장된 대본이 없는 파일이면 새 받아쓰기(요금)까지 바로 시작됐다(2026-12-08 점검).
+  const connectMedia = useCallback((fileList) => {
+    const picked = Array.from(fileList || []);
+    if (picked.length === 0) return;
+    const cur = activeFile?.file;
+    const f = picked[0];
+    if (!cur?.name || (f.name === cur.name && f.size === cur.size)) { processFiles(picked); return; }
+    showConfirm({
+      message: `고른 파일이 이 대본의 영상이 아니에요. 그래도 열면 고른 파일이 따로 열리고, 저장된 대본이 없는 파일이면 새로 받아쓰기가 시작돼요(요금이 들어요). 이 대본: ${cur.name} · 고른 파일: ${f.name}`,
+      confirmText: '그래도 열기',
+      danger: false,
+      onConfirm: () => processFiles(picked),
+    });
+  }, [activeFile, processFiles, showConfirm]);
+
   const openTranscript = (key) => {
     const cur = activeFileRef.current;
     if (cur?.file?.name && !cur.isAnalyzing && key === `gemini_analysis_${cur.file.name}_${cur.file.size}`) {
@@ -1430,7 +1446,7 @@ const App = () => {
               toggleLoop={toggleLoop}
               setShowAnalysis={setShowAnalysis}
               setShowSpeedMenu={setShowSpeedMenu}
-              processFiles={processFiles}
+              processFiles={connectMedia}
               onMediaError={handleMediaError}
             />
           </div>

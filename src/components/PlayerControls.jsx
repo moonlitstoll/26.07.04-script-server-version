@@ -260,7 +260,7 @@ const PlayerControls = ({
                             </div>
                             <label className="px-1.5 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[9px] font-bold rounded cursor-pointer transition-colors">
                                 연결하기
-                                <input type="file" className="hidden" onChange={(e) => processFiles(e.target.files)} accept="audio/*,video/*" />
+                                <input type="file" className="hidden" onChange={(e) => { processFiles(e.target.files); e.target.value = ''; }} accept="audio/*,video/*" />
                             </label>
                         </div>
                     )}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { saveStatusOf, cacheStatusOf } from '../cacheStatus';
+import { saveStatusOf, cacheStatusOf, matchesSearch, foldForSearch } from '../cacheStatus';
 
 describe('저장 상태', () => {
     it('전부 분석 → completed, 하나라도 남으면 analyzing', () => {
@@ -36,5 +36,26 @@ describe('기록 창 배지(cacheStatusOf)', () => {
     });
     it('전사만 끝난 대본은 READY', () => {
         expect(cacheStatusOf(doc(0, 50, 'extracted')).statusText).toBe('분석 전');
+    });
+});
+
+describe('대본 이름 검색 (성조 무시)', () => {
+    const name = '3. Kiểm Chứng Sản Phẩm Người Nổi Tiếng Quảng Cáo Lố ( THẤT VỌNG! ).mp4';
+    it('기호 없이 쳐도 찾는다 (점검: kiem chung → 0건이었음)', () => {
+        expect(matchesSearch(name, 'kiem chung')).toBe(true);
+        expect(matchesSearch(name, 'that vong')).toBe(true);
+    });
+    it('기호를 넣어 쳐도·대소문자가 달라도 찾는다', () => {
+        expect(matchesSearch(name, 'Kiểm Chứng')).toBe(true);
+        expect(matchesSearch(name, 'KIEM')).toBe(true);
+    });
+    it('đ는 d로 본다', () => {
+        expect(matchesSearch('Lần Đầu Tôi Đến', 'lan dau toi den')).toBe(true);
+        expect(foldForSearch('Đường đi')).toBe('duong di');
+    });
+    it('없는 말은 못 찾고, 빈 검색어는 모두 맞다', () => {
+        expect(matchesSearch(name, 'circle k')).toBe(false);
+        expect(matchesSearch(name, '')).toBe(true);
+        expect(matchesSearch(name, '   ')).toBe(true);
     });
 });
