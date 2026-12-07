@@ -7,6 +7,7 @@ import { formatClock } from '../utils/timeUtils';
 import { fmtRate } from '../utils/playbackRates';
 import { SpeedPopover } from './ToolbarPopovers';
 import { analysisButtonText } from '../utils/analysisView';
+import { useHoldButton } from '../hooks/useHoldButton';
 
 // 컨트롤 바는 모든 크기를 min(Nvw, 최대px)로 잡는다.
 // 브라우저 확대(110% 등)를 하면 CSS 뷰포트 폭이 줄어드는데, px 고정값이면
@@ -47,7 +48,7 @@ const PlayerControls = ({
     attachVideo, mediaUrl, isPlaying, currentTime, duration,
     playbackRate, isGlobalLoopActive, loopGroupSize = 1, currentSentenceIdx,
     showAnalysis, showBreakdown = false, onCycleAnalysis, drillMode = false, showSpeedMenu,
-    togglePlay, seekTo, handlePrev, handleNext,
+    togglePlay, seekTo, handlePrev, handleNext, handlePrevGroup, handleNextGroup,
     handleRateChange, toggleLoop,
     setShowAnalysis, setShowSpeedMenu,
     processFiles, onMediaError
@@ -57,6 +58,10 @@ const PlayerControls = ({
     // 재생/클럭을 오디오로 옮기고 <video>는 음소거 시각 프리뷰로만 쓴다.
     const visualVideoRef = useRef(null);
     const analysisButton = analysisButtonText({ showAnalysis, showBreakdown }, drillMode);
+    // 이전·다음 버튼: 톡 = 문장(묶음 반복 중엔 묶음 안에서), 꾹 = 이전·다음 묶음. 묶음 반복이 아니면 꾹도 한 문장.
+    const prevHold = useHoldButton(() => handlePrev(currentSentenceIdx), () => (handlePrevGroup || handlePrev)(currentSentenceIdx));
+    const nextHold = useHoldButton(() => handleNext(currentSentenceIdx), () => (handleNextGroup || handleNext)(currentSentenceIdx));
+    const groupLoopOn = isGlobalLoopActive && loopGroupSize > 1;
 
     // 프리뷰 박스 비율: 영상 메타데이터를 읽어 실제 비율로 맞춘다.
     // 파일이 바뀌면 렌더 중에 기본값으로 되돌린다(effect+setState 대신 React 권장 패턴).
@@ -314,7 +319,7 @@ const PlayerControls = ({
 
                         {/* Main Controls */}
                         <div className="flex items-center gap-[min(1.2vw,6px)]">
-                            <button onClick={() => handlePrev(currentSentenceIdx)} aria-label="이전 문장" className="flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)] text-slate-400 dark:text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                            <button {...prevHold} aria-label="이전 문장" title={groupLoopOn ? '이전 문장 (길게 누르면 이전 묶음)' : '이전 문장'} style={{ WebkitTouchCallout: 'none' }} className="select-none touch-manipulation flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)] text-slate-400 dark:text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
                                 <SkipBack className={`${ICON_MD} fill-current`} />
                             </button>
 
@@ -328,7 +333,7 @@ const PlayerControls = ({
                                     : <Play className={`${ICON_LG} ml-0.5`} fill="currentColor" />}
                             </button>
 
-                            <button onClick={() => handleNext(currentSentenceIdx)} aria-label="다음 문장" className="flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)] text-slate-400 dark:text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
+                            <button {...nextHold} aria-label="다음 문장" title={groupLoopOn ? '다음 문장 (길게 누르면 다음 묶음)' : '다음 문장'} style={{ WebkitTouchCallout: 'none' }} className="select-none touch-manipulation flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)] text-slate-400 dark:text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
                                 <SkipForward className={`${ICON_MD} fill-current`} />
                             </button>
                         </div>

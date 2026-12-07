@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { makeRemap } from '../utils/lineAnchors';
 import { pickRecover } from '../utils/mediaRecover';
-import { slidingGroupBounds, clampLoopGroupSize } from '../utils/loopGroups';
+import { slidingGroupBounds, clampLoopGroupSize, stepWithinGroup } from '../utils/loopGroups';
 import { clampRate } from '../utils/playbackRates';
 import { blockSpeechEnd, trimmedLoopEnd, gapSkipTarget, wrapSkipTarget, introSkipTarget, SPEECH_TAIL_PAD } from '../utils/speechSegments';
 
@@ -70,7 +70,11 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
     // loopTargetIdxRef는 '반복할 문장'이자 '묶음을 고르는 기준 문장'이다.
     // 화면(카드 띠)이 반응해야 하므로 상태로도 미러링한다. setAnchor를 유일한 창구로 쓴다.
     const [loopAnchorIdx, setLoopAnchorIdx] = useState(-1);
+    // 묶음 안 이동(stepInLoopGroup)으로 고른 문장 — 앵커(묶음 기준)는 그대로 두고 강조만 그 문장에 붙잡아 둔다.
+    // { idx, at }. 수동 점프 보호 시간(ACTION_GUARD_MS) 동안만 쓰고, 앵커가 바뀌면 버린다.
+    const stepPinRef = useRef(null);
     const setAnchor = useCallback((i) => {
+        stepPinRef.current = null;
         const v = (typeof i === 'number' && i >= 0) ? i : -1;
         loopTargetIdxRef.current = (i === null || i === undefined) ? null : i;
         setLoopAnchorIdx(prev => (prev === v ? prev : v));   // 10Hz 싱크에서 불필요한 리렌더 방지
@@ -245,6 +249,30 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         }
     }, [activeFile, setAnchor, findActiveIndex, moveActive]);
 
+    // [묶음 안 이동] 묶음 반복(N≥2) 중 이전·다음 = 묶음은 그대로 두고 그 안에서 한 문장씩, 끝에서는 묶음 안에서 돈다.
+    // jumpToSentence를 쓰면 앵커가 옮겨져 그 문장부터 새 묶음이 되므로, 앵커를 건드리지 않고 자리만 옮긴다.
+    // 반환값 true = 처리했음. 묶음 반복이 아니면 false(부르는 쪽이 평소 문장 이동을 한다).
+    const stepInLoopGroup = useCallback((dir) => {
+        const data = activeFile?.data;
+        if (!isGlobalLoopActiveRef.current || loopNRef.current <= 1 || !data?.length) return false;
+        const anchor = loopTargetIdxRef.current;
+        const hasAnchor = typeof anchor === 'number' && !!data[anchor];
+        const g = slidingGroupBounds(data, hasAnchor ? anchor : Math.max(0, activeIdxRef.current), loopNRef.current);
+        if (!g) return false;
+        // 연달아 누를 때: 화면 강조는 앞 여유 구간 동안 한 박자 늦을 수 있어, 방금 고른 문장을 기준으로 센다
+        const pin = stepPinRef.current;
+        const cur = (pin && Date.now() - pin.at < ACTION_GUARD_MS && pin.idx >= g.start && pin.idx <= g.end)
+            ? pin.idx
+            : activeIdxRef.current;
+        const target = stepWithinGroup(data, g, cur, dir);
+        if (target === null) return false;
+        if (!hasAnchor) setAnchor(g.start);
+        stepPinRef.current = { idx: target, at: Date.now() };
+        moveActive(target);
+        seekTo(Math.max(0, data[target].seconds - bufferTime));
+        return true;
+    }, [activeFile, bufferTime, seekTo, setAnchor, moveActive]);
+
     // High-Resolution Sync Engine (Absolute Tracking)
     // videoNode는 deps에만 두어 '비디오 마운트 시 재실행' 트리거로 쓰고, 실제 요소는 ref로 읽는다.
     useEffect(() => {
@@ -274,7 +302,11 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
             // 점프 시 Math.max(0, seconds - bufferTime)으로 가기 때문에, 실제 index 구간에 진입하기 전까지 하이라이트를 유지함
             const timeSinceAction = Date.now() - lastActionTimeRef.current;
             const isWithinActionGuard = timeSinceAction < ACTION_GUARD_MS;
-            const targetIdx = loopTargetIdxRef.current;
+            // 묶음 안 이동 직후엔 앵커가 아니라 방금 고른 문장에 강조를 붙잡는다(앞 여유 구간에서 앞 문장이 깜빡이지 않게)
+            const pin = stepPinRef.current;
+            const pinIdx = (pin && Date.now() - pin.at < ACTION_GUARD_MS && data[pin.idx]) ? pin.idx : null;
+            if (pin && pinIdx === null) stepPinRef.current = null;
+            const targetIdx = pinIdx !== null ? pinIdx : loopTargetIdxRef.current;
 
             let finalIdx = actualIdx;
             if (isWithinActionGuard && targetIdx !== null && data[targetIdx]) {
@@ -670,6 +702,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         jumpToSentence,
         handlePrev,
         handleNext,
+        stepInLoopGroup,
         resetPlayerState,
         restoreTo,
         prepareMediaRecover

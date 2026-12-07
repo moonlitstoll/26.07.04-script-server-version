@@ -279,7 +279,7 @@ const App = () => {
   const {
     videoRef, attachVideo, activeSentenceIdx, currentTime, duration, playbackRate, isGlobalLoopActive, isPlaying,
     manualScrollNonce, handleRateChange, seekTo, togglePlay, toggleLoop, setLoopActive, jumpToSentence,
-    handlePrev, handleNext, resetPlayerState, activeIdxRef, lastActionTimeRef, restoreTo,
+    handlePrev, handleNext, stepInLoopGroup, resetPlayerState, activeIdxRef, lastActionTimeRef, restoreTo,
     loopAnchorIdx, loopTargetIdxRef, prepareMediaRecover
   } = useAudioPlayer({ activeFile, bufferTime, loopGroupSize: effLoopN, speechOnly: !!config.speechOnlyEnabled, speechTailPad: config.speechTailPad });
   useLayoutEffect(() => { playerRecoverRef.current = { prepare: prepareMediaRecover, el: () => videoRef.current }; });
@@ -321,7 +321,10 @@ const App = () => {
     return slidingGroupBounds(transcriptData, loopAnchorIdx, effLoopN);
   }, [isGlobalLoopActive, effLoopN, loopAnchorIdx, transcriptData]);
 
-  // 묶음 반복 중이면 ←/→는 '묶음 단위'로 움직인다(다음/이전 묶음의 첫 문장으로).
+  // 묶음 반복 중 이전·다음은 두 가지다(2026-12-07 사용자 결정):
+  //   짧게(화면 버튼 톡, ←/→)        = 묶음 안에서 한 문장씩, 끝에서는 묶음 안에서 돈다 → goPrev/goNext
+  //   길게(화면 버튼 꾹, Shift+←/→, 잠금화면) = 이전·다음 묶음으로 → goPrevGroup/goNextGroup
+  // 아래 stepLoopGroup은 '묶음 단위' 이동(다음/이전 묶음의 첫 문장으로).
   // 기준은 반드시 앵커(loopTargetIdxRef, 동기 ref) — 하이라이트(activeSentenceIdx)를 쓰면
   // 묶음 [10~14]에서 12번을 듣던 중 →를 눌렀을 때 17로 튀어 15·16이 통째로 스킵된다.
   // 반환값 true = 묶음 이동을 처리했음(문장 단위 이동을 하지 말 것).
@@ -350,29 +353,26 @@ const App = () => {
   }, [isGlobalLoopActive, effLoopN, transcriptData, loopTargetIdxRef, jumpToSentence]);
 
   // [함정 #4] 반복 재조준은 jumpToSentence가 loopTargetIdxRef를 갱신하므로 자동 해결.
-  const goNext = useCallback((fromArg) => {
+  // byGroup = true면 묶음 단위, false면 묶음 안 문장 단위. 묶음 반복이 아니면 둘 다 평소처럼 한 문장씩.
+  const stepNav = useCallback((dir, byGroup, fromArg) => {
     const cur = (typeof fromArg === 'number' && fromArg >= 0) ? fromArg : (activeIdxRef.current ?? -1);
     if (transcriptData.length === 0) return;
-    if (stepLoopGroup(1, cur)) return;                        // 묶음 반복 중 → 다음 묶음
+    if (byGroup ? stepLoopGroup(dir, cur) : stepInLoopGroup(dir)) return;   // 묶음 반복 중
     if (cur < 0) { jumpToSentence(0); return; }               // [함정 #6] 미재생 → 첫 문장(건너뜀 방지)
-    handleNext(cur);
-  }, [jumpToSentence, handleNext, activeIdxRef, transcriptData.length, stepLoopGroup]);
+    if (dir > 0) handleNext(cur); else handlePrev(cur);
+  }, [jumpToSentence, handleNext, handlePrev, activeIdxRef, transcriptData.length, stepLoopGroup, stepInLoopGroup]);
+  const goNext = useCallback((fromArg) => stepNav(1, false, fromArg), [stepNav]);
+  const goPrev = useCallback((fromArg) => stepNav(-1, false, fromArg), [stepNav]);
+  const goNextGroup = useCallback((fromArg) => stepNav(1, true, fromArg), [stepNav]);
+  const goPrevGroup = useCallback((fromArg) => stepNav(-1, true, fromArg), [stepNav]);
 
-  const goPrev = useCallback((fromArg) => {
-    const cur = (typeof fromArg === 'number' && fromArg >= 0) ? fromArg : (activeIdxRef.current ?? -1);
-    if (transcriptData.length === 0) return;
-    if (stepLoopGroup(-1, cur)) return;                       // 묶음 반복 중 → 이전 묶음
-    if (cur < 0) { jumpToSentence(0); return; }               // 미재생 → 첫 문장
-    handlePrev(cur);
-  }, [jumpToSentence, handlePrev, activeIdxRef, transcriptData.length, stepLoopGroup]);
-
-  // [함정 #8] 잠금화면/알림(MediaSession)의 이전·다음도 화면 ◀▶와 같은 goPrev/goNext(묶음 반복 인식).
+  // [함정 #8] 잠금화면/알림(MediaSession)의 이전·다음은 '묶음 단위'(거기엔 길게 누르기가 없다 — 사용자 결정).
   // 등록은 여기 한 곳, 한 번만 — 핸들러는 ref로 최신 함수를 부른다. 예전엔 useAudioPlayer도 따로 등록해
   // 대본이 바뀔 때마다(분석 배치·편집) 그쪽이 다시 덮어써, 잠금화면 버튼만 묶음을 무시했다.
   // 알림 버튼 탭은 사용자 제스처라 백그라운드에서도 seek+play가 정상 동작한다.
-  const goPrevRef = useRef(goPrev);
-  const goNextRef = useRef(goNext);
-  useEffect(() => { goPrevRef.current = goPrev; goNextRef.current = goNext; }, [goPrev, goNext]);
+  const goPrevRef = useRef(goPrevGroup);
+  const goNextRef = useRef(goNextGroup);
+  useEffect(() => { goPrevRef.current = goPrevGroup; goNextRef.current = goNextGroup; }, [goPrevGroup, goNextGroup]);
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
@@ -807,6 +807,7 @@ const App = () => {
     helpOpen: showShortcuts,
     playbackRate, handleRateChange,
     onPrevSentence: goPrev, onNextSentence: goNext,
+    onPrevGroup: goPrevGroup, onNextGroup: goNextGroup,
   });
 
   const removeFile = (id, e) => {
@@ -1421,6 +1422,8 @@ const App = () => {
               seekTo={seekTo}
               handlePrev={goPrev}
               handleNext={goNext}
+              handlePrevGroup={goPrevGroup}
+              handleNextGroup={goNextGroup}
               handleRateChange={handleRateChange}
               toggleLoop={toggleLoop}
               setShowAnalysis={setShowAnalysis}

@@ -4,7 +4,7 @@ import { hasOpenModal } from './useEscapeToClose';
 
 // 전역 키보드 단축키
 // Space: 재생/일시정지, Enter: 구간 반복, B: 분석 토글,
-// ←/→: 문장 이동, ↑/↓: 5초 탐색, [ / ]: 배속 -/+
+// ←/→: 문장 이동(묶음 반복 중엔 묶음 안에서), Shift+←/→: 이전·다음 묶음, ↑/↓: 5초 탐색, [ / ]: 배속 -/+
 //
 // 2026-11-27 점검에서 정한 규칙(화면에서 눌러 확인):
 //  ① 마우스로 누른 문장·해설·버튼에 초점이 남아 있어도 Space·Enter는 단축키다. Tab으로 온 경우만 '그 칸 누르기'.
@@ -27,6 +27,8 @@ export const useKeyboardShortcuts = ({
     handleRateChange,
     onPrevSentence,
     onNextSentence,
+    onPrevGroup,
+    onNextGroup,
     helpOpen = false,
 }) => {
     useEffect(() => {
@@ -80,8 +82,11 @@ export const useKeyboardShortcuts = ({
                     break;
                 case 'ArrowLeft':
                     e.preventDefault();
-                    // 버튼과 동일한 네비게이션 로직 사용 (묶음 반복이면 묶음 단위) — 없으면 기존 ±1 폴백
-                    if (onPrevSentence) {
+                    // 버튼과 동일한 네비게이션 로직 사용 — 없으면 기존 ±1 폴백
+                    // 그냥 누르면 문장(묶음 반복 중엔 묶음 안에서), Shift와 같이 누르면 이전 묶음(화면 버튼 길게 누르기와 같음)
+                    if (e.shiftKey && onPrevGroup) {
+                        onPrevGroup();
+                    } else if (onPrevSentence) {
                         onPrevSentence();
                     } else {
                         const idx = activeIdxRef.current ?? 0;
@@ -91,7 +96,9 @@ export const useKeyboardShortcuts = ({
                     break;
                 case 'ArrowRight':
                     e.preventDefault();
-                    if (onNextSentence) {
+                    if (e.shiftKey && onNextGroup) {
+                        onNextGroup();
+                    } else if (onNextSentence) {
                         onNextSentence();
                     } else {
                         const idx = activeIdxRef.current ?? 0;
@@ -137,5 +144,5 @@ export const useKeyboardShortcuts = ({
             window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('keyup', handleKeyUp);
         };
-    }, [mediaUrl, activeFile, togglePlay, toggleLoop, toggleGlobalAnalysis, jumpToSentence, activeIdxRef, lastActionTimeRef, videoRef, onToggleHelp, playbackRate, handleRateChange, onPrevSentence, onNextSentence, helpOpen]);
+    }, [mediaUrl, activeFile, togglePlay, toggleLoop, toggleGlobalAnalysis, jumpToSentence, activeIdxRef, lastActionTimeRef, videoRef, onToggleHelp, playbackRate, handleRateChange, onPrevSentence, onNextSentence, onPrevGroup, onNextGroup, helpOpen]);
 };

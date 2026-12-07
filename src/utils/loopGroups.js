@@ -42,3 +42,25 @@ export const slidingGroupBounds = (data, anchor, n) => {
 
     return { start: s, end: e };
 };
+
+/**
+ * 묶음 안에서 앞뒤 문장으로 한 칸 (묶음은 그대로, 끝에서는 묶음 안에서 돈다).
+ * 같은 시각을 공유하는 형제 문장들은 소리로 가를 수 없으므로 한 칸으로 친다(그 블록의 첫 문장으로 간다).
+ * @param {{start:number,end:number}} g  slidingGroupBounds 결과
+ * @param {number} cur  지금 문장(묶음 밖이면 가까운 끝 칸으로 친다)
+ * @param {number} dir  +1 다음 / -1 이전
+ * @returns {number|null}  갈 문장 번호. 묶음을 못 쓰면 null
+ */
+export const stepWithinGroup = (data, g, cur, dir) => {
+    if (!g || !Array.isArray(data) || !data[g.start] || !data[g.end]) return null;
+    // 묶음 안의 '칸'(시각이 달라지는 자리) 시작 번호들
+    const stops = [];
+    for (let i = g.start; i <= g.end; i++) {
+        if (i === g.start || data[i].seconds > data[i - 1].seconds) stops.push(i);
+    }
+    // 지금 문장이 든 칸(묶음 앞쪽 밖이면 첫 칸, 뒤쪽 밖이면 마지막 칸)
+    let at = 0;
+    for (let k = 0; k < stops.length; k++) if (stops[k] <= cur) at = k;
+    const next = (at + (dir > 0 ? 1 : -1) + stops.length) % stops.length;
+    return stops[next];
+};

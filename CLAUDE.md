@@ -378,7 +378,9 @@ blob URL은 '업로드 때 고른 File'을 가리키는 **임시 링크**다. �
 
 ### Keyboard Shortcuts (구현: `hooks/useKeyboardShortcuts.js`, 표시: `components/ShortcutsHelp.jsx`)
 
-Space: 재생/일시정지, Enter: 구간 반복, B: 분석 토글, ←/→: 문장 이동(묶음 반복 중엔 묶음 단위), ↑/↓: 5초 탐색, `[`/`]`: 배속 -/+, `?`: 도움말 토글. **단축키를 추가하면 `ShortcutsHelp.jsx`의 목록도 함께 갱신할 것**(둘이 따로 관리됨). ←/→는 App의 `goPrev`/`goNext`에 위임(모드 인식).
+Space: 재생/일시정지, Enter: 구간 반복, B: 분석 토글, ←/→: 문장 이동(묶음 반복 중엔 묶음 안에서), Shift+←/→: 이전·다음 묶음, ↑/↓: 5초 탐색, `[`/`]`: 배속 -/+, `?`: 도움말 토글. **단축키를 추가하면 `ShortcutsHelp.jsx`의 목록도 함께 갱신할 것**(둘이 따로 관리됨). ←/→는 App의 `goPrev`/`goNext`에 위임(모드 인식).
+
+**묶음 반복 중 이전·다음은 두 가지 (2026-12-07 사용자 결정)**: 짧게(화면 ⏮⏭ 톡, ←/→) = 묶음은 그대로 두고 그 안에서 한 문장씩, 끝에서는 묶음 안에서 돈다(`useAudioPlayer#stepInLoopGroup` — 앵커를 안 옮긴다. `jumpToSentence`를 쓰면 그 문장부터 새 묶음이 된다). 길게(화면 ⏮⏭ 0.4초 꾹 `useHoldButton`, Shift+←/→, 잠금화면 버튼) = 이전·다음 묶음(`goPrevGroup`/`goNextGroup`). 묶음 반복이 아니면 전부 한 문장씩.
 
 **단축키 규칙 (2026-11-27 점검, 사용자 보고 "문장을 누른 뒤 Space가 재생이 아니라 그쪽으로 스크롤")**:
 - **마우스로 누른 칸에 초점이 남아 있어도 Space·Enter는 단축키다.** 문장·해설 칸(`role=button tabIndex=0`)과 버튼은 마우스로 누르면 초점을 잡아, 뒤이은 Space·Enter가 '그 칸 다시 누르기'(문장 처음으로 되감기·풀이 접힘·▶ 다시 이동·[다음 문장] 한 번 더·고른 문장 풀림)로 먹혔다. `utils/inputModality.js#focusedByKeyboard`(마지막이 Tab이면 키보드, pointerdown이면 마우스)로 갈라 **Tab으로 온 경우만** 그 칸 누르기로 둔다 — 전역 핸들러와 `TranscriptItem#onKeyActivate` 둘 다 같은 함수를 본다. 버튼의 Space 누르기는 키를 뗄 때 일어나므로 단축키로 쓴 Space는 keyup도 막는다(`spaceTaken`, 안 막으면 재생이 두 번 바뀐다).
