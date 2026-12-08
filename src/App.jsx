@@ -49,6 +49,7 @@ import { useAudioPlayer } from './hooks/useAudioPlayer';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useFavorites } from './hooks/useFavorites';
 import { useAppUpdate } from './hooks/useAppUpdate';
+import { useBackButton } from './hooks/useBackButton';
 import { formatClock } from './utils/timeUtils';
 import { ANALYSIS_VERSION } from './services/prompts';
 
@@ -904,6 +905,9 @@ const App = () => {
       doHome();
     }
   };
+
+  // 휴대폰 '뒤로': 맨 위 창·팝오버 → 고치기 → 대본(첫 화면으로) 순서로 하나씩 닫는다. 첫 화면에서는 앱을 나간다.
+  useBackButton({ selectMode, inTranscript: files.length > 0, onExitSelect: exitSelectMode, onHome: handleHome });
 
   // Shared overlays for both Empty and Main states
   const overlays = (

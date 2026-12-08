@@ -11,6 +11,18 @@ const stack = [];
 let modalCount = 0;
 export const hasOpenModal = () => modalCount > 0;
 
+// 휴대폰 '뒤로' 버튼(useBackButton)도 같은 스택을 쓴다: 열린 창·팝오버 수를 알리고, 맨 위 하나를 닫는다.
+const layerListeners = new Set();
+const notifyLayers = () => layerListeners.forEach((fn) => fn());
+export const openLayerCount = () => stack.length;
+export const subscribeLayers = (fn) => { layerListeners.add(fn); return () => layerListeners.delete(fn); };
+export const closeTopLayer = () => {
+    const top = stack[stack.length - 1];
+    if (!top) return false;
+    top.current?.();
+    return true;
+};
+
 function handleKeyDown(e) {
     if (e.key !== 'Escape') return;
     const top = stack[stack.length - 1];
@@ -32,11 +44,13 @@ export const useEscapeToClose = (onClose, { modal = true } = {}) => {
         if (stack.length === 0) window.addEventListener('keydown', handleKeyDown);
         stack.push(handlerRef);
         if (modal) modalCount += 1;
+        notifyLayers();
         return () => {
             if (modal) modalCount -= 1;
             const idx = stack.indexOf(handlerRef);
             if (idx !== -1) stack.splice(idx, 1);
             if (stack.length === 0) window.removeEventListener('keydown', handleKeyDown);
+            notifyLayers();
         };
         // modal은 마운트 때 값으로 고정(창 종류는 열려 있는 동안 안 바뀐다)
         // eslint-disable-next-line react-hooks/exhaustive-deps
