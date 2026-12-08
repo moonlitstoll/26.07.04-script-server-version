@@ -1,22 +1,10 @@
 import { useRef, useEffect, useState } from 'react';
-import {
-    Play, Pause, Eye, EyeOff, BookOpen, Repeat, AlertCircle,
-    SkipBack, SkipForward
-} from 'lucide-react';
+import { Play, AlertCircle } from 'lucide-react';
 import { formatClock } from '../utils/timeUtils';
 import { fmtRate } from '../utils/playbackRates';
 import { SpeedPopover } from './ToolbarPopovers';
-import { analysisButtonText } from '../utils/analysisView';
-import { useHoldButton } from '../hooks/useHoldButton';
-
-// 컨트롤 바는 모든 크기를 min(Nvw, 최대px)로 잡는다.
-// 브라우저 확대(110% 등)를 하면 CSS 뷰포트 폭이 줄어드는데, px 고정값이면
-// 바 전체 폭이 화면을 넘겨 마지막 버튼(반복)이 잘려 나간다. vw 비례로 두면
-// 확대 시 버튼·썸네일·간격이 함께 축소돼 어떤 배율에서도 한 줄에 다 들어온다.
-// 아이콘도 같이 줄여야 하므로 lucide의 size 대신 클래스로 지정(SVG 속성보다 CSS가 우선).
-const ICON_SM = 'w-[min(4.2vw,16px)] h-[min(4.2vw,16px)]';
-const ICON_MD = 'w-[min(4.8vw,18px)] h-[min(4.8vw,18px)]';
-const ICON_LG = 'w-[min(5.3vw,20px)] h-[min(5.3vw,20px)]';
+import { TransportButton } from './TransportButtons';
+import { BAR_LOOK, ICON_LG } from './transportLooks';
 
 // 바 높이(평소). 진행바는 바 맨 위 가장자리의 띠라 줄을 차지하지 않는다.
 // 이력: 85px → 56px(2026-10-18, 대본 한 줄이라도 더) → 74px(2026-10-31, 사용자: 영상이 좀 커도 된다).
@@ -44,24 +32,20 @@ const PREVIEW_ASPECT_MAX = 16 / 9;
 // flex-shrink 대상으로 보지 않으므로 max-width로 직접 막아야 한다.
 const PREVIEW_MAX_W = 'calc(40vw - 24px)';
 
+// transport = 이전·재생·다음·반복·번역 보기 버튼이 쓰는 값·동작 묶음. App이 한 번 만들어 여기와 한 손 버튼
+// (FloatingTransport)에 똑같이 넘긴다 — 버튼 자체는 TransportButtons.jsx 한 부품이다.
 const PlayerControls = ({
-    attachVideo, mediaUrl, isPlaying, currentTime, duration,
-    playbackRate, isGlobalLoopActive, loopGroupSize = 1, currentSentenceIdx,
-    showAnalysis, showBreakdown = false, onCycleAnalysis, drillMode = false, showSpeedMenu,
-    togglePlay, seekTo, handlePrev, handleNext, handlePrevGroup, handleNextGroup,
-    handleRateChange, toggleLoop,
-    setShowAnalysis, setShowSpeedMenu,
+    transport,
+    attachVideo, mediaUrl, currentTime, duration,
+    playbackRate, showSpeedMenu,
+    seekTo, handleRateChange, setShowSpeedMenu,
     processFiles, onMediaError
 }) => {
+    const { isPlaying, togglePlay } = transport;
     // 백그라운드 연속재생: 소리는 <audio>가 담당(videoRef가 여기 붙음).
     // 크롬은 <video>를 화면 꺼짐 시 자동 정지시키나 <audio>는 계속 재생하므로,
     // 재생/클럭을 오디오로 옮기고 <video>는 음소거 시각 프리뷰로만 쓴다.
     const visualVideoRef = useRef(null);
-    const analysisButton = analysisButtonText({ showAnalysis, showBreakdown }, drillMode);
-    // 이전·다음 버튼: 톡 = 문장(묶음 반복 중엔 묶음 안에서), 꾹 = 이전·다음 묶음. 묶음 반복이 아니면 꾹도 한 문장.
-    const prevHold = useHoldButton(() => handlePrev(currentSentenceIdx), () => (handlePrevGroup || handlePrev)(currentSentenceIdx));
-    const nextHold = useHoldButton(() => handleNext(currentSentenceIdx), () => (handleNextGroup || handleNext)(currentSentenceIdx));
-    const groupLoopOn = isGlobalLoopActive && loopGroupSize > 1;
 
     // 프리뷰 박스 비율: 영상 메타데이터를 읽어 실제 비율로 맞춘다.
     // 파일이 바뀌면 렌더 중에 기본값으로 되돌린다(effect+setState 대신 React 권장 패턴).
@@ -305,59 +289,19 @@ const PlayerControls = ({
                                 />
                             )}
 
-                            {/* 번역/분석 3단계 순환: 👁 접힘 → 📖 풀이 펼침 → 🚫 숨김 (아이콘이 지금 상태를 보여준다).
-                                가리기에서는 👁 번역 → 📖 정답·해설 → 🚫 문장만 */}
-                            <button
-                                onClick={() => (onCycleAnalysis ? onCycleAnalysis() : setShowAnalysis(!showAnalysis))}
-                                title={analysisButton.title}
-                                aria-label={analysisButton.label}
-                                className={`flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)] rounded-lg border transition-all ${!showAnalysis ? 'bg-white dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700' : showBreakdown ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800' : 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border-indigo-100 dark:border-indigo-900'}`}
-                            >
-                                {!showAnalysis ? <EyeOff className={ICON_SM} /> : showBreakdown ? <BookOpen className={ICON_SM} /> : <Eye className={ICON_SM} />}
-                            </button>
+                            <TransportButton kind="analysis" look={BAR_LOOK} t={transport} />
                         </div>
 
                         {/* Main Controls */}
                         <div className="flex items-center gap-[min(1.2vw,6px)]">
-                            <button {...prevHold} aria-label="이전 문장" title={groupLoopOn ? '이전 문장 (길게 누르면 이전 묶음)' : '이전 문장'} style={{ WebkitTouchCallout: 'none' }} className="select-none touch-manipulation flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)] text-slate-400 dark:text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
-                                <SkipBack className={`${ICON_MD} fill-current`} />
-                            </button>
-
-                            <button
-                                onClick={togglePlay}
-                                aria-label={isPlaying ? '일시정지' : '재생'}
-                                className="w-[min(10vw,44px)] h-[min(10vw,44px)] shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full flex items-center justify-center shadow-lg shadow-indigo-200 dark:shadow-black/40 transition-transform active:scale-95"
-                            >
-                                {isPlaying
-                                    ? <Pause className={ICON_LG} fill="currentColor" />
-                                    : <Play className={`${ICON_LG} ml-0.5`} fill="currentColor" />}
-                            </button>
-
-                            <button {...nextHold} aria-label="다음 문장" title={groupLoopOn ? '다음 문장 (길게 누르면 다음 묶음)' : '다음 문장'} style={{ WebkitTouchCallout: 'none' }} className="select-none touch-manipulation flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)] text-slate-400 dark:text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors">
-                                <SkipForward className={`${ICON_MD} fill-current`} />
-                            </button>
+                            <TransportButton kind="prev" look={BAR_LOOK} t={transport} />
+                            <TransportButton kind="play" look={BAR_LOOK} t={transport} />
+                            <TransportButton kind="next" look={BAR_LOOK} t={transport} />
                         </div>
 
                         {/* Right: Loop Only */}
                         <div className="flex items-center gap-[min(1vw,4px)]">
-                            <button
-                                onClick={toggleLoop}
-                                aria-label={isGlobalLoopActive
-                                    ? `문장 반복 끄기${loopGroupSize > 1 ? ` (${loopGroupSize}문장 묶음)` : ''}`
-                                    : '문장 반복 켜기'}
-                                aria-pressed={isGlobalLoopActive}
-                                className={`relative flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)] rounded-lg border transition-all ${isGlobalLoopActive ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800 shadow-sm' : 'bg-white dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700'}`}
-                                title={loopGroupSize > 1 ? `${loopGroupSize}문장 묶음 반복` : 'Toggle Global Sentence Loop'}
-                            >
-                                <Repeat className={`${ICON_SM} ${isGlobalLoopActive ? 'animate-pulse' : ''}`} />
-                                {/* 묶음 수 배지: absolute라 버튼의 min-content 폭에 1px도 기여하지 않는다.
-                                    (하단 바는 폭 여유가 9px뿐이라 인라인으로 넣으면 반복 버튼이 잘린다) */}
-                                {loopGroupSize > 1 && (
-                                    <span className="pointer-events-none absolute -top-1 -right-1 min-w-[13px] h-[13px] px-[2px] rounded-full bg-amber-500 text-white dark:bg-amber-600 dark:text-amber-50 text-[9px] font-black leading-[13px] text-center shadow-sm">
-                                        {loopGroupSize}
-                                    </span>
-                                )}
-                            </button>
+                            <TransportButton kind="loop" look={BAR_LOOK} t={transport} />
                         </div>
 
                     </div>

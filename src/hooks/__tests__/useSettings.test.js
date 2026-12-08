@@ -203,3 +203,27 @@ describe('유지하지 않기로 한 것들은 config에 없다', () => {
         }
     });
 });
+
+describe('한 손 버튼', () => {
+    it('없으면 끔, 높이 60% (PC에서는 필요 없어 처음엔 꺼 둔다)', () => {
+        const cfg = loadFromStorage();
+        expect(cfg.floatSide).toBe('off');
+        expect(cfg.floatTop).toBe(60);
+    });
+    it('고른 자리와 높이는 그대로 유지된다', () => {
+        store.set('miniapp_float_side', 'right');
+        store.set('miniapp_float_top', '45');
+        const cfg = loadFromStorage();
+        expect(cfg.floatSide).toBe('right');
+        expect(cfg.floatTop).toBe(45);
+    });
+    it('오염값은 끔·범위 안으로 (버튼이 화면 밖으로 나가지 않게)', () => {
+        store.set('miniapp_float_side', 'middle');
+        store.set('miniapp_float_top', '300');
+        const cfg = loadFromStorage();
+        expect(cfg.floatSide).toBe('off');
+        expect(cfg.floatTop).toBe(90);
+        store.set('miniapp_float_top', 'abc');
+        expect(loadFromStorage().floatTop).toBe(60);
+    });
+});

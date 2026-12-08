@@ -7,6 +7,7 @@ import { SPEECH_TAIL_PAD, TAIL_PAD_MIN, TAIL_PAD_MAX } from '../utils/speechSegm
 import { mediaStore } from '../utils/MediaStore';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { THEME_OPTIONS } from '../utils/theme';
+import { FLOAT_SIDES, FLOAT_TOP_MIN, FLOAT_TOP_MAX, FLOAT_TOP_STEP, FLOAT_ORDER, placeFloat } from '../utils/floatTransport';
 import OfflineStatus from './OfflineStatus';
 
 const MARKER_PRESETS = ['※', '#', '|', '·', '❖', '∂', '¤'];
@@ -15,6 +16,35 @@ const formatBytes = (b) => {
     if (!b || b <= 0) return '0 MB';
     const mb = b / (1024 * 1024);
     return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(0)} MB`;
+};
+
+// 한 손 버튼 높이 미리보기: 설정 창이 화면을 덮어 뒤의 버튼이 안 보이므로, 작은 휴대폰 그림에 같은 계산(placeFloat)으로 자리를 그린다.
+// 그림 속 대본 영역은 휴대폰에서 보통 나오는 높이(520px)를 줄인 것이다.
+const PREVIEW_AREA_H = 520;
+const PREVIEW_SCALE = 0.22;
+const FloatPreview = ({ side, topPct }) => {
+    const { top, size, gap } = placeFloat({ areaH: PREVIEW_AREA_H, topPct });
+    const k = PREVIEW_SCALE;
+    const dot = Math.round(size * k);
+    return (
+        <div aria-hidden="true" className="shrink-0 w-[74px] rounded-xl border-2 border-slate-300 dark:border-slate-600 overflow-hidden bg-slate-50 dark:bg-slate-900">
+            <div className="h-[10px] bg-slate-200 dark:bg-slate-700" />
+            <div className="relative px-1.5 py-1.5 space-y-[5px]" style={{ height: `${Math.round(PREVIEW_AREA_H * k)}px` }}>
+                {Array.from({ length: 13 }, (_, i) => (
+                    <div key={i} className="h-[3px] rounded bg-slate-200 dark:bg-slate-700" style={{ width: `${[92, 70, 84, 55][i % 4]}%` }} />
+                ))}
+                <div
+                    className={`absolute flex flex-col ${side === 'left' ? 'left-1' : 'right-1'}`}
+                    style={{ top: `${Math.round(top * k)}px`, gap: `${Math.max(1, Math.round(gap * k))}px` }}
+                >
+                    {FLOAT_ORDER.map((kind) => (
+                        <span key={kind} className={`rounded-full ${kind === 'play' ? 'bg-indigo-500' : 'bg-slate-500 dark:bg-slate-300'}`} style={{ width: `${dot}px`, height: `${dot}px` }} />
+                    ))}
+                </div>
+            </div>
+            <div className="h-[16px] bg-slate-200 dark:bg-slate-700" />
+        </div>
+    );
 };
 
 const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
@@ -165,6 +195,52 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                             ))}
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">시스템 = 휴대폰·PC의 다크 모드 설정을 따라갑니다.</p>
+                    </div>
+
+                    {/* 한 손 버튼 — 고르면 바로 적용. 켜면 높이 막대와 작은 휴대폰 그림이 나온다. */}
+                    <div className="space-y-2 pt-4 border-t border-slate-50 dark:border-slate-700/60">
+                        <label className="text-sm font-bold text-slate-700 dark:text-slate-300">한 손 버튼</label>
+                        <div className="flex w-full rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                            {FLOAT_SIDES.map((v) => (
+                                <button
+                                    key={v}
+                                    onClick={() => updateField('floatSide', v)}
+                                    aria-pressed={config.floatSide === v}
+                                    className={`flex-1 py-2 text-sm font-bold transition-colors ${config.floatSide === v
+                                        ? 'bg-indigo-600 text-white'
+                                        : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
+                                >
+                                    {{ off: '끔', left: '왼쪽', right: '오른쪽' }[v]}
+                                </button>
+                            ))}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">이전·재생·다음·반복·번역 보기 버튼을 대본 옆에 흐리게 한 벌 더 띄웁니다. 아래 줄 버튼과 똑같이 움직입니다.</p>
+                        {config.floatSide !== 'off' && (
+                            <div className="flex items-center gap-4 pt-1">
+                                <FloatPreview side={config.floatSide} topPct={config.floatTop} />
+                                <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between">
+                                        <label htmlFor="float-top" className="text-sm font-bold text-slate-700 dark:text-slate-300">높이</label>
+                                        <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{config.floatTop}%</span>
+                                    </div>
+                                    <input
+                                        id="float-top"
+                                        type="range"
+                                        min={FLOAT_TOP_MIN}
+                                        max={FLOAT_TOP_MAX}
+                                        step={FLOAT_TOP_STEP}
+                                        value={config.floatTop}
+                                        onChange={(e) => updateField('floatTop', parseInt(e.target.value, 10))}
+                                        className="w-full h-2 mt-3 bg-slate-100 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                                    />
+                                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 font-bold px-1">
+                                        <span>위</span>
+                                        <span>아래</span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">왼쪽 그림에서 자리를 확인하세요.</p>
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {/* Model Info Toggle */}

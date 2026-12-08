@@ -59,6 +59,7 @@ import TranscriptItem from './components/TranscriptItem';
 import SettingsModal from './components/SettingsModal';
 import CacheHistoryModal from './components/CacheHistoryModal';
 import PlayerControls from './components/PlayerControls';
+import FloatingTransport from './components/FloatingTransport';
 import EmptyState from './components/EmptyState';
 import ConfirmModal from './components/ConfirmModal';
 import Toast from './components/Toast';
@@ -368,6 +369,16 @@ const App = () => {
   const goPrev = useCallback((fromArg) => stepNav(-1, false, fromArg), [stepNav]);
   const goNextGroup = useCallback((fromArg) => stepNav(1, true, fromArg), [stepNav]);
   const goPrevGroup = useCallback((fromArg) => stepNav(-1, true, fromArg), [stepNav]);
+
+  // 이전·재생·다음·반복·번역 보기 버튼이 쓰는 값·동작 묶음. 아래 줄(PlayerControls)과 한 손 버튼(FloatingTransport)에
+  // 이것 하나를 똑같이 넘긴다 — 두 자리의 버튼이 늘 같은 동작을 하게(2026-12-08 사용자 조건). 한쪽에만 따로 넘기지 말 것.
+  const transport = {
+    isPlaying, togglePlay,
+    currentSentenceIdx: activeSentenceIdx,
+    handlePrev: goPrev, handleNext: goNext, handlePrevGroup: goPrevGroup, handleNextGroup: goNextGroup,
+    isGlobalLoopActive, loopGroupSize: effLoopN, toggleLoop,
+    showAnalysis, showBreakdown, onCycleAnalysis: toggleGlobalAnalysis, setShowAnalysis, drillMode,
+  };
 
   // [함정 #8] 잠금화면/알림(MediaSession)의 이전·다음은 '묶음 단위'(거기엔 길게 누르기가 없다 — 사용자 결정).
   // 등록은 여기 한 곳, 한 번만 — 핸들러는 ref로 최신 함수를 부른다. 예전엔 useAudioPlayer도 따로 등록해
@@ -1305,6 +1316,10 @@ const App = () => {
               </div>
             )}
             <div ref={scrollContainerRef} onScroll={onTranscriptScroll} className="flex-1 w-full overflow-y-auto bg-[#F8FAFC] dark:bg-slate-900" onClick={() => { setShowSpeedMenu(false); }}>
+              {/* 한 손 버튼: 설정에서 켰을 때만. 고치기(문장 선택) 중에는 문장을 눌러 골라야 해서 숨긴다 */}
+              {config.floatSide !== 'off' && !selectMode && (
+                <FloatingTransport transport={transport} side={config.floatSide} topPct={config.floatTop} areaRef={scrollContainerRef} />
+              )}
               {/* PC에서 카드가 1100px까지 늘어나 풀이 한 줄이 90자를 넘었다 → 3xl(768px). 툴바도 같은 폭 */}
               <div className="max-w-3xl mx-auto px-2 md:px-6 pb-32">
                 {isAnalyzing || isSwitchingFile ? (
@@ -1426,29 +1441,15 @@ const App = () => {
 
             {/* Bottom Player Controls */}
             <PlayerControls
+              transport={transport}
               attachVideo={attachVideo}
               mediaUrl={mediaUrl}
-              isPlaying={isPlaying}
               currentTime={currentTime}
               duration={duration}
               playbackRate={playbackRate}
-              isGlobalLoopActive={isGlobalLoopActive}
-              loopGroupSize={effLoopN}
-              currentSentenceIdx={activeSentenceIdx}
-              showAnalysis={showAnalysis}
-              showBreakdown={showBreakdown}
-              onCycleAnalysis={toggleGlobalAnalysis}
-              drillMode={drillMode}
               showSpeedMenu={showSpeedMenu}
-              togglePlay={togglePlay}
               seekTo={seekTo}
-              handlePrev={goPrev}
-              handleNext={goNext}
-              handlePrevGroup={goPrevGroup}
-              handleNextGroup={goNextGroup}
               handleRateChange={handleRateChange}
-              toggleLoop={toggleLoop}
-              setShowAnalysis={setShowAnalysis}
               setShowSpeedMenu={setShowSpeedMenu}
               processFiles={connectMedia}
               onMediaError={handleMediaError}

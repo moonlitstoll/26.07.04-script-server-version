@@ -3,6 +3,7 @@ import { clampLoopGroupSize } from '../utils/loopGroups';
 import { SPEECH_TAIL_PAD, clampTailPad } from '../utils/speechSegments';
 import { modelIdsForStage } from '../constants/models';
 import { normalizeThemePref, DEFAULT_THEME } from '../utils/theme';
+import { normalizeFloatSide, clampFloatTop, DEFAULT_FLOAT_SIDE, DEFAULT_FLOAT_TOP } from '../utils/floatTransport';
 
 const DEFAULTS = {
     apiKey: '',
@@ -34,6 +35,9 @@ const DEFAULTS = {
     showBreakdown: false, // 분석의 괄호 속 요소 풀이 펼침. 기본은 접힘 — 휴대폰에서 문장 하나가 한 화면에 들어오게(2026-09).
     // 화면 테마: 'system'(기기 설정 따라감, 기본) | 'light' | 'dark'. 설정창에서만 바꾼다(툴바 버튼 없음).
     theme: DEFAULT_THEME,
+    // 한 손 버튼(대본 위에 떠 있는 이전·재생·다음·반복·번역 보기): 'off'(기본) | 'left' | 'right', 높이는 위에서부터 %(utils/floatTransport).
+    floatSide: DEFAULT_FLOAT_SIDE,
+    floatTop: DEFAULT_FLOAT_TOP,
     drillRound: 0,        // 빈칸 섞기 시드. 화면에 드러나지 않지만, 리셋되면 보던 문제가 바뀐다.
 };
 
@@ -65,6 +69,8 @@ const STORAGE_KEYS = {
     showBreakdown: 'miniapp_show_breakdown',
     drillRound: 'miniapp_drill_round',
     theme: 'miniapp_theme',
+    floatSide: 'miniapp_float_side',
+    floatTop: 'miniapp_float_top',
 };
 
 // export: 저장값 파싱 규칙(기본값·화이트리스트·범위)을 테스트가 직접 검증하기 위함.
@@ -123,6 +129,11 @@ export function loadFromStorage() {
         showBreakdown: localStorage.getItem(STORAGE_KEYS.showBreakdown) === 'true',
         // 세 값 외의 오염값은 'system'. index.html의 인라인 스크립트도 같은 키를 읽는다(첫 화면 번쩍임 방지).
         theme: normalizeThemePref(localStorage.getItem(STORAGE_KEYS.theme)),
+        // 오염값은 끔·기본 높이로(범위 밖 높이는 가둔다 — 버튼이 화면 밖으로 나가지 않게).
+        floatSide: normalizeFloatSide(localStorage.getItem(STORAGE_KEYS.floatSide)),
+        floatTop: localStorage.getItem(STORAGE_KEYS.floatTop) !== null
+            ? clampFloatTop(localStorage.getItem(STORAGE_KEYS.floatTop))
+            : DEFAULT_FLOAT_TOP,
         drillRound: (() => {
             const n = parseInt(localStorage.getItem(STORAGE_KEYS.drillRound), 10);
             return Number.isFinite(n) && n >= 0 ? n : DEFAULTS.drillRound;
