@@ -196,7 +196,7 @@ export const useMediaCache = ({
                 f.file?.name === name && (size == null || f.file?.size === size)
             );
             if (matchingFile) {
-                if (stage2AbortRef && stage2AbortRef.current) stage2AbortRef.current.abort();
+                stage2AbortRef?.current?.get?.(matchingFile.id)?.abort(); // 지우는 영상의 분석만 멈춘다
                 if (setFiles) {
                     // 지금 보던 영상을 지웠을 때만 다른 열린 영상(없으면 홈)으로 넘어간다.
                     // 예전엔 '보던 영상'이 아니라 목록 첫 영상과 비교해, 여러 개를 열었을 때 두 번째 이후를

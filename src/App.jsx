@@ -166,7 +166,7 @@ const App = () => {
     updateField('showBreakdown', next.showBreakdown);
     updateField('showAnalysis', next.showAnalysis);
   }, [updateField]);
-  const stage2AbortRef = useRef(null);
+  const stage2AbortRef = useRef(new Map()); // fileId → 그 영상 분석의 중단 스위치(영상마다 따로)
   // 현재 Stage 2가 돌고 있는 파일: Map<fileId, 실행중인 개수>.
   // 왜 필요한가: loadCache는 미분석 문장이 남아 있으면 Stage 2를 새로 시작하는데,
   // runStage2는 첫 줄에서 기존 실행을 abort한다 → 분석 중인 대본을 목록에서 다시 탭하면
@@ -861,9 +861,7 @@ const App = () => {
   };
 
   const doRemoveFile = (id) => {
-    if (activeFileId === id && stage2AbortRef.current) {
-      stage2AbortRef.current.abort();
-    }
+    if (activeFileId === id) stage2AbortRef.current.get(id)?.abort();
     setFiles(prev => {
       const fileToRemove = prev.find(f => f.id === id);
       if (fileToRemove && fileToRemove.url) URL.revokeObjectURL(fileToRemove.url);
@@ -1122,10 +1120,10 @@ const App = () => {
       )}
 
       {/* [재분석 진행] 전체 스피너가 없는 백그라운드 분석(재분석·이어서분석) 중 상단에 진행률 표시 */}
-      {stage2Progress && stage2Progress.fileId === activeFileId && contentReady && (
+      {stage2Progress?.[activeFileId] && contentReady && (
         <div className="flex-none flex items-center gap-2 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm">
           <div className="w-3.5 h-3.5 shrink-0 border-2 border-emerald-300 dark:border-emerald-700 border-t-emerald-600 rounded-full animate-spin" />
-          <Stage2ProgressText progress={stage2Progress} />
+          <Stage2ProgressText progress={stage2Progress[activeFileId]} />
         </div>
       )}
 

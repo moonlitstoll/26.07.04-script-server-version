@@ -83,10 +83,11 @@ export const useMediaAnalysis = ({
     const autoSpeechQueueRef = useRef(new Map());  // 다른 감지가 도는 동안 차례를 기다리는 파일
     // 1단계가 구글 파일 저장소에 올린 전체 오디오(utils/audioReuse) — '대사만' 감지가 다시 올리지 않고 재사용
     const stage1AudioRef = useRef(new Map());
-    const stage1AbortRef = useRef(null);
-    // 중단 채널(stage1AbortRef)은 하나뿐이다. 지금 그 채널을 쥔 '첫 전사'의 fileId(다시 전사가 쥐고 있으면 null) —
-    // '전사 중단'이 다른 파일의 전사를 끊지 않게 한다.
-    const stage1OwnerRef = useRef(null);
+    // fileId → 그 영상 '첫 전사'의 중단 스위치. 영상마다 따로 둔다(2026-12-08).
+    // 예전엔 스위치가 하나뿐이라, 새 영상을 받아쓰는 중에 다른 대본을 '다시 전사'하면 새 영상의 전사가 끊기고
+    // (반대로 다시 전사 중에 새 영상을 올리면 다시 전사가 끊기고), 실패한 영상의 '다시 시도'가 다른 영상의 전사를 끊었다.
+    // 다시 전사·복구·구간 전사는 작업마다 제 스위치를 쓴다(runRetranscribeJob).
+    const stage1CtrlRef = useRef(new Map());
     // fileId → '전사 중단'을 누른 횟수. 첫 전사는 시작할 때 이 값을 기억하고, 요청을 보내기 전에 값이 바뀌었으면 멈춘다 —
     // 시작 직후(파일 읽는 중)에는 아직 끊을 요청이 없어서, 예전엔 '취소했습니다'라고 보여 주고 전사는 그대로 나갔다(2026-11-21 재현).
     const stage1GenRef = useRef(new Map());
@@ -103,7 +104,10 @@ export const useMediaAnalysis = ({
     const stage2CarryRef = useRef(new Map());
     const analysisQueueRef = useRef([]);   // 순차 분석 대기 파일 목록
     const queueRunningRef = useRef(false);  // 큐 워커 실행 중 여부
-    const stage2RunIdRef = useRef(0); // 최신 Stage 2 실행만 진행배너를 정리(옛 실행이 새 배너를 지우지 않게)
+    const stage2RunIdRef = useRef(0); // Stage 2 실행 번호
+    const stage2LatestRunRef = useRef(new Map()); // fileId → 그 영상의 최신 실행 번호(옛 실행이 새 진행 띠를 지우지 않게)
+    // 그 영상의 분석만 멈춘다(stage2AbortRef.current = Map fileId → AbortController). 다른 영상의 분석은 그대로 돈다.
+    const abortStage2 = (fileId) => { stage2AbortRef.current.get(fileId)?.abort(); };
     const quotaWarnedRef = useRef(false); // 용량 경고 세션당 1회만(반복 저장 스팸 방지)
     const unsavedRef = useRef(new Map()); // `${name}_${size}` → 저장에 실패한 마지막 내용 { fileInfo, data, status, extra }
     const [unsavedKeys, setUnsavedKeys] = useState(() => new Set()); // 화면 띠 표시용(위 Map의 키)
@@ -218,15 +222,23 @@ export const useMediaAnalysis = ({
     // loadCache가 '이 파일 분석이 지금 돌고 있나'를 보고 재시작을 건너뛰는 데 쓴다
     // (재시작하면 runStage2 첫 줄의 abort가 진행 중이던 요청을 죽여 중복 비용이 든다).
     // finally로 감싸 예외·중단에도 표시가 남지 않게 한다.
+    // [중단 스위치] 영상마다 하나(stage2AbortRef.current = Map fileId → AbortController, 2026-12-08).
+    // 같은 영상의 분석이 돌고 있으면 그것만 멈추고 새로 돈다. 예전엔 스위치가 하나라 대본 B를 고치거나
+    // 열면(남은 분석 이어 하기) 다른 영상 A의 분석이 말없이 멈췄다.
     const runStage2 = async (fileId, ...rest) => {
+        const ctrls = stage2AbortRef.current;
+        ctrls.get(fileId)?.abort();
+        const ctrl = new AbortController();
+        ctrls.set(fileId, ctrl);
         const m = stage2ActiveRef?.current;
         if (m) m.set(fileId, (m.get(fileId) || 0) + 1);
         stage2ModelRef.current.set(fileId, rest[3]); // rest = [fileInfo, transcript, apiKey, modelId, opts]
         let res = null;
         try {
-            res = await runStage2Inner(fileId, ...rest);
+            res = await runStage2Inner(fileId, rest[0], rest[1], rest[2], rest[3], { ...(rest[4] || {}), signal: ctrl.signal });
             return res;
         } finally {
+            if (ctrls.get(fileId) === ctrl) ctrls.delete(fileId);
             if (m) {
                 const n = (m.get(fileId) || 1) - 1;
                 if (n > 0) m.set(fileId, n); else m.delete(fileId);
@@ -244,12 +256,8 @@ export const useMediaAnalysis = ({
 
     const runStage2Inner = async (fileId, fileInfo, transcript, currentApiKey, currentModelId, opts = {}) => {
         // reportPartialFail: 부분 실패 시 이 함수가 직접 토스트를 띄울지. 재분석(원본 복원 로직)에서는 false로 두고 호출부가 처리.
-        const { reportPartialFail = true } = opts;
+        const { reportPartialFail = true, signal } = opts; // signal = 이 영상의 중단 스위치(runStage2가 만든다)
         console.log(`[Stage 2] Starting FULL BATCH Analysis for file ${fileId}...`);
-
-        if (stage2AbortRef.current) stage2AbortRef.current.abort();
-        stage2AbortRef.current = new AbortController();
-        const { signal } = stage2AbortRef.current;
 
         const pendingIndices = transcript
             .map((item, idx) => ({ item, idx }))
@@ -345,10 +353,12 @@ export const useMediaAnalysis = ({
         };
 
         // [진행 표시] 백그라운드 분석 시작 — 상단 배너용 (전체 스피너가 없는 재분석/이어서분석에서 노출)
+        // stage2Progress = { [fileId]: 진행 } — 두 영상의 분석이 같이 돌아도 서로의 띠를 덮지 않는다
         const myRun = ++stage2RunIdRef.current;
-        setStage2Progress({ fileId, done: 0, total: pendingIndices.length, startedAt: Date.now(), note: '' });
+        stage2LatestRunRef.current.set(fileId, myRun);
+        setStage2Progress(p => ({ ...(p || {}), [fileId]: { fileId, done: 0, total: pendingIndices.length, startedAt: Date.now(), note: '' } }));
         // 띠의 두 번째 줄 — 재시도·자동 교정처럼 숫자가 안 오르는 동안 '지금 뭘 하는지'. 묶음이 끝나면 비운다.
-        const setNote = (note) => setStage2Progress(p => (p && p.fileId === fileId ? { ...p, note } : p));
+        const setNote = (note) => setStage2Progress(p => (p && p[fileId] ? { ...p, [fileId]: { ...p[fileId], note } } : p));
         const onBatchStatus = (st) => {
             if (st.phase === 'wait') setNote(`재시도 ${st.attempt}/${st.maxAttempts} · ${st.reason} (${Math.max(1, Math.round(st.waitMs / 1000))}초 뒤)`);
             else if (st.attempt > 1) setNote(`재시도 ${st.attempt}/${st.maxAttempts} 요청 중`);
@@ -407,7 +417,7 @@ export const useMediaAnalysis = ({
                     });
                     totalSuccessCount += groupSuccess;
                     const shown = updateGlobalState(workingData); // null = 쓸 곳 없음(지워진 대본) → 저장도 안 함
-                    setStage2Progress(p => ({ ...(p || {}), fileId, done: totalSuccessCount, total: pendingIndices.length, note: '' }));
+                    setStage2Progress(p => ({ ...(p || {}), [fileId]: { ...(p?.[fileId] || {}), fileId, done: totalSuccessCount, total: pendingIndices.length, note: '' } }));
                     // 상태는 묶음 수가 아니라 실제 분석된 문장으로 — 예전엔 0문장 성공 묶음도 성공으로 세어, 마지막 묶음 뒤
                     // 마무리 저장까지(점검 실측 약 33초) 빈 문장이 있는데도 'completed'로 저장돼 있었다(그사이 중단되면 그대로 남음)
                     if (shown) persistCache(fileInfo, shown, saveStatusOf(shown));
@@ -547,8 +557,15 @@ export const useMediaAnalysis = ({
         // 끝까지 돌았으면 문장별 모델 기억을 지운다. 중단됐으면 남겨 둔다 — 이어받는 분석이 남은 문장을 같은 모델로 돈다.
         if (!signal.aborted && carry && stage2CarryRef.current.get(fileId) === carry) stage2CarryRef.current.delete(fileId);
 
-        // 이 실행이 최신일 때만 진행배너 정리 (옛 실행이 새 배너를 지우지 않게)
-        if (stage2RunIdRef.current === myRun) setStage2Progress(null);
+        // 이 영상의 최신 실행일 때만 진행 띠 정리 (옛 실행이 새 띠를 지우지 않게)
+        if (stage2LatestRunRef.current.get(fileId) === myRun) {
+            stage2LatestRunRef.current.delete(fileId);
+            setStage2Progress(p => {
+                if (!p || !p[fileId]) return p;
+                const { [fileId]: _gone, ...rest } = p;
+                return Object.keys(rest).length ? rest : null;
+            });
+        }
 
         // 최종적으로 여전히 미분석인 대상 = 실패 문장
         const failedIndices = pendingIndices.filter(idx => !workingData[idx].isAnalyzed);
@@ -622,12 +639,19 @@ export const useMediaAnalysis = ({
      * Stage 1 실행 공통 로직
      */
     // identity: 캐시 신원(원본 파일). file은 메모리 적재본이라 크기가 다를 수 있다(runStage2의 fileInfo 주의와 같은 이유)
-    const runStage1 = async (fileId, file, precomputedDuration = null, identity = file) => {
-        // 기존 Stage 1 중단
-        if (stage1AbortRef.current) stage1AbortRef.current.abort();
-        stage1AbortRef.current = new AbortController();
-        stage1OwnerRef.current = fileId; // '전사 중단'은 이 파일 것일 때만 이 채널을 끊는다
-        const { signal } = stage1AbortRef.current;
+    // 같은 영상의 앞 전사만 멈추고(다시 시도) 다른 영상의 전사는 건드리지 않는다. 끝나면 스위치를 치운다.
+    const runStage1 = async (fileId, ...rest) => {
+        const ctrls = stage1CtrlRef.current;
+        ctrls.get(fileId)?.abort();
+        const ctrl = new AbortController();
+        ctrls.set(fileId, ctrl);
+        try {
+            return await runStage1Inner(fileId, ctrl.signal, ...rest);
+        } finally {
+            if (ctrls.get(fileId) === ctrl) ctrls.delete(fileId);
+        }
+    };
+    const runStage1Inner = async (fileId, signal, file, precomputedDuration = null, identity = file) => {
 
         // 호출부에서 이미 계산했으면 재사용, 아니면 여기서 계산 (중복 계산 방지)
         let fileDuration = precomputedDuration;
@@ -924,8 +948,8 @@ export const useMediaAnalysis = ({
         const gen = stage1GenRef.current.get(fileId) || 0; // 누른 순간의 취소 세대 — 아래 기다림 사이에 '전사 중단'을 누르면 전사를 보내지 않는다
         // 인터넷이 없으면 아래에서 대본을 비우기 전에 멈춘다
         if (isOffline()) { if (showToast) showToast({ message: OFFLINE_MESSAGE, type: 'error' }); return; }
-        // 기존 Stage 2 중단
-        if (stage2AbortRef.current) stage2AbortRef.current.abort();
+        // 이 영상의 Stage 2 중단(다른 영상의 분석은 그대로)
+        abortStage2(fileId);
 
         // [경합 제거] 업데이터 안에서 값을 꺼내고 setTimeout(0)으로 기다리면, React 18 스케줄러가
         // 그보다 늦게 돌 때 값이 비어 조용히 return 한다(버튼을 눌러도 아무 일이 없음).
@@ -953,10 +977,11 @@ export const useMediaAnalysis = ({
 
     // 다시 전사가 결과 없이 끝났을 때, 시작하며 멈춰 둔 분석을 다시 켠다.
     // 예전엔 남은 문장이 '분석 중' 표시만 단 채 멈춰 있었다(대본을 다시 열어야 이어짐, 2026-11-19 재현).
-    // 그사이 다른 분석이 새로 시작됐으면(중단 채널이 새것) 건드리지 않는다 — 다시 부르면 도는 요청을 끊어 비용이 두 번 든다.
+    // 그사이 이 영상의 분석이 새로 시작됐으면 건드리지 않는다 — 다시 부르면 도는 요청을 끊어 비용이 두 번 든다.
     const resumeAnalysis = (fileId, targetFile, model) => {
         if (!apiKey) return;
-        if (stage2AbortRef.current && !stage2AbortRef.current.signal.aborted) return;
+        const running = stage2AbortRef.current.get(fileId);
+        if (running && !running.signal.aborted) return;
         const live = liveEntry(fileId)?.data;
         if (!Array.isArray(live) || !live.some(d => !d.isAnalyzed && !d.analysisFailed)) return;
         runStage2(fileId, targetFile, live, apiKey, model || stage2Model);
@@ -1000,7 +1025,7 @@ export const useMediaAnalysis = ({
 
         // 진행 중인 분석을 멈춘다(결과를 넣은 뒤 다시 돌린다). 결과 없이 끝나면 같은 모델로 이어 간다.
         const resumeModel = stage2ActiveRef?.current?.get(fileId) ? stage2ModelRef.current.get(fileId) : null;
-        if (stage2AbortRef.current) stage2AbortRef.current.abort();
+        abortStage2(fileId);
 
         // 대상 문장에 '다시 전사 중' 표시
         commitData(fileId, syncBusyFlags(requestData, busyKeysOf(fileId)));
@@ -1042,11 +1067,9 @@ export const useMediaAnalysis = ({
             }
             const targetUrl = entry.url || null;
 
-            // 재전사도 Stage 1 계열 → 같은 abort 채널 사용 (새 영상 전사가 시작되면 함께 취소됨)
-            if (stage1AbortRef.current) stage1AbortRef.current.abort();
-            stage1AbortRef.current = new AbortController();
-            stage1OwnerRef.current = null; // 첫 전사가 아니다 — 첫 전사 화면의 '전사 중단'이 이 작업을 끊지 않는다
-            const { signal } = stage1AbortRef.current;
+            // 이 작업만의 중단 스위치 — 예전엔 첫 전사와 스위치를 같이 써서, 새 영상 전사가 시작되면 이 작업이 끊기고
+            // 이 작업이 시작되면 다른 영상의 첫 전사가 끊겼다(2026-12-08 영상마다 따로).
+            const { signal } = new AbortController();
 
             try {
                 // 온디맨드/클라우드 파일 + 캐시 복원 자리표시자 대응 (3단 폴백) — 예전엔 자리표시자를 그대로 넘겨
@@ -1210,8 +1233,8 @@ export const useMediaAnalysis = ({
         }
         if (!indices || indices.length === 0) return;
 
-        // 진행 중인 Stage 2 중단 (재분석으로 재개)
-        if (stage2AbortRef.current) stage2AbortRef.current.abort();
+        // 이 영상의 진행 중인 Stage 2 중단 (재분석으로 재개)
+        abortStage2(fileId);
 
         const idxSet = new Set(indices);
         // 경합 제거 — 최신 사본(filesRef)에서 동기적으로 계산하고 상태엔 결과만 반영한다.
@@ -1748,7 +1771,7 @@ export const useMediaAnalysis = ({
         // 분석이 도는 중이면 먼저 멈춘다 — 분석은 시작 때 사본을 들고 있다가 묶음마다 통째로 덮어써서,
         // 안 멈추면 지운 문장이 다음 묶음이 끝날 때 되살아나 저장까지 된다. 남은 미분석 문장은 아래에서 이어서 분석.
         const wasAnalyzing = !!stage2ActiveRef?.current?.get(fileId);
-        if (wasAnalyzing && stage2AbortRef.current) stage2AbortRef.current.abort();
+        if (wasAnalyzing) abortStage2(fileId);
         commitData(fileId, newData);
 
         // 휴지통에 보관 (10초 실행취소가 지나도 나중에 복구 가능)
@@ -1821,7 +1844,7 @@ export const useMediaAnalysis = ({
             if (showToast) showToast({ message: '대본이 닫혀 있어 되돌리지 못했어요.', type: 'error' });
             return;
         }
-        if (stage2AbortRef.current) stage2AbortRef.current.abort();
+        abortStage2(fileId);
         const data = change.ends ? restoreSpeechEnds(live, change.ends) : revertEdit(live, change);
         // 되돌려 없어진 문장의 대사 끝은 찾지 않는다(기다리던 자동 감지에서 뺀다)
         const pend = pendingSpeechEndRef.current.get(fileId);
@@ -1863,7 +1886,7 @@ export const useMediaAnalysis = ({
             }
         }
         const clean = syncBusyFlags(sanitizeData(result.data, 0), busyKeysOf(fileId));
-        if (stage2AbortRef.current) stage2AbortRef.current.abort();
+        abortStage2(fileId);
         commitData(fileId, clean);
         // 자른 조각(정리된 대본 기준 — 시각이 소수 둘째 자리로 맞춰진다)
         const pieceKeys = new Set(sanitizeData(result.changed.map(i => result.data[i]), 0).map(lineKey));
@@ -1902,7 +1925,7 @@ export const useMediaAnalysis = ({
         // 분석이 도는 중이면 멈췄다가 이어서 돌린다 — 분석은 시작 때 사본으로 통째로 덮어쓰고, 이식(speechEndGraftRef)은
         // '끝 시각이 빈 문장'만 채우므로 옛 감지값이 있던 문장은 맞춘 값이 다음 묶음 때 옛 값으로 되돌아간다.
         const wasAnalyzing = !!stage2ActiveRef?.current?.get(fileId);
-        if (wasAnalyzing && stage2AbortRef.current) stage2AbortRef.current.abort();
+        if (wasAnalyzing) abortStage2(fileId);
         commitData(fileId, next);
         persistEdit(targetFile, next);
         if (showToast) showToast({
@@ -2007,13 +2030,13 @@ export const useMediaAnalysis = ({
     // abort 후 해당 파일을 취소 상태로 전환 → 무한 스피너 대신 재시도 가능한 에러 카드 노출.
     // [시작 전·줄 서 있을 때] 아직 끊을 요청이 없다 → 횟수를 올려 두면 그 전사가 요청을 보내기 전에 스스로 멈춘다(runFullAnalysisInner).
     //   줄에서도 뺀다. 예전엔 '취소했습니다'만 보이고 전사는 그대로 나가 대본까지 저장됐다.
-    // [다른 파일] 중단 채널은 하나라, 그 채널을 쥔 전사가 이 파일일 때만 끊는다 — 예전엔 줄 서 있는 파일에서 누르면
-    //   돌고 있던 다른 파일의 전사가 끊기고, 정작 누른 파일은 나중에 전사됐다(2026-11-21 재현).
+    // [다른 파일] 이 파일의 스위치만 끊는다 — 예전엔 줄 서 있는 파일에서 누르면 돌고 있던 다른 파일의 전사가 끊기고,
+    //   정작 누른 파일은 나중에 전사됐다(2026-11-21 재현).
     const cancelStage1 = (fileId) => {
         stage1GenRef.current.set(fileId, (stage1GenRef.current.get(fileId) || 0) + 1);
         analysisQueueRef.current = analysisQueueRef.current.filter(x => x.id !== fileId);
         for (const [k, id] of stage1KeysRef.current) if (id === fileId) stage1KeysRef.current.delete(k);
-        if (stage1OwnerRef.current === fileId && stage1AbortRef.current) stage1AbortRef.current.abort();
+        stage1CtrlRef.current.get(fileId)?.abort();
         setFiles(prev => prev.map(p => p.id === fileId
             ? { ...p, isAnalyzing: false, error: "전사를 취소했습니다. 다시 시도할 수 있습니다." }
             : p));
