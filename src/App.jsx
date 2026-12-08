@@ -135,6 +135,10 @@ const App = () => {
     const next = opts ? { ...opts, _k: ++toastSeqRef.current } : opts;
     setToastState(prev => ((prev?.action && !next?.action && next?.type !== 'error') ? prev : next));
   }, []);
+  // 문장 복사가 안 됐을 때만 안내한다(성공은 카드 아이콘의 체크로 — 2026-12-08 사용자 결정)
+  const handleCopyFail = useCallback(() => {
+    showToast({ message: '복사하지 못했어요. 문장을 길게 눌러 골라 복사해 주세요.', type: 'error' });
+  }, [showToast]);
 
   // 보관함 잠그기: 이 기기에 저장된 암호를 지우고 암호 입력창으로 복귀 (클라우드 대본은 보존)
   const lockVault = useCallback(() => {
@@ -1428,6 +1432,7 @@ const App = () => {
                             drillRound={drillRound}
                             inLoopGroup={!!loopGroup && idx >= loopGroup.start && idx <= loopGroup.end}
                             groupLoopOn={!!loopGroup}
+                            onCopyFail={handleCopyFail}
                           />
                         );
                       })}

@@ -314,6 +314,7 @@ blob URL은 '업로드 때 고른 File'을 가리키는 **임시 링크**다. �
 
 - `SettingsModal`은 `{config, updateField, onLockVault, onClose}` props 수신 (개별 setter 대신 `updateField` 함수 사용)
 - `EmptyState`도 동일하게 `{config, updateField}`로 설정을 전달
+- **문장 복사 버튼 (2026-12-08 사용자 결정)**: 카드 머리 줄 오른쪽 끝 아이콘, 문장만 복사(`utils/copyText.js` — 시각·화자 빼고 한 줄, 숫자 괄호 그대로). 성공은 체크 1.5초, 안내 줄은 실패할 때만. 가리기·고치기 중 숨김. 한 손 버튼이 가리면 대본을 밀어서 누른다(자리 옮기지 않기로 함).
 - `TranscriptItem`은 카드 내에서 문장 종결 부호(`.` `?` `!`) 기준 시각적 줄바꿈 처리. drill 관련 props(`drillMode/difficulty/drillRound`) 추가됨. **memo 컴포넌트이므로 App은 콜백을 안정 참조(useCallback/idx는 컴포넌트 내부에서 바인딩)로 넘겨 재생 중 currentTime 틱마다 전체 카드가 리렌더되지 않게 함.**
 - **모달 공통**: `SettingsModal`/`CacheHistoryModal`/`TrashModal`/`ConfirmModal`은 `useEscapeToClose` + backdrop `onClick`(내용은 `stopPropagation`)로 ESC·배경 클릭 닫기. SettingsModal의 ESC/배경은 '유지', 명시적 Cancel만 스냅샷 복원.
 

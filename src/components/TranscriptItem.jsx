@@ -1,6 +1,6 @@
 import { useRef, useEffect, useLayoutEffect, useMemo, useState, memo } from 'react';
 import {
-    Play, Repeat, Clock, Loader2, Check, AlertTriangle, RotateCcw, Volume2, ChevronDown, ChevronUp, FastForward
+    Play, Repeat, Clock, Loader2, Check, AlertTriangle, RotateCcw, Volume2, ChevronDown, ChevronUp, FastForward, Copy
 } from 'lucide-react';
 import ClozeDrill from './ClozeDrill';
 import GlossText from './GlossText';
@@ -8,6 +8,7 @@ import { checkAnalysisCoverage, coverageTitle } from '../utils/analysisCoverage'
 import { splitBreakdown, tidyGlosses } from '../utils/analysisParser';
 import { buildCloze, marksForLines } from '../utils/clozeUtils';
 import { focusedByKeyboard } from '../utils/inputModality';
+import { sentenceCopyText, copyToClipboard } from '../utils/copyText';
 
 // **굵게** 표시 → 초록 청크
 // 베트남어는 굵기를 낮게 둔다(문장 medium, 초록 청크 semibold — 2026-11-17). bold·extrabold에서는 획이 두꺼워
@@ -51,6 +52,8 @@ const onKeyActivate = (fn) => (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && focusedByKeyboard()) { e.preventDefault(); fn(); }
 };
 const HIT_BADGE = "relative before:content-[''] before:absolute before:-inset-x-0.5 before:-inset-y-2.5";
+// 복사 아이콘: 보이는 16px, 누르는 자리 40px(좌우·위아래 12px씩). 카드 높이는 그대로.
+const HIT_COPY = "relative before:content-[''] before:absolute before:-inset-3";
 
 const TranscriptItem = memo(({
     item, idx, isActive, isGlobalLooping, manualScrollNonce,
@@ -60,9 +63,25 @@ const TranscriptItem = memo(({
     onRetryAnalysis, onCoverageRetry, onRetranscribe,
     speechEndMissing = false, onSpeechEndFix,
     drillMode = false, difficulty = 'easy', drillRound = 0,
-    inLoopGroup = false, groupLoopOn = false
+    inLoopGroup = false, groupLoopOn = false,
+    onCopyFail
 }) => {
     const itemRef = useRef(null);
+
+    // 문장 복사 (2026-12-08 사용자 결정): 머리 줄 오른쪽 끝 아이콘, 누르면 1.5초 체크. 안내 줄은 실패할 때만 —
+    // 안내 줄 자리가 하나라 성공 안내가 '실행취소' 안내를 덮을 수 있다. 가리기(정답이 나옴)·고치기(카드 전체가 고르기 자리) 중엔 숨긴다.
+    const [copied, setCopied] = useState(false);
+    const copyTimerRef = useRef(null);
+    useEffect(() => () => clearTimeout(copyTimerRef.current), []);
+    const handleCopy = async (e) => {
+        e.stopPropagation();
+        const ok = await copyToClipboard(sentenceCopyText(item));
+        if (!ok) { if (onCopyFail) onCopyFail(); return; }
+        setCopied(true);
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    };
+    const showCopy = !drillMode && !selectMode && !!item.text;
 
     // [정확도 검증 배지] 비용 0의 코드 검사 — 분석 커버리지(규칙 9/13 위반) + 전사의심(규칙 15).
     // item 객체가 바뀔 때만 재계산 (memo 카드라 재생 틱마다 돌지 않음).
@@ -320,11 +339,24 @@ const TranscriptItem = memo(({
                         )}
                     </div>
 
-                    {isLooping && (
-                        <div title="반복 중" aria-label="반복 중" className={`flex items-center px-1 py-0.5 rounded-md animate-pulse border z-10 ${isActive ? 'bg-purple-50/50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-300 border-purple-100 dark:border-purple-900' : 'bg-amber-50/50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 border-amber-100 dark:border-amber-900'}`}>
-                            <Repeat size={10} className="stroke-[3]" />
-                        </div>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                        {isLooping && (
+                            <div title="반복 중" aria-label="반복 중" className={`flex items-center px-1 py-0.5 rounded-md animate-pulse border z-10 ${isActive ? 'bg-purple-50/50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-300 border-purple-100 dark:border-purple-900' : 'bg-amber-50/50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 border-amber-100 dark:border-amber-900'}`}>
+                                <Repeat size={10} className="stroke-[3]" />
+                            </div>
+                        )}
+                        {showCopy && (
+                            <button
+                                type="button"
+                                onClick={handleCopy}
+                                aria-label={copied ? '복사했어요' : '이 문장 복사'}
+                                title="이 문장 복사"
+                                className={`${HIT_COPY} flex items-center justify-center w-4 h-4 transition-colors ${copied ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400'}`}
+                            >
+                                {copied ? <Check size={13} strokeWidth={3} /> : <Copy size={13} />}
+                            </button>
+                        )}
+                    </div>
                 </div>
                 {drillMode ? (
                     <ClozeDrill
