@@ -303,6 +303,12 @@ blob URL은 '업로드 때 고른 File'을 가리키는 **임시 링크**다. �
 - **목록 순서(첫 화면·기록 창 공통, 2026-09)**: 즐겨찾기 묶음이 위, 나머지가 아래. 각 묶음 안은 **마지막으로 열었거나 별을 누른** 영상이 맨 위(`utils/recentOpen.js`, `miniapp_recent_open` = `{ "{name}_{size}": 시각 }`, 이 기기에만). 기록 시점: `loadCache`/`loadCloud` **시작 시**(미디어 로딩을 기다린 뒤에 적으면 그사이 목록으로 돌아왔을 때 순서가 안 바뀐다 — 실측), `processFiles`(올린 파일), 별 추가(`useFavorites`). '이 기기에서 삭제'(`purgeLocal`)는 기록도 지운다. 기록이 없으면(첫 실행) 캐시의 `metadata.savedAt`으로 **한 번만** 채운다 — 목록이 그릴 때마다 큰 대본 JSON을 파싱하지 않게.
 - **Stage 2 실패 문장**: 분석 실패 문장은 `analysisFailed` 플래그가 붙어 `TranscriptItem`이 무한 스피너 대신 '다시 시도' UI를 렌더(`reanalyzeSentences`로 그 문장만 재분석).
 
+### 한 손 버튼 (2026-12-08)
+
+- 설정 `한 손 버튼`(끔/왼쪽/오른쪽, 기본 끔, 높이 막대 기본 60%)을 켜면 이전·재생·다음·반복·번역 보기 다섯 개가 대본 옆에 흐리게(20%) 한 벌 더 뜬다(`FloatingTransport.jsx`, 자리 계산 `utils/floatTransport.js`).
+- **버튼 동작은 `components/TransportButtons.jsx` 한 곳에만 둔다.** 아래 줄(`PlayerControls`)과 떠 있는 버튼은 모양(`transportLooks.js`)만 다르고, App이 만든 `transport` 묶음 하나를 똑같이 받는다 — 한쪽에만 동작·값을 따로 넣지 말 것(사용자 조건: 하나를 고치면 둘 다 고쳐져야 한다. `transportShared.test.js`가 지킨다).
+- 떠 있는 버튼은 대본 스크롤 영역의 첫 자식(높이 0 sticky)이다. 영역 밖에 겹쳐 올리면 버튼 위에서 민 손가락이 대본을 못 움직인다. 고치기(문장 선택) 중에는 숨긴다.
+
 ### Component Props 패턴
 
 - `SettingsModal`은 `{config, updateField, onLockVault, onClose}` props 수신 (개별 setter 대신 `updateField` 함수 사용)
