@@ -657,18 +657,12 @@ export async function transcribeWithResume(model, firstParts, {
     let offset = segStart;
     let duration = fullDuration;
     let plan = null; // 진행 중인 이어받기 계획(null = 원래 요청)
-    // 지금까지 받은 것 중 가장 많은 것. 1분 안에서 끊기면 받은 줄을 버리고 처음부터 다시 보내는데,
-    // 다시 보낸 요청까지 빈 채·더 짧게 끊기면 먼저 받은 줄이 사라졌다(2026-12-07 점검) → 포기할 때 이걸 쓴다.
-    let best = [];
 
     const giveUp = (received, err, at) => {
-        const useBest = best.length > received.length;
-        const kept = useBest ? best : received;
-        if (kept.length === 0) throw err.cause || err; // 한 줄도 못 받음 → 조용한 빈 결과 대신 오류
-        const from = useBest ? kept[kept.length - 1].seconds : at;
-        if (onIncomplete) onIncomplete({ at: from, reason: err.reason });
-        console.warn(`[${label}] 스트림 끊김(${err.reason}) — 다 받지 못함, ${formatTime(from)} 이전 ${kept.length}줄까지 사용`);
-        return kept;
+        if (received.length === 0) throw err.cause || err; // 한 줄도 못 받음 → 조용한 빈 결과 대신 오류
+        if (onIncomplete) onIncomplete({ at, reason: err.reason });
+        console.warn(`[${label}] 스트림 끊김(${err.reason}) — 다 받지 못함, ${formatTime(at)} 이전 ${received.length}줄까지 사용`);
+        return received;
     };
 
     for (let attempt = 0; ; attempt++) {
@@ -684,7 +678,6 @@ export async function transcribeWithResume(model, firstParts, {
             const received = plan
                 ? stitch(plan, err.partial)
                 : [...err.partial].sort((a, b) => a.seconds - b.seconds);
-            if (received.length > best.length) best = received;
             const next = planResume(received, segStart, segEnd);
             if (!next) {
                 if (segEnd > 0) return received; // 끝 1초 안쪽에서 끊김 — 남은 게 없다
