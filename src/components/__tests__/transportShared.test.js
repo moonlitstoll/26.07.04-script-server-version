@@ -34,6 +34,15 @@ describe('버튼 다섯 개는 두 자리 모두 TransportButton', () => {
     });
 });
 
+describe('한 손 버튼은 눌러도 진하기가 그대로다', () => {
+    // 누르는 동안 진해지면 그 순간 뒤의 글자가 가려진다(2026-12-08 사용자 요청으로 뺌)
+    it('진하기는 설정값 하나뿐이고 누름에 따라 바뀌지 않는다', () => {
+        expect(float).toContain('opacity: clampFloatAlpha(alphaPct) / 100,');
+        expect(float).not.toMatch(/opacity:[^,]*\?/);
+        expect(float).not.toMatch(/onPointer(Down|Up|Cancel|Leave)/);
+    });
+});
+
 describe('App은 묶음 하나를 두 자리에 넘긴다', () => {
     it('transport를 한 번 만들고 두 부품에 그대로 준다', () => {
         expect(app.match(/const transport = \{/g)).toHaveLength(1);

@@ -257,7 +257,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                         <span>흐리게</span>
                                         <span>진하게</span>
                                     </div>
-                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">왼쪽 그림에서 자리와 진하기를 확인하세요. 누르는 동안은 진하게 보입니다.</p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">왼쪽 그림에서 자리와 진하기를 확인하세요. 눌러도 진하기는 그대로입니다.</p>
                                 </div>
                             </div>
                         )}
