@@ -2,7 +2,7 @@
 // 숫자는 휴대폰에서 실제로 나오는 대본 영역 높이로 박아 둔다(상수를 그대로 단정에 쓰면 기준을 바꿔도 같이 움직인다).
 import { describe, it, expect } from 'vitest';
 import {
-    placeFloat, clampFloatTop, normalizeFloatSide, FLOAT_ORDER, FLOAT_OPACITY,
+    placeFloat, clampFloatTop, normalizeFloatSide, FLOAT_ORDER, DEFAULT_FLOAT_ALPHA, clampFloatAlpha,
 } from '../floatTransport';
 
 describe('placeFloat — 버튼 묶음 자리', () => {
@@ -53,6 +53,19 @@ describe('정한 것', () => {
         expect(FLOAT_ORDER).toEqual(['analysis', 'prev', 'play', 'next', 'loop']);
     });
     it('진하기는 20%', () => {
-        expect(FLOAT_OPACITY).toBe(0.2);
+        expect(DEFAULT_FLOAT_ALPHA).toBe(20);
+    });
+
+    it('진하기는 10~60%, 10% 단위로 가둔다(오염값은 기본 20%)', () => {
+        expect(clampFloatAlpha(20)).toBe(20);
+        expect(clampFloatAlpha('40')).toBe(40);
+        expect(clampFloatAlpha(34)).toBe(30);
+        expect(clampFloatAlpha(35)).toBe(40);
+        expect(clampFloatAlpha(0)).toBe(10);
+        expect(clampFloatAlpha(5)).toBe(10);
+        expect(clampFloatAlpha(70)).toBe(60);
+        expect(clampFloatAlpha(100)).toBe(60);
+        expect(clampFloatAlpha('abc')).toBe(20);
+        expect(clampFloatAlpha(null)).toBe(20);
     });
 });

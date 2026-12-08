@@ -1318,7 +1318,7 @@ const App = () => {
             <div ref={scrollContainerRef} onScroll={onTranscriptScroll} className="flex-1 w-full overflow-y-auto bg-[#F8FAFC] dark:bg-slate-900" onClick={() => { setShowSpeedMenu(false); }}>
               {/* 한 손 버튼: 설정에서 켰을 때만. 고치기(문장 선택) 중에는 문장을 눌러 골라야 해서 숨긴다 */}
               {config.floatSide !== 'off' && !selectMode && (
-                <FloatingTransport transport={transport} side={config.floatSide} topPct={config.floatTop} areaRef={scrollContainerRef} />
+                <FloatingTransport transport={transport} side={config.floatSide} topPct={config.floatTop} alphaPct={config.floatAlpha} areaRef={scrollContainerRef} />
               )}
               {/* PC에서 카드가 1100px까지 늘어나 풀이 한 줄이 90자를 넘었다 → 3xl(768px). 툴바도 같은 폭 */}
               <div className="max-w-3xl mx-auto px-2 md:px-6 pb-32">

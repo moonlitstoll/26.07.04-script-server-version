@@ -226,4 +226,15 @@ describe('한 손 버튼', () => {
         store.set('miniapp_float_top', 'abc');
         expect(loadFromStorage().floatTop).toBe(60);
     });
+    it('진하기: 없으면 20%, 고른 값 유지, 오염값은 범위 안으로', () => {
+        expect(loadFromStorage().floatAlpha).toBe(20);
+        store.set('miniapp_float_alpha', '40');
+        expect(loadFromStorage().floatAlpha).toBe(40);
+        store.set('miniapp_float_alpha', '0');
+        expect(loadFromStorage().floatAlpha).toBe(10);
+        store.set('miniapp_float_alpha', '95');
+        expect(loadFromStorage().floatAlpha).toBe(60);
+        store.set('miniapp_float_alpha', 'abc');
+        expect(loadFromStorage().floatAlpha).toBe(20);
+    });
 });

@@ -7,7 +7,7 @@ import { SPEECH_TAIL_PAD, TAIL_PAD_MIN, TAIL_PAD_MAX } from '../utils/speechSegm
 import { mediaStore } from '../utils/MediaStore';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { THEME_OPTIONS } from '../utils/theme';
-import { FLOAT_SIDES, FLOAT_TOP_MIN, FLOAT_TOP_MAX, FLOAT_TOP_STEP, FLOAT_ORDER, placeFloat } from '../utils/floatTransport';
+import { FLOAT_SIDES, FLOAT_TOP_MIN, FLOAT_TOP_MAX, FLOAT_TOP_STEP, FLOAT_ALPHA_MIN, FLOAT_ALPHA_MAX, FLOAT_ALPHA_STEP, FLOAT_ORDER, clampFloatAlpha, placeFloat } from '../utils/floatTransport';
 import OfflineStatus from './OfflineStatus';
 
 const MARKER_PRESETS = ['※', '#', '|', '·', '❖', '∂', '¤'];
@@ -18,11 +18,11 @@ const formatBytes = (b) => {
     return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(0)} MB`;
 };
 
-// 한 손 버튼 높이 미리보기: 설정 창이 화면을 덮어 뒤의 버튼이 안 보이므로, 작은 휴대폰 그림에 같은 계산(placeFloat)으로 자리를 그린다.
+// 한 손 버튼 높이·진하기 미리보기: 설정 창이 화면을 덮어 뒤의 버튼이 안 보이므로, 작은 휴대폰 그림에 같은 계산(placeFloat)으로 자리를 그린다.
 // 그림 속 대본 영역은 휴대폰에서 보통 나오는 높이(520px)를 줄인 것이다.
 const PREVIEW_AREA_H = 520;
 const PREVIEW_SCALE = 0.22;
-const FloatPreview = ({ side, topPct }) => {
+const FloatPreview = ({ side, topPct, alphaPct }) => {
     const { top, size, gap } = placeFloat({ areaH: PREVIEW_AREA_H, topPct });
     const k = PREVIEW_SCALE;
     const dot = Math.round(size * k);
@@ -34,11 +34,13 @@ const FloatPreview = ({ side, topPct }) => {
                     <div key={i} className="h-[3px] rounded bg-slate-200 dark:bg-slate-700" style={{ width: `${[92, 70, 84, 55][i % 4]}%` }} />
                 ))}
                 <div
+                    data-float-preview
                     className={`absolute flex flex-col ${side === 'left' ? 'left-1' : 'right-1'}`}
-                    style={{ top: `${Math.round(top * k)}px`, gap: `${Math.max(1, Math.round(gap * k))}px` }}
+                    style={{ top: `${Math.round(top * k)}px`, gap: `${Math.max(1, Math.round(gap * k))}px`, opacity: clampFloatAlpha(alphaPct) / 100 }}
                 >
+                    {/* 진짜 버튼과 같은 색(transportLooks의 FLOAT_LOOK)이라야 고른 진하기가 실제와 비슷하게 보인다 */}
                     {FLOAT_ORDER.map((kind) => (
-                        <span key={kind} className={`rounded-full ${kind === 'play' ? 'bg-indigo-500' : 'bg-slate-500 dark:bg-slate-300'}`} style={{ width: `${dot}px`, height: `${dot}px` }} />
+                        <span key={kind} className={`rounded-full ${kind === 'play' ? 'bg-indigo-600' : 'bg-slate-900 dark:bg-white'}`} style={{ width: `${dot}px`, height: `${dot}px` }} />
                     ))}
                 </div>
             </div>
@@ -217,7 +219,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">이전·재생·다음·반복·번역 보기 버튼을 대본 옆에 흐리게 한 벌 더 띄웁니다. 아래 줄 버튼과 똑같이 움직입니다.</p>
                         {config.floatSide !== 'off' && (
                             <div className="flex items-center gap-4 pt-1">
-                                <FloatPreview side={config.floatSide} topPct={config.floatTop} />
+                                <FloatPreview side={config.floatSide} topPct={config.floatTop} alphaPct={config.floatAlpha} />
                                 <div className="flex-1 min-w-0">
                                     <div className="flex items-center justify-between">
                                         <label htmlFor="float-top" className="text-sm font-bold text-slate-700 dark:text-slate-300">높이</label>
@@ -237,7 +239,25 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                         <span>위</span>
                                         <span>아래</span>
                                     </div>
-                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">왼쪽 그림에서 자리를 확인하세요.</p>
+                                    <div className="flex items-center justify-between mt-3">
+                                        <label htmlFor="float-alpha" className="text-sm font-bold text-slate-700 dark:text-slate-300">진하기</label>
+                                        <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{config.floatAlpha}%</span>
+                                    </div>
+                                    <input
+                                        id="float-alpha"
+                                        type="range"
+                                        min={FLOAT_ALPHA_MIN}
+                                        max={FLOAT_ALPHA_MAX}
+                                        step={FLOAT_ALPHA_STEP}
+                                        value={config.floatAlpha}
+                                        onChange={(e) => updateField('floatAlpha', parseInt(e.target.value, 10))}
+                                        className="w-full h-2 mt-3 bg-slate-100 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                                    />
+                                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 font-bold px-1">
+                                        <span>흐리게</span>
+                                        <span>진하게</span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">왼쪽 그림에서 자리와 진하기를 확인하세요. 누르는 동안은 진하게 보입니다.</p>
                                 </div>
                             </div>
                         )}

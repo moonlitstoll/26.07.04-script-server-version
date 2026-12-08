@@ -32,8 +32,19 @@ export const FLOAT_GAP_TIGHT = 4;
 export const FLOAT_HIT_PAD = 6;
 // 버튼에서 대본 칸 가장자리까지(px). 화면 끝의 밀기 손잡이(원핸드 오퍼레이션 등)에 가리지 않게 안쪽으로 들인다.
 export const FLOAT_EDGE = 10;
-// 진하기: 평소에는 뒤의 글자가 비칠 만큼 흐리게, 누르는 동안만 진하게. 설정에 두지 않고 여기서만 바꾼다.
-export const FLOAT_OPACITY = 0.2;
+// 진하기(miniapp_float_alpha, %): 평소에는 뒤의 글자가 비칠 만큼 흐리게, 누르는 동안만 진하게(FLOAT_OPACITY_PRESSED).
+// 처음엔 20% 고정이었는데 어두운·밝은 화면과 쓰는 자리마다 알맞은 값이 달라 설정 막대로 뺐다(2026-12-08 사용자 요청).
+// 60%를 넘기면 버튼이 대본 글자를 가려 위를 막았다.
+export const FLOAT_ALPHA_MIN = 10;
+export const FLOAT_ALPHA_MAX = 60;
+export const FLOAT_ALPHA_STEP = 10;
+export const DEFAULT_FLOAT_ALPHA = 20;
+export const clampFloatAlpha = (v) => {
+    const n = parseFloat(v);
+    if (!Number.isFinite(n)) return DEFAULT_FLOAT_ALPHA;
+    const stepped = Math.round(n / FLOAT_ALPHA_STEP) * FLOAT_ALPHA_STEP;
+    return Math.min(FLOAT_ALPHA_MAX, Math.max(FLOAT_ALPHA_MIN, stepped));
+};
 export const FLOAT_OPACITY_PRESSED = 0.95;
 
 // 대본 영역 가장자리 여유. 아래쪽은 진행바의 누르는 자리(대본 영역 끝 14px에 겹침)를 비켜 간다.

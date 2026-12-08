@@ -305,7 +305,7 @@ blob URL은 '업로드 때 고른 File'을 가리키는 **임시 링크**다. �
 
 ### 한 손 버튼 (2026-12-08)
 
-- 설정 `한 손 버튼`(끔/왼쪽/오른쪽, 기본 끔, 높이 막대 기본 60%)을 켜면 이전·재생·다음·반복·번역 보기 다섯 개가 대본 옆에 흐리게(20%) 한 벌 더 뜬다(`FloatingTransport.jsx`, 자리 계산 `utils/floatTransport.js`).
+- 설정 `한 손 버튼`(끔/왼쪽/오른쪽, 기본 끔, 높이 막대 기본 60%)을 켜면 이전·재생·다음·반복·번역 보기 다섯 개가 대본 옆에 흐리게(진하기 막대 10~60%, 기본 20%, 누르는 동안 95%) 한 벌 더 뜬다(`FloatingTransport.jsx`, 자리 계산 `utils/floatTransport.js`).
 - **버튼 동작은 `components/TransportButtons.jsx` 한 곳에만 둔다.** 아래 줄(`PlayerControls`)과 떠 있는 버튼은 모양(`transportLooks.js`)만 다르고, App이 만든 `transport` 묶음 하나를 똑같이 받는다 — 한쪽에만 동작·값을 따로 넣지 말 것(사용자 조건: 하나를 고치면 둘 다 고쳐져야 한다. `transportShared.test.js`가 지킨다).
 - 떠 있는 버튼은 대본 스크롤 영역의 첫 자식(높이 0 sticky)이다. 영역 밖에 겹쳐 올리면 버튼 위에서 민 손가락이 대본을 못 움직인다. 고치기(문장 선택) 중에는 숨긴다.
 
