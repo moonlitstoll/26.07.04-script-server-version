@@ -22,6 +22,12 @@
         overflow-wrap: anywhere;
     }
 
+    /* 크롬의 '위에서 당겨서 새로고침'을 끈다 — 대본 맨 위에서 실수로 당기면 앱이 다시 불러와져 첫 화면으로 나갔다
+       (휴대폰 검증 2026-12-09, 사용자 결정). 새로 불러오려면 앱을 껐다 켠다. */
+    html, body {
+        overscroll-behavior-y: none;
+    }
+
     body {
         @apply bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100;
     }

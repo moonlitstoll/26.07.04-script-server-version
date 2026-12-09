@@ -127,7 +127,8 @@ const PlayerControls = ({
         if (dragRatio === null) return;
         const r = ratioAt(e);
         setDragRatio(null);
-        if (duration) seekTo(r * duration);
+        // 멈춰 있었으면 멈춘 채 자리만 옮긴다(손을 떼도 재생 안 함, 2026-12-09)
+        if (duration) seekTo(r * duration, { keepPaused: !isPlaying });
     };
     const shownTime = dragRatio !== null && duration ? dragRatio * duration : currentTime;
 

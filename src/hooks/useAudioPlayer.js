@@ -115,8 +115,20 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         localStorage.setItem('miniapp_playback_rate', r.toString());
     };
 
-    const seekTo = useCallback((s) => {
+    // keepPaused: 멈춰 있던 영상을 진행바로 옮길 때는 멈춘 채 자리만 옮긴다(2026-12-09 사용자 결정 — 유튜브처럼).
+    // 문장 누르기·이전·다음 등 다른 곳은 예전처럼 옮기고 재생한다.
+    const seekTo = useCallback((s, { keepPaused = false } = {}) => {
         const v = videoRef.current;
+        if (v && keepPaused && v.paused) {
+            triggerManualScroll();
+            lastActionTimeRef.current = Date.now();
+            const targetTime = Math.max(0, Math.min(s, v.duration || MAX_SEEK_FALLBACK));
+            v.currentTime = targetTime;
+            lastPosRef.current = targetTime;
+            wantPlayAtRef.current = 0;
+            if (recoverRef.current) { recoverRef.current.time = targetTime; recoverRef.current.play = false; }
+            return;
+        }
         if (v) {
             triggerManualScroll();
             lastActionTimeRef.current = Date.now();

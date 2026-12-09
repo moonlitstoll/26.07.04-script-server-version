@@ -1,3 +1,4 @@
+import { stepRate as stepRateBy } from '../utils/playbackRates';
 import { useEffect } from 'react';
 import { focusedByKeyboard } from '../utils/inputModality';
 import { hasOpenModal } from './useEscapeToClose';
@@ -58,11 +59,11 @@ export const useKeyboardShortcuts = ({
             // 꾹 눌러 생긴 자동 반복은 한 번으로 친다(재생↔정지가 연달아 바뀌던 것). 페이지 스크롤 등 기본 동작만 막는다.
             if (e.repeat && NO_REPEAT.has(e.code)) { e.preventDefault(); return; }
 
-            // 배속 조절: [ 느리게 / ] 빠르게 (0.5~2.0, 0.1 간격)
-            const stepRate = (delta) => {
+            // 배속 조절: [ 느리게 / ] 빠르게 — 화면의 −/+와 같은 규칙(0.1 눈금에 맞춤, utils/playbackRates)
+            const stepRate = (dir) => {
                 if (!handleRateChange) return;
                 const cur = typeof playbackRate === 'number' ? playbackRate : 1.0;
-                const next = Math.min(2.0, Math.max(0.5, Math.round((cur + delta) * 10) / 10));
+                const next = stepRateBy(cur, dir);
                 if (next !== cur) handleRateChange(next);
             };
 
@@ -122,11 +123,11 @@ export const useKeyboardShortcuts = ({
                     break;
                 case 'BracketLeft':
                     e.preventDefault();
-                    stepRate(-0.1);
+                    stepRate(-1);
                     break;
                 case 'BracketRight':
                     e.preventDefault();
-                    stepRate(0.1);
+                    stepRate(+1);
                     break;
             }
         };
