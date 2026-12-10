@@ -8,11 +8,13 @@ import { normalizeFloatSide, clampFloatTop, clampFloatAlpha, DEFAULT_FLOAT_SIDE,
 const DEFAULTS = {
     apiKey: '',
     claudeApiKey: '', // Claude 키(2단계에서 Claude 모델을 골랐을 때만 쓴다). Gemini 키처럼 이 기기 브라우저에만 저장.
-    // 전사(+대사 감지). 2026-09 반복 실측에서 3회 모두 안정(문장 분리·시각). 3.6 Flash를 잠시 기본값으로
-    // 했다가 문장 뭉침·없는 말 지어내기가 반복돼 되돌렸다. 한 번 돌린 결과로 기본값을 바꾸지 말 것.
-    stage1Model: 'gemini-2.5-flash',
-    stage2Model: 'gemini-2.5-flash', // 분석. 3.1 Flash Lite가 약 41% 싸지만 풀이가 조금 간단했다(2026-09, 1회 비교)
-    stage3Model: 'gemini-2.5-flash', // 다시 받아쓰기(재전사) 전용 — 재분석은 2단계 모델(2026-11-23). 예전 기본값 2.5 Pro는 실측 요금이 약 8배라 교체(2026-09)
+    // 2026-12-10: 1·2단계 3.1 Flash Lite(쓸 만한 것 중 가장 쌈), 3단계 4 Hydrogen(문제 있을 때만 누르니 한 번에 제대로 —
+    // 3.1 Flash Lite는 구간 다시 받아쓰기에서 문장을 두 배 빠뜨림). 사용자 결정. 예전 기본값 'gemini-2.5-flash'는
+    // 구글이 3.5 Flash Lite로 몰래 이어 붙여 정답률이 92 → 83%로 떨어졌다. 시험 근거는 constants/models.js 머리말.
+    // 한 번 돌린 결과로 기본값을 바꾸지 말 것(영상 여러 개 × 3회 이상).
+    stage1Model: 'gemini-3.1-flash-lite', // 전사(+대사 끝 찾기)
+    stage2Model: 'gemini-3.1-flash-lite', // 분석·재분석
+    stage3Model: 'gemini-4-hydrogen', // 다시 받아쓰기(문장·구간·빠진 곳 복구)
     bufferTime: 0.3,
     temperature: 0.5,
     topP: 0.7,
@@ -82,7 +84,24 @@ const STORAGE_KEYS = {
 // 단계별로 목록이 다르다 — Claude는 2단계에만 있어서, 1·3단계에 Claude가 저장돼 있으면(옛 저장값·조작) 기본값으로.
 const validModel = (saved, fallback, stage) => (modelIdsForStage(stage).includes(saved) ? saved : fallback);
 
+// 2026-12-10 모델 목록 정리 때 한 번만: 저장된 단계별 모델 선택을 지워 새 기본값으로 옮긴다.
+// 목록에서 빠진 모델은 validModel이 알아서 바꾸지만, 목록에 남은 Sonnet 5.5(2단계, 영상 1개 약 660원)를 고른 기기는
+// 그대로 남기 때문이다(사용자 결정: PC·휴대폰 모두 옮김). 표시 키가 있으면 다시 하지 않으므로, 옮긴 뒤 사용자가
+// 다른 모델을 고르면 그 선택은 유지된다.
+export const MODEL_MIGRATION_KEY = 'miniapp_models_v20261210';
+export function migrateModelChoices() {
+    try {
+        if (localStorage.getItem(MODEL_MIGRATION_KEY)) return false;
+        [STORAGE_KEYS.stage1Model, STORAGE_KEYS.stage2Model, STORAGE_KEYS.stage3Model].forEach(k => localStorage.removeItem(k));
+        localStorage.setItem(MODEL_MIGRATION_KEY, '1');
+        return true;
+    } catch {
+        return false; // 저장소를 못 쓰는 환경(사생활 보호 모드 등)이면 옮기지 않고 그대로 읽는다
+    }
+}
+
 export function loadFromStorage() {
+    migrateModelChoices();
     return {
         apiKey: localStorage.getItem(STORAGE_KEYS.apiKey) || import.meta.env.VITE_GEMINI_API_KEY || DEFAULTS.apiKey,
         claudeApiKey: localStorage.getItem(STORAGE_KEYS.claudeApiKey) || DEFAULTS.claudeApiKey,

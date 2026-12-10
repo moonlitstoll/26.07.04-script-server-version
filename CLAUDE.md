@@ -411,7 +411,7 @@ Space: 재생/일시정지, Enter: 구간 반복, B: 분석 토글, ←/→: 문
 
 - 모든 설정은 `useSettings` 훅에서 `config` 객체로 통합 관리
 - localStorage 키는 `miniapp_` 접두사 사용 (예: `miniapp_gemini_key`, `miniapp_stage1_model`, `miniapp_anti_recitation`, `miniapp_chunk_enabled`, `miniapp_chunk_minutes`, `miniapp_loop_active`, `miniapp_playback_rate`). 캐시(`gemini_analysis_*`)만 접두사 없음.
-- 지원 모델: `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite`, `gemini-3.1-flash-lite` + **`claude-sonnet-5-5`(2단계 분석 전용)** (목록은 `constants/models.js` 단일 출처, 단계별 목록은 `modelsForStage(stage)` — Claude는 `stages: ['stage2']`). 기본값은 전사·분석·재전사 모두 `gemini-2.5-flash`. 목록에서 뺀 모델(`gemini-2-flash` 서비스 종료, `gemini-3.5-flash`·`gemini-3.6-flash` 실측 탈락)이 저장값에 남아 있거나 **그 단계 목록에 없는 모델(1·3단계에 Claude)**이 저장돼 있으면 `useSettings`의 `validModel(saved, fallback, stage)`이 기본값으로 교체한다 — **기본값 자체가 목록 안에 있어야 이 폴백이 성립한다**(테스트가 단정).
+- 지원 모델(2026-12-10 정리): 1단계 `gemini-3.1-flash-lite`·`gemini-4-hydrogen`, 2단계 `gemini-3.1-flash-lite`·`gemini-3.8-flash`·**`claude-sonnet-5-5`**, 3단계 `gemini-4-hydrogen`·`gemini-3.1-flash-lite`. 기본값은 1·2단계 `gemini-3.1-flash-lite`(쓸 만한 것 중 가장 쌈), 3단계 `gemini-4-hydrogen`(문제 있을 때만 누르니 한 번에 제대로 — 3.1 Flash Lite는 문장을 두 배 빠뜨림), 사용자 결정. 목록은 `constants/models.js` 단일 출처(단계별 `stages`, 단계별 뱃지·순서 `stageLabels`/`labelFor`), 시험 근거는 그 파일 머리말. **구글이 옛 이름을 다른 모델로 몰래 이어 붙이므로(`gemini-2.5-flash` → 실제 3.5 Flash Lite, `gemini-2.5-pro`·`3.7-flash`·`*-latest` → 3.8 Flash) 실제 모델 ID만 목록에 쓴다**(응답의 `modelVersion`으로 확인). 목록 밖 저장값은 `validModel(saved, fallback, stage)`이 기본값으로 바꾸고 — **기본값 자체가 목록 안에 있어야 이 폴백이 성립한다**(테스트가 단정) — 목록에 남은 옛 선택(Sonnet 등)은 `migrateModelChoices()`가 표시 키 `miniapp_models_v20261210`로 **한 번만** 지워 새 기본값으로 옮긴다.
 
 ### Claude API — 2단계 분석에서만 선택 가능 (2026-10-18, 가지 `api`)
 

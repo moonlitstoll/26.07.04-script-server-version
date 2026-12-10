@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     MODELS, MODEL_IDS, GEMINI_MODEL_IDS, DEFAULT_MODEL_ID,
-    modelsForStage, modelIdsForStage, isClaudeModel, providerOf, getStage2Concurrency,
+    modelsForStage, modelIdsForStage, isClaudeModel, providerOf, getStage2Concurrency, labelFor,
 } from '../models';
 
 describe('Claude 모델의 자리', () => {
@@ -30,10 +30,28 @@ describe('Claude 모델의 자리', () => {
         for (const id of GEMINI_MODEL_IDS) expect(isClaudeModel(id)).toBe(false);
     });
 
-    it('Gemini 모델은 세 단계 모두 고를 수 있다', () => {
-        for (const m of MODELS.filter(x => x.provider !== 'claude')) {
-            for (const s of ['stage1', 'stage2', 'stage3']) expect(modelIdsForStage(s), `${m.id} ${s}`).toContain(m.id);
+    // 2026-12-10부터 단계마다 목록이 다르다(시험 결과로 고름). 소리를 다루는 1·3단계엔 받아쓰기에서 안전 차단이 난
+    // 3.8 Flash가 없고, 2단계엔 4 Hydrogen이 없다. 목록을 바꿀 땐 시험 근거(models.js 머리말)와 이 표를 같이 고친다.
+    it('단계별 목록은 정한 대로다', () => {
+        expect(modelIdsForStage('stage1')).toEqual(['gemini-3.1-flash-lite', 'gemini-4-hydrogen']);
+        expect(modelIdsForStage('stage2')).toEqual(['gemini-3.1-flash-lite', 'gemini-3.8-flash', 'claude-sonnet-5-5']);
+        expect(modelIdsForStage('stage3')).toEqual(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']); // 3단계는 4 Hydrogen이 추천(맨 위)
+    });
+
+    // 구글이 옛 이름을 다른 모델로 이어 붙인 이름(화면 이름 ≠ 실제 모델)은 목록에 다시 넣지 않는다.
+    it('다른 모델로 몰래 연결되는 옛 이름은 목록에 없다', () => {
+        for (const id of ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-3.5-flash', 'gemini-3.7-flash', 'gemini-flash-latest']) {
+            expect(MODEL_IDS, id).not.toContain(id);
         }
+    });
+
+    it('4 Hydrogen은 1단계에선 비싼 선택지, 3단계에선 추천(경고 없음)이고 3.1 Flash Lite는 3단계에서 저렴', () => {
+        const h = MODELS.find(m => m.id === 'gemini-4-hydrogen');
+        const l = MODELS.find(m => m.id === 'gemini-3.1-flash-lite');
+        expect(labelFor(h, 'stage1')).toEqual({ badge: '최고품질', notice: '비쌈 · 약 6배' });
+        expect(labelFor(h, 'stage3')).toEqual({ badge: '추천', notice: '' });
+        expect(labelFor(l, 'stage1').badge).toBe('추천');
+        expect(labelFor(l, 'stage3').badge).toBe('저렴');
     });
 
     it('기본 모델은 Gemini이고 세 단계 모두에 있다', () => {

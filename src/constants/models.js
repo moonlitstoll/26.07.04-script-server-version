@@ -16,50 +16,62 @@
 //  - thinkingLevel: (3.x 전용) 생각 단계. 3.x는 2.5의 thinkingBudget:0 대신 이 값으로 가장 낮게 내린다.
 //    모델마다 허용 단계가 다르다(3.7/3.8은 'minimal' 없음 → 'low'). 없으면 모델 기본값.
 //
-// [2026-09 실측, 2분 30초 베트남어 영상] 목록이 전사·분석·재전사 공용이라, 분석만 잘하는 모델을
-// 넣으면 전사용으로 잘못 고를 수 있다. 그래서 전사에서 문제가 난 모델은 뺐다.
-//  - 3.8 Flash·3.5 Flash Lite: 여러 문장을 한 줄로 뭉침(최대 56~57단어). Lite는 시각도 ~9초 어긋남.
-//  - 3.6 Flash: 5회 중 4회 뭉침(최대 37~55단어), 온도 1.0에선 3회 중 1회 오디오에 없는 말 8줄을 지어냄.
-//    1분 이후 [HH:MM:SS.ms]로 쓰는 형식 이탈도 있었다(stage1Line.js가 이제 읽는다).
-//  - 3.5 Flash: 어느 단계에서도 2.5 Flash보다 나은 점이 없는데 요금은 약 3배.
-//  - 남긴 3.1 Flash Lite: 전사 5회 모두 안정, 문장 시작 오차 보통 0.1초(2.5 Flash 0.1~0.2초).
+//  - stageLabels: (선택) 단계마다 다른 뱃지·경고 { stage3: { badge, notice } }. 기준 요금이 단계마다 달라
+//    1단계에선 '비쌈'인 4 Hydrogen이 3단계에선 '추천'인 식. order를 주면 그 단계 목록에서 그 순서로 앞에 온다
+//    (없으면 MODELS 순서). 없는 단계는 badge/notice를 그대로 쓴다. 화면은 labelFor(model, stage)로 읽는다.
 //  - info: 비교표용 { s1(전사등급), s2(분석등급), rpm, rpd, desc }
+//
+// [2026-12-10 목록 정리 — 단계마다 "쓸 만한 것 중 가장 싼 것"이 기본값(사용자 결정)]
+// 구글이 옛 이름을 다른 모델로 몰래 이어 붙였다: 'gemini-2.5-flash' → 실제 3.5 Flash Lite(받아쓰기 정답률 92.4 → 82.6%),
+// 'gemini-2.5-pro' → 실제 3.8 Flash. 화면 이름과 실제가 달라 둘 다 뺐다(저장값은 validModel이 새 기본값으로 바꾼다).
+// 시험(영상 5개 × 3회, 번역 173문장 × 3회, 다시 받아쓰기 17구간 × 3회, 결과: claude study 폴더
+// _workspace/boss/2026-12-10/model-all-s1·s2·s3.md):
+//  - 1단계: 3.1 Flash Lite 88.1%·사고 0/15·10분 20원, 4 Hydrogen 91.6%·0/15·131원. 3.8 Flash는 안전 차단(4/15)이라
+//    소리 단계에 넣지 않는다. 3 Flash·3.6 Flash·4 Neon·4 Carbon·3.1 Pro는 더 비싸고 나은 점이 없어 뺐다.
+//  - 2단계: 3.1 Flash Lite 영상 1개 약 55원(뜻 틀림 적음, 욕설·비꼼 어감이 밋밋), 3.8 Flash 약 138원(질 최고,
+//    2027-01부터 2배), Sonnet 5.5 약 660원.
+//  - 3단계: 모델이 새 시각을 정하는 구간 다시 받아쓰기·빠진 곳 복구(10구간 × 3회, full-b-stage3-time.md)에서
+//    3.1 Flash Lite가 시각 0.3초 안 84%·20초 1.6원으로 가장 정확, 4 Hydrogen은 글자 87%·15.9원.
+//    2.5 Flash Lite는 문장 하나 글자(0.83)만 좋았고 시각 형식 사고(최대 16초 앞당김)·문장 1/3 누락·복구 조각 통째 비움이
+//    나와 뺐다. 영어·16분 영상(full-a2-en-long.md)에서도 3.1 Flash Lite 사고 0.
+//    3단계는 문제가 있을 때만 누르는 기능이라 한 번에 제대로 고쳐지는 게 중요해 기본값은 4 Hydrogen(사용자 결정):
+//    빠뜨린 문장 18/123(3.1 Flash Lite 37), 시각 1초 넘게 틀림 4%(5%), 20초 15.9원.
+//  - 받아쓰기 전용 gemini-3.5-transcribe는 시각이 가장 정확했지만 응답 모양(단어 시각)이 달라 새 변환 코드가 필요해 보류.
+// 생각 설정 함정: 3.8 Flash·4 계열은 'minimal'이면 400(→'low'), 2.5 계열은 thinkingLevel이면 400.
 
 export const MODELS = [
-    {
-        id: 'gemini-2.5-flash',
-        name: 'Gemini 2.5 Flash',
-        shortName: '2.5 Flash',
-        badge: '추천',
-        stage2Concurrency: 3,
-        info: { s1: 'A', s2: 'A', rpm: '1K', rpd: '10K', desc: '만능형 기본값. 전사/분석 균형' },
-    },
-    {
-        id: 'gemini-2.5-pro',
-        name: 'Gemini 2.5 Pro',
-        shortName: '2.5 Pro',
-        badge: '최고품질',
-        // 2026-09 실측(10분 영상 환산): 2.5 Flash 약 210원 vs 2.5 Pro 약 1,670원. 생각 기능을 끌 수 없어 토큰도 1.6배.
-        notice: '비쌈 · 8배', // 휴대폰 한 줄에 들어가게 짧게(기준: 2.5 Flash)
-        stage2Concurrency: 2,
-        info: { s1: 'S', s2: 'S', rpm: '150', rpd: '1K', desc: '최고 품질. 긴 영상엔 한도 주의' },
-    },
-    {
-        id: 'gemini-2.5-flash-lite',
-        name: 'Gemini 2.5 Flash Lite',
-        shortName: '2.5 Flash Lite',
-        badge: '대량처리',
-        stage2Concurrency: 3,
-        info: { s1: 'B+', s2: 'A', rpm: '4K', rpd: '무제한', desc: '대량 배치에 최적. RPM 넉넉' },
-    },
     {
         id: 'gemini-3.1-flash-lite',
         name: 'Gemini 3.1 Flash Lite',
         shortName: '3.1 Flash Lite',
-        badge: '저렴',
+        badge: '추천',
+        stageLabels: { stage3: { badge: '저렴' } }, // 3단계는 4 Hydrogen이 기본, 이건 싼 선택지(문장을 더 빠뜨림)
         stage2Concurrency: 3,
         thinkingLevel: 'minimal', // 실측: minimal에서 생각 토큰 0, 400 오류 없음
-        info: { s1: 'A', s2: 'A', rpm: '?', rpd: '?', desc: '시작 시각 가장 정확. 전사 요금 2.5 Flash의 약 절반' },
+        info: { s1: 'A', s2: 'A', rpm: '?', rpd: '?', desc: '1·2단계 기본값. 싼 모델 중 받아쓰기 1위, 번역은 어감이 조금 밋밋. 다시 받아쓰기는 문장을 더 빠뜨림' },
+    },
+    {
+        id: 'gemini-3.8-flash',
+        stages: ['stage2'], // 받아쓰기는 안전 차단으로 영상이 통째로 실패한다(재시도해도 같음)
+        name: 'Gemini 3.8 Flash',
+        shortName: '3.8 Flash',
+        badge: '최고품질',
+        notice: '약 2.5배',
+        stage2Concurrency: 3,
+        thinkingLevel: 'low', // 'minimal'은 400
+        info: { s1: '-', s2: 'S', rpm: '?', rpd: '?', desc: '번역·풀이 질 최고. 2027-01부터 요금 2배' },
+    },
+    {
+        id: 'gemini-4-hydrogen',
+        stages: ['stage1', 'stage3'],
+        name: 'Gemini 4 Hydrogen',
+        shortName: '4 Hydrogen',
+        badge: '최고품질',
+        notice: '비쌈 · 약 6배', // 휴대폰 한 줄에 들어가게 짧게(기준: 그 단계 기본값)
+        stageLabels: { stage3: { badge: '추천', notice: '', order: 0 } }, // 3단계 기본값(2026-12-10 사용자 결정)
+        stage2Concurrency: 2,
+        thinkingLevel: 'low', // 'minimal'은 400
+        info: { s1: 'S', s2: '-', rpm: '?', rpd: '?', desc: '3단계 기본값. 글자 가장 정확·문장 덜 빠뜨림(대사 끝 찾기도 1위). 1단계에선 요금 약 6배' },
     },
     {
         // [2026-10-17 비교 시험] Circle K 25문장 + Gara 25문장 × 3회, 지시문 동일: 실패 0, 빠진 단어 0, 뭉침 0,
@@ -73,7 +85,7 @@ export const MODELS = [
         name: 'Claude Sonnet 5.5',
         shortName: 'Sonnet 5.5',
         badge: '크레딧',
-        notice: '분석만 · 2.5 Flash의 8배',
+        notice: '분석만 · 약 12배', // 기준: 2단계 기본값 3.1 Flash Lite(약 55원 → 약 660원)
         stage2Concurrency: 2, // 새 계정은 분당 요청 한도가 낮을 수 있어 Gemini(3)보다 하나 적게
         info: { s1: '-', s2: 'S', rpm: '50', rpd: '-', desc: '2단계 분석 전용. 단어 빠짐·뭉침 0(시험). 전사·재전사 불가' },
     },
@@ -90,12 +102,20 @@ export const GEMINI_MODEL_IDS = MODELS.filter(m => m.provider !== 'claude').map(
 
 // 단계('stage1'|'stage2'|'stage3')에서 고를 수 있는 모델 목록. stages가 없는 모델은 전 단계.
 export function modelsForStage(stage) {
-    return MODELS.filter(m => !m.stages || m.stages.includes(stage));
+    const list = MODELS.filter(m => !m.stages || m.stages.includes(stage));
+    const rank = (m) => m.stageLabels?.[stage]?.order ?? Infinity; // order 없는 모델은 MODELS 순서 그대로(안정 정렬)
+    return [...list].sort((a, b) => rank(a) - rank(b));
 }
 export const modelIdsForStage = (stage) => modelsForStage(stage).map(m => m.id);
 
+// 단계에 맞는 뱃지·경고(stageLabels가 있으면 그 단계 값이 우선)
+export function labelFor(model, stage) {
+    const o = model.stageLabels?.[stage] || {};
+    return { badge: o.badge ?? model.badge ?? '', notice: o.notice ?? model.notice ?? '' };
+}
+
 // 잘못된/미지정 모델일 때의 기본값
-export const DEFAULT_MODEL_ID = 'gemini-2.5-flash';
+export const DEFAULT_MODEL_ID = 'gemini-3.1-flash-lite';
 
 // Stage 2(분석) 기본 동시 요청 수 (모델 미지정 시 폴백)
 export const DEFAULT_STAGE2_CONCURRENCY = 3;

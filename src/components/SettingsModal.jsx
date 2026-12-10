@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import {
     Settings, X, Check, Info, Lock, HardDrive, Trash2, ChevronDown, ExternalLink
 } from 'lucide-react';
-import { MODELS, modelsForStage, isClaudeModel } from '../constants/models';
+import { MODELS, modelsForStage, isClaudeModel, labelFor } from '../constants/models';
 import { SPEECH_TAIL_PAD, TAIL_PAD_MIN, TAIL_PAD_MAX } from '../utils/speechSegments';
 import { mediaStore } from '../utils/MediaStore';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
@@ -107,7 +107,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
         <div className="space-y-2">
             <label className={`text-sm font-bold ${colorClass}`}>{label}</label>
             <div className="grid grid-cols-1 gap-1.5">
-                {modelsForStage(stage).map(m => (
+                {modelsForStage(stage).map(m => { const { badge, notice } = labelFor(m, stage); return (
                     <button
                         key={m.id}
                         onClick={() => updateField(field, m.id)}
@@ -120,22 +120,22 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                             자리가 모자라면 조각 단위로 아랫줄로 내려간다 */}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                             <span className="text-sm whitespace-nowrap">{m.name}</span>
-                            {m.badge && (
+                            {badge && (
                                 <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold whitespace-nowrap ${
-                                    m.badge === '추천' ? 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300' :
-                                    m.badge === '최고품질' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' :
-                                    m.badge === '대량처리' ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300' :
-                                    m.badge === '최신' ? 'bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300' :
-                                    m.badge === '저렴' ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300' :
-                                    m.badge === '크레딧' ? 'bg-orange-100 dark:bg-orange-900/50 text-orange-700 dark:text-orange-300' :
+                                    badge === '추천' ? 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300' :
+                                    badge === '최고품질' ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300' :
+                                    badge === '대량처리' ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300' :
+                                    badge === '최신' ? 'bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300' :
+                                    badge === '저렴' ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300' :
+                                    badge === '크레딧' ? 'bg-orange-100 dark:bg-orange-900/50 text-orange-700 dark:text-orange-300' :
                                     'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400'
-                                }`}>{m.badge}</span>
+                                }`}>{badge}</span>
                             )}
-                            {m.notice && <span className="text-[11px] font-bold text-rose-500 dark:text-rose-400 whitespace-nowrap">{m.notice}</span>}
+                            {notice && <span className="text-[11px] font-bold text-rose-500 dark:text-rose-400 whitespace-nowrap">{notice}</span>}
                         </div>
                         {config[field] === m.id && <Check size={14} className="text-indigo-600 dark:text-indigo-400 shrink-0" />}
                     </button>
-                ))}
+                ); })}
             </div>
         </div>
     );
@@ -308,7 +308,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                 </div>
                                 <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-700 bg-amber-50/50 dark:bg-amber-950/30">
                                     <p className="text-[11px] text-amber-600 dark:text-amber-400 font-bold">
-                                        TIP: 긴 영상은 1단계 2.5 Flash + 2단계 2.5 Flash Lite 조합 추천
+                                        TIP: 1·2단계 기본값은 가장 싼 모델, 3단계는 한 번에 제대로 고치도록 4 Hydrogen입니다. 번역이 아쉬운 영상은 2단계를 3.8 Flash나 Sonnet 5.5로 바꾼 뒤 그 영상만 재분석하세요
                                     </p>
                                 </div>
                             </div>
