@@ -41,6 +41,9 @@
 //  API 모델 70개 중 시험 안 한 받아쓰기 후보가 gemini-transcribe-1 하나였다. 1단계 정답률 89.7%·문장 시작 0.3초 안 80%
 //  (전 모델 중 1위)·10분 약 73원(추정, 요금 미공개), 3단계 빠뜨린 문장 18/123(4 Hydrogen과 같음)·일찍 찍기 0/48·20초 약 3원.
 //  3.5 Transcribe보다 모든 칸에서 나아 그건 넣지 않았다. 기본값은 그대로(사용자 결정: '시각 정확' 선택지로만).
+//  - 같은 날 휴대폰 확인 뒤 3단계에서는 뺐다: 5초 남짓한 문장 하나 조각에서 앞뒤 문장을 헷갈려 6번 중 4번 더 나빠짐
+//    (앞 문장 겹침 2·시각 1.3초 이름 1·맞던 단어 틀림 1). 칸 B 시험은 시각만 재고 글자는 안 재서 못 잡았다.
+//    다시 받아쓰기 코드의 받아쓰기 전용 분기(linesForWindow 등)는 남겨 두었다 — 지금은 3단계 목록에 없어 쓰이지 않는다.
 //  - kind: 'words' = 지시문을 안 받고 단어 시각만 주는 모델. 지시문이 필요한 일(대사 끝 찾기)은 promptModelFor가 기본 모델로 돌린다.
 // 생각 설정 함정: 3.8 Flash·4 계열은 'minimal'이면 400(→'low'), 2.5 계열은 thinkingLevel이면 400.
 
@@ -81,12 +84,11 @@ export const MODELS = [
     {
         id: 'gemini-transcribe-1',
         kind: 'words', // 받아쓰기 전용 — 지시문·생각 설정 없이 단어마다 시각(transcribe1.js)
-        stages: ['stage1', 'stage3'],
+        stages: ['stage1'], // 3단계에서 뺌(2026-12-11 휴대폰 확인: 문장 하나 다시 받아쓰기 6번 중 4번 더 나빠짐)
         name: 'Gemini Transcribe 1',
         shortName: 'Transcribe 1',
         badge: '시각 정확',
         notice: '약 3.6배', // 기준: 1단계 기본값 3.1 Flash Lite(10분 20원 → 약 73원, 추정)
-        stageLabels: { stage3: { notice: '약 1/5 값', order: 1 } }, // 3단계: 4 Hydrogen(15.9원) 다음, 3.1 Flash Lite 앞
         stage2Concurrency: 2,
         info: { s1: 'A', s2: '-', rpm: '?', rpd: '?', desc: '받아쓰기 전용. 문장 시작 시각이 가장 정확, 숫자는 아라비아 숫자로 씀' },
     },

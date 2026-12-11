@@ -165,6 +165,14 @@ describe('모델 선택 — 목록에서 빠진 모델이 남지 않게', () => 
         expect(cfg.stage3Model).toBe('gemini-4-hydrogen');
         expect(MODEL_IDS).toContain('claude-sonnet-5-5'); // 전체 목록엔 있어야 설정창이 이름을 그린다
     });
+    // 2026-12-11 하루 동안 3단계에서 고를 수 있었던 Transcribe 1 — 그 선택이 저장된 기기는 3단계 기본값으로 돌아간다.
+    it('3단계에 저장된 Transcribe 1은 기본값으로, 1단계에 저장된 것은 그대로', () => {
+        store.set('miniapp_stage1_model', 'gemini-transcribe-1');
+        store.set('miniapp_stage3_model', 'gemini-transcribe-1');
+        const cfg = loadFromStorage();
+        expect(cfg.stage1Model).toBe('gemini-transcribe-1');
+        expect(cfg.stage3Model).toBe('gemini-4-hydrogen');
+    });
 });
 
 // 2026-12-10 목록 정리: 저장된 모델 선택(특히 목록에 남은 Sonnet 5.5)을 한 번만 새 기본값으로 옮긴다.

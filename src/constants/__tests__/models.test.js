@@ -36,8 +36,8 @@ describe('Claude 모델의 자리', () => {
     it('단계별 목록은 정한 대로다', () => {
         expect(modelIdsForStage('stage1')).toEqual(['gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-transcribe-1']);
         expect(modelIdsForStage('stage2')).toEqual(['gemini-3.1-flash-lite', 'gemini-3.8-flash', 'claude-sonnet-5-5']);
-        // 3단계는 4 Hydrogen이 추천(맨 위), Transcribe 1이 그다음(3.1 Flash Lite보다 문장을 덜 빠뜨림)
-        expect(modelIdsForStage('stage3')).toEqual(['gemini-4-hydrogen', 'gemini-transcribe-1', 'gemini-3.1-flash-lite']);
+        // 3단계는 4 Hydrogen이 추천(맨 위). Transcribe 1은 문장 하나 다시 받아쓰기가 약해 뺐다(2026-12-11)
+        expect(modelIdsForStage('stage3')).toEqual(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
     });
 
     // 구글이 옛 이름을 다른 모델로 이어 붙인 이름(화면 이름 ≠ 실제 모델)은 목록에 다시 넣지 않는다.
@@ -75,9 +75,9 @@ describe('Claude 모델의 자리', () => {
 
 // 2026-12-11: 받아쓰기 전용 Transcribe 1 — 지시문을 안 받으므로 번역(2단계)엔 없고, 지시문이 필요한 소리 작업은 기본 모델로.
 describe('받아쓰기 전용 모델(Transcribe 1)', () => {
-    it('1·3단계에만 있고 2단계엔 없다', () => {
+    it('1단계에만 있다 — 2단계(지시문 필요)·3단계(문장 하나 다시 받아쓰기가 약함)엔 없다', () => {
         expect(modelIdsForStage('stage1')).toContain('gemini-transcribe-1');
-        expect(modelIdsForStage('stage3')).toContain('gemini-transcribe-1');
+        expect(modelIdsForStage('stage3')).not.toContain('gemini-transcribe-1');
         expect(modelIdsForStage('stage2')).not.toContain('gemini-transcribe-1');
     });
     it('받아쓰기 전용으로 표시되고, 지시문 작업은 기본 모델로 바뀐다', () => {
@@ -88,9 +88,8 @@ describe('받아쓰기 전용 모델(Transcribe 1)', () => {
         expect(promptModelFor('gemini-4-hydrogen')).toBe('gemini-4-hydrogen');
         expect(isWordsModel(DEFAULT_MODEL_ID)).toBe(false); // 바꿔 간 곳이 또 받아쓰기 전용이면 안 된다
     });
-    it('표시: 1단계는 약 3.6배, 3단계는 약 1/5 값', () => {
+    it('표시: 1단계는 약 3.6배', () => {
         const t = MODELS.find(m => m.id === 'gemini-transcribe-1');
         expect(labelFor(t, 'stage1')).toEqual({ badge: '시각 정확', notice: '약 3.6배' });
-        expect(labelFor(t, 'stage3')).toEqual({ badge: '시각 정확', notice: '약 1/5 값' });
     });
 });

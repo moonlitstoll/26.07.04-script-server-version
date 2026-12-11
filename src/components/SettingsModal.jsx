@@ -308,7 +308,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                 </div>
                                 <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-700 bg-amber-50/50 dark:bg-amber-950/30">
                                     <p className="text-[11px] text-amber-600 dark:text-amber-400 font-bold">
-                                        TIP: 1·2단계 기본값은 가장 싼 모델, 3단계는 한 번에 제대로 고치도록 4 Hydrogen입니다. 번역이 아쉬운 영상은 2단계를 3.8 Flash나 Sonnet 5.5로 바꾼 뒤 그 영상만 재분석하세요. 문장 시작 시각이 중요하면 1·3단계에서 Transcribe 1(숫자는 아라비아 숫자로 씀)
+                                        TIP: 1·2단계 기본값은 가장 싼 모델, 3단계는 한 번에 제대로 고치도록 4 Hydrogen입니다. 번역이 아쉬운 영상은 2단계를 3.8 Flash나 Sonnet 5.5로 바꾼 뒤 그 영상만 재분석하세요. 문장 시작 시각이 중요하면 1단계에서 Transcribe 1(숫자는 아라비아 숫자로 씀)
                                     </p>
                                 </div>
                             </div>
