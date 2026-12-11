@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import {
     MODELS, MODEL_IDS, GEMINI_MODEL_IDS, DEFAULT_MODEL_ID,
     modelsForStage, modelIdsForStage, isClaudeModel, providerOf, getStage2Concurrency, labelFor,
+    isWordsModel, promptModelFor,
 } from '../models';
 
 describe('Claude 모델의 자리', () => {
@@ -33,9 +34,10 @@ describe('Claude 모델의 자리', () => {
     // 2026-12-10부터 단계마다 목록이 다르다(시험 결과로 고름). 소리를 다루는 1·3단계엔 받아쓰기에서 안전 차단이 난
     // 3.8 Flash가 없고, 2단계엔 4 Hydrogen이 없다. 목록을 바꿀 땐 시험 근거(models.js 머리말)와 이 표를 같이 고친다.
     it('단계별 목록은 정한 대로다', () => {
-        expect(modelIdsForStage('stage1')).toEqual(['gemini-3.1-flash-lite', 'gemini-4-hydrogen']);
+        expect(modelIdsForStage('stage1')).toEqual(['gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-transcribe-1']);
         expect(modelIdsForStage('stage2')).toEqual(['gemini-3.1-flash-lite', 'gemini-3.8-flash', 'claude-sonnet-5-5']);
-        expect(modelIdsForStage('stage3')).toEqual(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']); // 3단계는 4 Hydrogen이 추천(맨 위)
+        // 3단계는 4 Hydrogen이 추천(맨 위), Transcribe 1이 그다음(3.1 Flash Lite보다 문장을 덜 빠뜨림)
+        expect(modelIdsForStage('stage3')).toEqual(['gemini-4-hydrogen', 'gemini-transcribe-1', 'gemini-3.1-flash-lite']);
     });
 
     // 구글이 옛 이름을 다른 모델로 이어 붙인 이름(화면 이름 ≠ 실제 모델)은 목록에 다시 넣지 않는다.
@@ -68,5 +70,27 @@ describe('Claude 모델의 자리', () => {
         const claude = modelsForStage('stage2').find(m => m.id === 'claude-sonnet-5-5');
         expect(claude.name).toBe('Claude Sonnet 5.5');
         expect(claude.badge).toBe('크레딧');
+    });
+});
+
+// 2026-12-11: 받아쓰기 전용 Transcribe 1 — 지시문을 안 받으므로 번역(2단계)엔 없고, 지시문이 필요한 소리 작업은 기본 모델로.
+describe('받아쓰기 전용 모델(Transcribe 1)', () => {
+    it('1·3단계에만 있고 2단계엔 없다', () => {
+        expect(modelIdsForStage('stage1')).toContain('gemini-transcribe-1');
+        expect(modelIdsForStage('stage3')).toContain('gemini-transcribe-1');
+        expect(modelIdsForStage('stage2')).not.toContain('gemini-transcribe-1');
+    });
+    it('받아쓰기 전용으로 표시되고, 지시문 작업은 기본 모델로 바뀐다', () => {
+        expect(isWordsModel('gemini-transcribe-1')).toBe(true);
+        expect(isWordsModel('gemini-3.1-flash-lite')).toBe(false);
+        expect(isWordsModel('gemini-4-hydrogen')).toBe(false);
+        expect(promptModelFor('gemini-transcribe-1')).toBe(DEFAULT_MODEL_ID);
+        expect(promptModelFor('gemini-4-hydrogen')).toBe('gemini-4-hydrogen');
+        expect(isWordsModel(DEFAULT_MODEL_ID)).toBe(false); // 바꿔 간 곳이 또 받아쓰기 전용이면 안 된다
+    });
+    it('표시: 1단계는 약 3.6배, 3단계는 약 1/5 값', () => {
+        const t = MODELS.find(m => m.id === 'gemini-transcribe-1');
+        expect(labelFor(t, 'stage1')).toEqual({ badge: '시각 정확', notice: '약 3.6배' });
+        expect(labelFor(t, 'stage3')).toEqual({ badge: '시각 정확', notice: '약 1/5 값' });
     });
 });

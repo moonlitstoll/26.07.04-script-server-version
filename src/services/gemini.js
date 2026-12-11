@@ -16,7 +16,8 @@ import { isLeakedFrom, formatStamp } from "../utils/sentenceEdit";
 import { analyzeIntraLineRepetition } from "../utils/languageUtils";
 import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFragments } from "../utils/sentenceSplitter";
 import Anthropic from "@anthropic-ai/sdk";
-import { GEMINI_MODEL_IDS as VALID_MODELS, DEFAULT_MODEL_ID, getThinkingLevel, isClaudeModel } from "../constants/models";
+import { GEMINI_MODEL_IDS as VALID_MODELS, DEFAULT_MODEL_ID, getThinkingLevel, isClaudeModel, isWordsModel, promptModelFor } from "../constants/models";
+import { transcribeWords, wordsToLines, linesForWindow } from "./transcribe1";
 
 // 소리를 보내는 경로(전사·재전사·감지)의 모델 확정. Claude ID는 목록에 없어 기본 Gemini로 폴백된다.
 const resolveModel = (modelId) =>
@@ -941,6 +942,7 @@ export async function retranscribeSegments(file, apiKey, modelId = DEFAULT_MODEL
 
     const genAI = new GoogleGenerativeAI(apiKey);
     const modelName = resolveModel(modelId);
+    const wordsModel = isWordsModel(modelName); // 받아쓰기 전용(Transcribe 1) — 아래 model 객체는 안 쓴다
     // [전사 전용 저온도] 재전사·복구는 '받아쓰기'라 창작 온도가 필요 없다.
     //  낮게(≤0.2) 고정해 환각을 줄이고 정확도를 높인다(0은 일부 모델 반복루프 → 0.2 하한).
     const txTemp = Math.min(typeof temperature === 'number' ? temperature : 0.2, 0.2);
@@ -1034,7 +1036,9 @@ export async function retranscribeSegments(file, apiKey, modelId = DEFAULT_MODEL
             //   타임스탬프가 부정확해도 '실제 소리'로 컷을 정하므로 원본 잘림 위험이 낮다.
             let segOffset = winStart;
             let segDur = winDur;
-            try {
+            // 받아쓰기 전용 모델은 단어마다 시각을 주므로 경계 근처 무음에서 자를 필요가 없다. 자르면 오히려
+            // 다음 문장 시각이 틀렸을 때 끝 단어가 잘린다(2026-12-11 PC 실측: "…đi ngủ."의 ngủ가 클립 밖).
+            if (!wordsModel) try {
                 const snapped = await snapSegmentToSilence(segBlob, {
                     headBoundarySec: blockStart - winStart, // 클립 기준 앞 경계(대략)
                     tailBoundarySec: blockEnd - winStart,   // 클립 기준 뒤 경계(대략)
@@ -1048,18 +1052,26 @@ export async function retranscribeSegments(file, apiKey, modelId = DEFAULT_MODEL
                 console.warn('[Retranscribe] 무음 스냅 실패, 원본 클립 사용:', e && e.message);
             }
             const segPart = await blobToGeminiPart(segBlob, apiKey);
-            // 앞뒤 이웃 문장을 문맥으로 넣어 경계 파편을 원천 차단 + 타임라인 정합 유도
-            const prompt = buildStage1Prompt(segDur, antiRecitation, markerChar, markerInterval, {
-                before: w.contextBefore,
-                after: w.contextAfter,
-            });
-            const segMatches = await transcribeStream(model, [segPart, prompt], {
-                segDuration: segDur,
-                offset: segOffset,
-                hardLimit: totalDuration,
-                signal,
-                stripMarker,
-            });
+            let segMatches;
+            if (wordsModel) {
+                // [받아쓰기 전용 모델] 지시문으로 앞뒤 문장을 알려 줄 수 없어, 구간·복구는 단어 가운데 시각이 구간 밖인 단어
+                //  (앞 문장 꼬리·다음 문장 머리)를 먼저 뺀 뒤 문장으로 묶는다(시험 칸 B와 같은 방식). 문장 하나는 단어를 자르지 않고 구간과 겹치는 문장만(linesForWindow).
+                const r = await transcribeWords(segPart, apiKey, { modelId: modelName, offset: segOffset, signal });
+                segMatches = linesForWindow(r.words, w, blockStart, blockEnd, { hardLimit: totalDuration });
+            } else {
+                // 앞뒤 이웃 문장을 문맥으로 넣어 경계 파편을 원천 차단 + 타임라인 정합 유도
+                const prompt = buildStage1Prompt(segDur, antiRecitation, markerChar, markerInterval, {
+                    before: w.contextBefore,
+                    after: w.contextAfter,
+                });
+                segMatches = await transcribeStream(model, [segPart, prompt], {
+                    segDuration: segDur,
+                    offset: segOffset,
+                    hardLimit: totalDuration,
+                    signal,
+                    stripMarker,
+                });
+            }
             // 받은 줄에서 이 구간 문장만 고르기(모드별 규칙) — selectWindowSentences(순수, 테스트 有)
             const all = segMatches || [];
             const { clean, splitCount } = selectWindowSentences(all, w, { blockStart, blockEnd, winStart, winEnd, clipStart: segOffset });
@@ -1095,6 +1107,54 @@ export async function retranscribeSegments(file, apiKey, modelId = DEFAULT_MODEL
     return results;
 }
 
+/**
+ * [Stage 1 — 받아쓰기 전용 모델] 소리를 한 번에(긴 영상 나눠 받기를 켰으면 조각마다) 보내 단어 시각을 받고 문장 줄로 묶는다.
+ * 지시문 모델의 스트리밍·이어받기·재청취 정렬은 쓰지 않는다(응답이 한 번에 오고, 문장을 뭉치지 않는다).
+ */
+async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded }) {
+    console.log(`[Stage 1] model: ${modelName} (단어 시각)${shouldChunk ? ` [Chunked]` : ''}`);
+    try {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const audioBlob = await extractAudioBlob(file);
+        let words = [];
+        if (shouldChunk) {
+            const chunks = await splitAudio(audioBlob, totalDuration, chunkDurationSec, 30);
+            let lines = [];
+            for (let i = 0; i < chunks.length; i++) {
+                if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+                const part = await blobToGeminiPart(chunks[i].blob, apiKey);
+                const r = await transcribeWords(part, apiKey, { modelId: modelName, offset: chunks[i].offsetSec, signal });
+                lines = [...lines, ...wordsToLines(r.words, { hardLimit: totalDuration })];
+                if (onProgress) onProgress([...lines]);
+            }
+            const merged = deduplicateOverlap(lines);
+            if (merged.length === 0) throw new Error('API Error (Stage 1): No valid data found. Video might just be music/noise.');
+            return merged;
+        }
+        const part = await blobToGeminiPart(audioBlob, apiKey);
+        if (part.fileData && onAudioUploaded) onAudioUploaded(part);
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const r = await transcribeWords(part, apiKey, { modelId: modelName, offset: 0, signal });
+        words = r.words;
+        const lines = wordsToLines(words, { hardLimit: totalDuration });
+        console.log(`[Stage 1] 단어 ${words.length}개 → ${lines.length}문장 (끝 사유 ${r.finishReason || '없음'}, ${r.modelVersion})`);
+        if (lines.length === 0) {
+            throw new Error(`API Error (Stage 1): No valid data found. Video might just be music/noise. (받은 단어 ${words.length}개, 끝 사유 ${r.finishReason || '없음'})`);
+        }
+        if (onProgress) onProgress([...lines]);
+        return lines;
+    } catch (err) {
+        if (err.name === 'AbortError') throw err;
+        console.error('Stage 1 Error (words): ', err);
+        const errStr = String(err.message || err);
+        if (errStr.startsWith('API Error')) throw err;
+        if (/\b503\b|UNAVAILABLE|overloaded/i.test(errStr)) {
+            throw new Error('[오류: 구글 서버 과부하] 구글 AI 서버가 지금 붐빕니다(자동으로 몇 번 다시 보내 봄). 잠시 후 \'다시 시도\' 버튼을 눌러주세요.');
+        }
+        throw new Error(`API Error (Stage 1): ${errStr}`);
+    }
+}
+
 export async function extractTranscript(file, apiKey, modelId = DEFAULT_MODEL_ID, {
     totalDuration = 0,
     onProgress = null,
@@ -1116,6 +1176,10 @@ export async function extractTranscript(file, apiKey, modelId = DEFAULT_MODEL_ID
 
     const chunkDurationSec = (chunkMinutes || 10) * 60;
     const shouldChunk = chunkEnabled && totalDuration > chunkDurationSec;
+
+    if (isWordsModel(modelName)) {
+        return extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded });
+    }
 
     console.log(`[Stage 1] model: ${modelName}${shouldChunk ? ` [Chunked: ${chunkMinutes}min]` : ''}${antiRecitation ? ` [AntiRecitation]` : ''}`);
 
@@ -1524,7 +1588,8 @@ export async function detectSpeechEnds(file, apiKey, modelId, sentences, { signa
     if (!apiKey) throw new Error("API Key is required");
     if (!sentences || sentences.length === 0) return new Map();
     const genAI = new GoogleGenerativeAI(apiKey);
-    const modelName = resolveModel(modelId);
+    // 받아쓰기 전용 모델(Transcribe 1)은 지시문을 안 받아 대사 끝을 못 찾는다 → 기본 모델로(1단계가 그 모델일 때)
+    const modelName = resolveModel(promptModelFor(modelId));
     const model = genAI.getGenerativeModel({
         model: modelName,
         generationConfig: { temperature: 0.1, maxOutputTokens: 65536, ...disableThinkingConfig(modelName) },

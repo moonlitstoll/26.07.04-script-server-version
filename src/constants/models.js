@@ -37,6 +37,11 @@
 //    3단계는 문제가 있을 때만 누르는 기능이라 한 번에 제대로 고쳐지는 게 중요해 기본값은 4 Hydrogen(사용자 결정):
 //    빠뜨린 문장 18/123(3.1 Flash Lite 37), 시각 1초 넘게 틀림 4%(5%), 20초 15.9원.
 //  - 받아쓰기 전용 gemini-3.5-transcribe는 시각이 가장 정확했지만 응답 모양(단어 시각)이 달라 새 변환 코드가 필요해 보류.
+// [2026-12-11 Transcribe 1 추가 — services/transcribe1.js, 시험: _workspace/boss/2026-12-11/opt-a·opt-b]
+//  API 모델 70개 중 시험 안 한 받아쓰기 후보가 gemini-transcribe-1 하나였다. 1단계 정답률 89.7%·문장 시작 0.3초 안 80%
+//  (전 모델 중 1위)·10분 약 73원(추정, 요금 미공개), 3단계 빠뜨린 문장 18/123(4 Hydrogen과 같음)·일찍 찍기 0/48·20초 약 3원.
+//  3.5 Transcribe보다 모든 칸에서 나아 그건 넣지 않았다. 기본값은 그대로(사용자 결정: '시각 정확' 선택지로만).
+//  - kind: 'words' = 지시문을 안 받고 단어 시각만 주는 모델. 지시문이 필요한 일(대사 끝 찾기)은 promptModelFor가 기본 모델로 돌린다.
 // 생각 설정 함정: 3.8 Flash·4 계열은 'minimal'이면 400(→'low'), 2.5 계열은 thinkingLevel이면 400.
 
 export const MODELS = [
@@ -72,6 +77,18 @@ export const MODELS = [
         stage2Concurrency: 2,
         thinkingLevel: 'low', // 'minimal'은 400
         info: { s1: 'S', s2: '-', rpm: '?', rpd: '?', desc: '3단계 기본값. 글자 가장 정확·문장 덜 빠뜨림(대사 끝 찾기도 1위). 1단계에선 요금 약 6배' },
+    },
+    {
+        id: 'gemini-transcribe-1',
+        kind: 'words', // 받아쓰기 전용 — 지시문·생각 설정 없이 단어마다 시각(transcribe1.js)
+        stages: ['stage1', 'stage3'],
+        name: 'Gemini Transcribe 1',
+        shortName: 'Transcribe 1',
+        badge: '시각 정확',
+        notice: '약 3.6배', // 기준: 1단계 기본값 3.1 Flash Lite(10분 20원 → 약 73원, 추정)
+        stageLabels: { stage3: { notice: '약 1/5 값', order: 1 } }, // 3단계: 4 Hydrogen(15.9원) 다음, 3.1 Flash Lite 앞
+        stage2Concurrency: 2,
+        info: { s1: 'A', s2: '-', rpm: '?', rpd: '?', desc: '받아쓰기 전용. 문장 시작 시각이 가장 정확, 숫자는 아라비아 숫자로 씀' },
     },
     {
         // [2026-10-17 비교 시험] Circle K 25문장 + Gara 25문장 × 3회, 지시문 동일: 실패 0, 빠진 단어 0, 뭉침 0,
@@ -116,6 +133,12 @@ export function labelFor(model, stage) {
 
 // 잘못된/미지정 모델일 때의 기본값
 export const DEFAULT_MODEL_ID = 'gemini-3.1-flash-lite';
+
+// 받아쓰기 전용(단어 시각) 모델인지 — 지시문을 받지 않는다
+export const isWordsModel = (modelId) => MODELS.find(m => m.id === modelId)?.kind === 'words';
+
+// 지시문이 필요한 소리 작업(대사 끝 찾기 등)에 쓸 모델: 받아쓰기 전용 모델이면 기본 모델로 바꾼다
+export const promptModelFor = (modelId) => (isWordsModel(modelId) ? DEFAULT_MODEL_ID : modelId);
 
 // Stage 2(분석) 기본 동시 요청 수 (모델 미지정 시 폴백)
 export const DEFAULT_STAGE2_CONCURRENCY = 3;
