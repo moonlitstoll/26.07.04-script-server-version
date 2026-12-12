@@ -50,7 +50,7 @@ export const useMediaCache = ({
     filesRef,        // 최신 files 사본(App 소유). setFiles 업데이터 실행 타이밍에 의존하지 않기 위함
     showConfirm,
     showToast,
-    onPurge // (`이름_크기`) — 대본을 이 기기에서 지웠을 때(저장 실패 기록 정리용)
+    onPurge // (`이름_크기`) — 대본을 이 기기에서 지웠을 때(저장 실패 기록·대사 끝 찾은 기억 정리용)
 }) => {
     const [cacheKeys, setCacheKeys] = useState([]);
     const [cloudItems, setCloudItems] = useState([]);

@@ -2114,8 +2114,16 @@ export const useMediaAnalysis = ({
         }
     };
 
-    // 대본을 지웠으면 '저장 안 됨' 기록도 지운다 — 안 지우면 공간이 생겼을 때 지운 대본을 다시 저장해 되살린다.
-    const forgetUnsaved = (fileKey) => markSaved(fileKey, true); // fileKey = `이름_크기`
+    // 대본을 지웠을 때 이 실행이 그 파일에 대해 기억하던 것도 지운다. fileKey = `이름_크기`
+    const forgetTranscript = (fileKey) => {
+        // '저장 안 됨' 기록 — 안 지우면 공간이 생겼을 때 지운 대본을 다시 저장해 되살린다.
+        markSaved(fileKey, true);
+        // '대사 끝을 이미 찾아 본 파일' 기억 — 안 지우면 같은 파일을 다시 올려 새로 받아써도 대사 끝을 저절로 찾지 않는다
+        // (휴대폰 점검 2026-12-12). 옛 대본의 감지값도 같이 지운다: 새 대본의 같은 시각 문장에 붙으면 '이미 찾은 대본'으로 보인다.
+        autoSpeechTriedRef.current.delete(fileKey);
+        autoSpeechQueueRef.current.delete(fileKey);
+        for (const k of speechEndGraftRef.current.keys()) if (k.startsWith(`${fileKey}|`)) speechEndGraftRef.current.delete(k);
+    };
 
     // 진행 중인 Stage1 전사를 사용자가 취소.
     // abort 후 해당 파일을 취소 상태로 전환 → 무한 스피너 대신 재시도 가능한 에러 카드 노출.
@@ -2148,5 +2156,5 @@ export const useMediaAnalysis = ({
         processFiles(e.dataTransfer.files);
     };
 
-    return { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, isDragging, onDragOver, onDragLeave, onDrop, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy };
+    return { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, isDragging, onDragOver, onDragLeave, onDrop, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy };
 };
