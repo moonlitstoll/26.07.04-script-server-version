@@ -1079,7 +1079,7 @@ export async function retranscribeSegments(file, apiKey, modelId = DEFAULT_MODEL
             console.log(`[Retranscribe] 구간 @${blockStart.toFixed(1)}~${blockEnd.toFixed(1)}s (창 ${winStart.toFixed(1)}~${winEnd.toFixed(1)}) → ${clean.length}문장 (raw ${all.length}, split ${splitCount})`);
             return {
                 sentences: clean.length > 0 ? clean : null,
-                error: clean.length > 0 ? null : '이 구간에서 전사된 문장이 없음(무음/음악이거나 인식 실패)'
+                error: clean.length > 0 ? null : '이 구간에서 받아쓴 문장이 없음(무음/음악이거나 인식 실패)'
             };
         } catch (err) {
             if (err.name === 'AbortError') throw err;

@@ -47,6 +47,7 @@ const LEAVE_WHILE_DETECTING = '대사 끝나는 곳을 찾는 중입니다. 지�
 
 import { useSettings } from './hooks/useSettings';
 import { useWakeLock } from './hooks/useWakeLock';
+import { transcribeProgress } from './utils/transcribeProgress';
 import { useTheme } from './hooks/useTheme';
 import { useMediaAnalysis } from './hooks/useMediaAnalysis';
 import { useMediaCache } from './hooks/useMediaCache';
@@ -461,7 +462,7 @@ const App = () => {
   const handleRetranscribeOne = useCallback((i) => {
     const opened = activeFileRef.current?.data;
     showConfirm({
-      message: '이 문장 구간의 오디오만 다시 전사할까요? (구간 오디오 전송 비용이 발생하고, 해당 구간이 새 전사 결과로 교체된 뒤 자동 재분석됩니다)',
+      message: '이 문장 구간의 오디오만 다시 전사할까요? (구간 오디오 전송 비용이 발생하고, 해당 구간이 새로 받아쓴 결과로 교체된 뒤 자동 재분석됩니다)',
       confirmText: '다시 전사',
       danger: false,
       onConfirm: () => { const now = resolveNow(activeFileId, opened, [i]); if (now.length) retranscribeRef.current(activeFileId, now); },
@@ -474,7 +475,7 @@ const App = () => {
     if (speechDetectBusy) return;
     if (!hasSpeechEnds) {
       showConfirm({
-        message: '대사 구간을 감지할까요? 오디오를 한 번 보내 문장마다 대사가 끝나는 시각을 알아냅니다. (전사 1회와 비슷한 비용 · 결과는 저장되어 계속 재사용)',
+        message: '대사 구간을 감지할까요? 오디오를 한 번 보내 문장마다 대사가 끝나는 시각을 알아냅니다. (받아쓰기 1회와 비슷한 비용 · 결과는 저장되어 계속 재사용)',
         confirmText: '감지 시작',
         danger: false,
         onConfirm: async () => {
@@ -678,7 +679,7 @@ const App = () => {
     const idxs = [...selectedIdxs];
     const fileId = activeFile.id;
     showConfirm({
-      message: `선택한 ${idxs.length}개 문장의 번역·분석만 다시 합니다. 전사(문장·타임스탬프)는 그대로 유지됩니다. 진행할까요?`,
+      message: `선택한 ${idxs.length}개 문장의 번역·분석만 다시 합니다. 받아쓴 문장과 시각은 그대로 유지됩니다. 진행할까요?`,
       confirmText: '분석 다시',
       danger: false,
       onConfirm: () => {
@@ -719,7 +720,7 @@ const App = () => {
     if (allIdxs.length === 0) return;
     const scope = allIdxs.length === transcriptData.length ? `이 대본 전체(${allIdxs.length}개 문장)` : `옛 규칙으로 분석된 ${allIdxs.length}개 문장`;
     showConfirm({
-      message: `${scope}의 번역·분석을 최신 규칙으로 다시 합니다. 전사(문장·타임스탬프)는 그대로 유지됩니다. 진행할까요?`,
+      message: `${scope}의 번역·분석을 최신 규칙으로 다시 합니다. 받아쓴 문장과 시각은 그대로 유지됩니다. 진행할까요?`,
       confirmText: '전체 재분석',
       danger: false,
       // [확인]을 누른 순간의 대본으로 다시 고른다(그사이 문장 수가 바뀌었을 수 있다)
@@ -869,7 +870,7 @@ const App = () => {
     }
     // 전사 중인 항목을 닫아도 전사는 멈추지 않는다(홈으로 나갈 때와 같다) → 그 사실을 알린다
     if (files.some(f => f.id === id && f.isAnalyzing)) {
-      showToast({ message: "닫아도 전사는 계속되고, 끝나면 목록에 저장돼요. 멈추려면 '전사 중단'을 누르세요.", type: 'success', duration: 6000 });
+      showToast({ message: "닫아도 받아쓰기는 계속되고, 끝나면 목록에 저장돼요. 멈추려면 '받아쓰기 중단'을 누르세요.", type: 'success', duration: 6000 });
     }
     doRemoveFile(id);
   };
@@ -894,7 +895,7 @@ const App = () => {
     const reload = () => window.location.reload();
     const ask = (message) => showConfirm({ message, confirmText: '새로고침', danger: true, onConfirm: reload });
     if (files.some(f => f.isAnalyzing)) {
-      ask('지금 전사 중이에요. 새로고침하면 전사가 처음부터 다시 되고 비용도 다시 듭니다. 전사가 끝난 뒤에 눌러도 돼요. 그래도 새로고침할까요?');
+      ask('지금 받아쓰는 중이에요. 새로고침하면 받아쓰기가 처음부터 다시 되고 비용도 다시 듭니다. 받아쓰기가 끝난 뒤에 눌러도 돼요. 그래도 새로고침할까요?');
     } else if (files.some(f => (f.data || []).some(d => d.isRetranscribing))) {
       ask('문장을 다시 전사하는 중이에요. 새로고침하면 그 결과를 못 받습니다(비용은 듭니다). 그래도 새로고침할까요?');
     } else if (speechDetectBusy) {
@@ -920,7 +921,7 @@ const App = () => {
       // 사실대로 알린다: 홈으로 나가도 전사·분석은 멈추지 않고 끝나면 목록에 저장된다(사용자 결정: 멈추지 않는다).
       // 예전 문구는 '작업이 사라집니다'였고 버튼도 '삭제'였다 — 실제로는 비용이 그대로 나가고 대본이 저장됐다.
       showConfirm({
-        message: "전사가 진행 중입니다. 홈으로 나가도 전사와 분석은 계속되고(AI 비용 포함), 끝나면 목록에 저장됩니다. 멈추려면 취소한 뒤 '전사 중단'을 누르세요.",
+        message: "받아쓰는 중입니다. 홈으로 나가도 받아쓰기와 번역은 계속되고(비용 포함), 끝나면 목록에 저장됩니다. 멈추려면 취소한 뒤 '받아쓰기 중단'을 누르세요.",
         confirmText: '나가기',
         danger: false,
         onConfirm: doHome,
@@ -1292,7 +1293,7 @@ const App = () => {
                         <button
                           onClick={confirmRetranscribe}
                           disabled={selectedIdxs.size === 0}
-                          title="해당 구간 오디오를 다시 들어 전사부터 새로 (분석도 자동)"
+                          title="해당 구간 오디오를 다시 들어 받아쓰기부터 새로 (분석도 자동)"
                           className={SEL_PLAIN}
                         >
                           전사
@@ -1300,7 +1301,7 @@ const App = () => {
                         <button
                           onClick={confirmReanalyze}
                           disabled={selectedIdxs.size === 0}
-                          title="전사(문장·타임스탬프)는 그대로 두고 번역·분석만 다시"
+                          title="받아쓴 문장과 시각은 그대로 두고 번역·분석만 다시"
                           className={SEL_PLAIN}
                         >
                           분석
@@ -1363,11 +1364,12 @@ const App = () => {
                         {/* isAnalyzing = 전사(Stage 1) 중. 받은 문장 수는 스트리밍으로 늘어난다 */}
                         {!isAnalyzing
                           ? '대본 여는 중...'
-                          : transcriptData.length > 0
-                            ? `전사 중... (${transcriptData.length}문장 받음)`
-                            : '전사 중...'
+                          : '받아쓰는 중…'
                         }
                       </p>
+                      {isAnalyzing && transcriptData.length > 0 && (
+                        <p className="mt-1 text-sm font-bold text-slate-700 dark:text-slate-300 tabular-nums">{transcribeProgress(transcriptData, activeFile.mediaDuration)}</p>
+                      )}
                       {isAnalyzing && screenKeptOn && (
                         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">받아쓰는 동안 화면이 꺼지지 않아요</p>
                       )}
@@ -1377,7 +1379,7 @@ const App = () => {
                         onClick={() => cancelStage1(activeFile.id)}
                         className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-800 transition-all"
                       >
-                        <X size={16} /> 전사 중단
+                        <X size={16} /> 받아쓰기 중단
                       </button>
                     )}
                   </div>

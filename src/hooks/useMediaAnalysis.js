@@ -710,6 +710,8 @@ export const useMediaAnalysis = ({
             fileDuration = 0;
             try { fileDuration = await getMediaDuration(file); } catch (e) { console.warn("Failed to get media duration:", e); }
         }
+        // 받아쓰는 화면의 "12분 / 51분"에 쓴다(utils/transcribeProgress)
+        if (fileDuration > 0) setFiles(prev => prev.map(p => p.id === fileId ? { ...p, mediaDuration: fileDuration } : p));
         console.log(`[Stage 1] Real duration for ${file.name}: ${fileDuration}s (Temp: ${temperature}, TopP: ${topP})`);
 
         // 스트림이 끊겨(서버·반복 루프·저작권 차단) 자동 이어받기로도 끝까지 못 받은 지점(가장 이른 곳)과 사유.
@@ -929,7 +931,7 @@ export const useMediaAnalysis = ({
             newFiles.push(item);
             order.push(item.id);
         }
-        if (joined > 0 && showToast) showToast({ message: '이미 전사 중인 파일이에요. 새로 시작하지 않고 진행 중인 전사를 이어서 보여 드려요.', type: 'success' });
+        if (joined > 0 && showToast) showToast({ message: '이미 받아쓰는 중인 파일이에요. 새로 시작하지 않고 진행 중인 받아쓰기를 이어서 보여 드려요.', type: 'success' });
 
         setFiles(prev => [...prev, ...reopened.filter(r => !prev.some(p => p.id === r.id)), ...newFiles]);
         // 목록 정렬: 방금 올린(연) 영상이 맨 위. 여러 개면 첫 파일이 가장 위(화면에 먼저 뜨는 파일)
@@ -1142,7 +1144,7 @@ export const useMediaAnalysis = ({
             // 앞 작업이 중단됐으면(다른 영상의 전사가 시작됨 등) 기다리던 작업도 시작하지 않는다 — 시작하면 그 전사를 끊는다
             if (epoch !== retranscribeEpochRef.current) {
                 fail();
-                if (showToast) showToast({ message: '앞선 전사가 중단돼 기다리던 다시 전사도 취소했어요. 다시 눌러 주세요.', type: 'error' });
+                if (showToast) showToast({ message: '앞선 작업이 중단돼 기다리던 다시 전사도 취소했어요. 다시 눌러 주세요.', type: 'error' });
                 return;
             }
             const entry = liveEntry(fileId);
@@ -1204,7 +1206,7 @@ export const useMediaAnalysis = ({
      */
     const retranscribeSentences = (fileId, indices) => runRetranscribeJob(fileId, {
         label: 'Retranscribe',
-        failPrefix: '재전사 실패',
+        failPrefix: '다시 전사 실패',
         picked: [...(indices || [])],
         prepare: (currentData, pickedNow) => {
             const sortedIdx = [...new Set(pickedNow || [])]
@@ -1279,7 +1281,7 @@ export const useMediaAnalysis = ({
         if (mergeBlocks.length === 0) {
             fail();
             if (showToast) showToast({
-                message: `재전사 실패: ${firstError || '결과 없음'}`,
+                message: `다시 전사 실패: ${firstError || '결과 없음'}`,
                 type: 'error'
             });
             return;
@@ -1303,7 +1305,7 @@ export const useMediaAnalysis = ({
             skipped ? `${skipped}개는 그사이 직접 고쳐서 건너뜀` : '',
         ].filter(Boolean).join(', ');
         if (showToast) showToast({
-            message: `${replacedCount}개 구간 재전사 완료${notes ? `, ${notes}` : ''}. 분석 진행 중...`,
+            message: `${replacedCount}개 구간 다시 전사 완료${notes ? `, ${notes}` : ''}. 분석 진행 중...`,
             type: 'success'
         });
         queueFreshSpeechEnds(fileId, targetFile, before, cleanData, placed, duration);
@@ -1824,7 +1826,7 @@ export const useMediaAnalysis = ({
             fail();
             const firstErr = perWindow.find(r => r?.error)?.error;
             if (showToast) showToast({
-                message: `복구할 내용이 없습니다 (${firstErr || '전사된 내용 없음'}).`,
+                message: `복구할 내용이 없습니다 (${firstErr || '받아쓴 내용 없음'}).`,
                 type: 'error'
             });
             return;
@@ -2037,7 +2039,7 @@ export const useMediaAnalysis = ({
      */
     const retranscribeRange = (fileId, start, end) => runRetranscribeJob(fileId, {
         label: 'RangeRetranscribe',
-        failPrefix: '구간 재전사 실패',
+        failPrefix: '구간 다시 전사 실패',
         prepare: (currentData) => (end > start ? { replacedIdx: new Set(indicesInRange(currentData, start, end)) } : null),
         isTarget: (d, i, { replacedIdx }) => replacedIdx.has(i),
     }, async ({ targetFile, targetUrl, currentData, fileForAnalysis, duration, signal, fail, live, land }) => {
@@ -2061,7 +2063,7 @@ export const useMediaAnalysis = ({
         const fresh = perWindow?.sentences;
         if (!fresh || fresh.length === 0) {
             fail();
-            if (showToast) showToast({ message: `구간 재전사 실패 — 원래 문장을 그대로 뒀어요. (${perWindow?.error || '결과 없음'})`, type: 'error', duration: 8000 });
+            if (showToast) showToast({ message: `구간 다시 전사 실패 — 원래 문장을 그대로 뒀어요. (${perWindow?.error || '결과 없음'})`, type: 'error', duration: 8000 });
             return;
         }
 
@@ -2075,9 +2077,9 @@ export const useMediaAnalysis = ({
         }
         persistEdit(targetFile, clean);
         if (showToast) showToast({
-            message: `구간 재전사 완료: ${removed.length}개 → ${fresh.length}개 문장. 분석 진행 중...`,
+            message: `구간 다시 전사 완료: ${removed.length}개 → ${fresh.length}개 문장. 분석 진행 중...`,
             type: 'success',
-            action: { label: '실행취소', onClick: makeEditUndo(fileId, targetFile, { removed, added: sanitizeData(fresh, duration), before }, removed, '구간 재전사를 취소했습니다.') },
+            action: { label: '실행취소', onClick: makeEditUndo(fileId, targetFile, { removed, added: sanitizeData(fresh, duration), before }, removed, '구간 다시 전사를 취소했습니다.') },
             duration: 10000,
         });
         queueFreshSpeechEnds(fileId, targetFile, before, clean, fresh, duration);
@@ -2140,7 +2142,7 @@ export const useMediaAnalysis = ({
         stage1LiveRef.current.delete(fileId);
         setStage1Busy(stage1LiveRef.current.size > 0);
         setFiles(prev => prev.map(p => p.id === fileId
-            ? { ...p, isAnalyzing: false, error: "전사를 취소했습니다. 다시 시도할 수 있습니다." }
+            ? { ...p, isAnalyzing: false, error: "받아쓰기를 취소했습니다. 다시 시도할 수 있습니다." }
             : p));
     };
 

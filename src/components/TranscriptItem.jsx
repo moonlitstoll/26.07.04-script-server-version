@@ -190,8 +190,8 @@ const TranscriptItem = memo(({
                         <div className="h-3 bg-slate-50 dark:bg-slate-900 rounded-md w-full" />
                         <div className="h-3 bg-slate-50 dark:bg-slate-900 rounded-md w-5/6" />
                     </div>
-                    <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest">
-                        <Clock size={12} className="animate-spin" /> Analyzing Sentence Details...
+                    <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500 font-bold">
+                        <Clock size={12} className="animate-spin" /> 번역 만드는 중…
                     </div>
                 </div>
             ) : null}

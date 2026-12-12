@@ -280,7 +280,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                         <thead>
                                             <tr className="bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold">
                                                 <th className="px-2 py-2 text-left">모델</th>
-                                                <th className="px-1.5 py-2 text-center">전사</th>
+                                                <th className="px-1.5 py-2 text-center">받아쓰기</th>
                                                 <th className="px-1.5 py-2 text-center">분석</th>
                                                 <th className="px-1.5 py-2 text-center">RPM</th>
                                                 <th className="px-1.5 py-2 text-center">RPD</th>
@@ -318,7 +318,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                     {/* Stage 1 Model */}
                     <div className="space-y-3">
                         {renderModelSelector(
-                            '1단계 — 받아쓰기(전사)',
+                            '1단계 — 받아쓰기',
                             'text-indigo-700 dark:text-indigo-300',
                             'stage1Model',
                             'stage1'
@@ -431,7 +431,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         <div className="flex items-center justify-between">
                             <div className="flex flex-col pr-3">
                                 <label className="text-sm font-bold text-slate-700 dark:text-slate-300">대사 구간 자동 감지</label>
-                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">전사+분석이 끝나면 문장별 대사 끝 시각 감지를 자동 실행합니다. '대사만 재생'(반복 시 배경음악·무음 건너뛰기)을 바로 쓸 수 있게 됩니다. 영상당 감지 1회(전사 1회와 비슷한 비용)가 추가되며, 끄면 툴바 '대사만' 칩으로 필요할 때만 수동 실행합니다.</span>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">받아쓰기와 분석이 끝나면 문장별 대사 끝 시각 감지를 자동 실행합니다. '대사만 재생'(반복 시 배경음악·무음 건너뛰기)을 바로 쓸 수 있게 됩니다. 영상당 감지 1회(전사 1회와 비슷한 비용)가 추가되며, 끄면 툴바 '대사만' 칩으로 필요할 때만 수동 실행합니다.</span>
                             </div>
                             <button
                                 type="button"
@@ -517,7 +517,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         <div className="flex items-center justify-between">
                             <div className="flex flex-col pr-3">
                                 <label className="text-sm font-bold text-slate-700 dark:text-slate-300">긴 영상 나눠 받아쓰기 (청크 분할)</label>
-                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">긴 영상을 N분 단위로 나눠 전사합니다. 15분 이상 영상에서 전사 누락을 방지합니다.</span>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">긴 영상을 N분 단위로 나눠 받아씁니다. 15분 이상 영상에서 빠지는 문장을 방지합니다.</span>
                             </div>
                             <button
                                 type="button"
@@ -554,7 +554,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                     </div>
                                 </div>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                                    짧을수록 전사 정확도↑, 길수록 API 호출 횟수↓. 10분을 권장합니다.
+                                    짧을수록 받아쓰기 정확도↑, 길수록 API 호출 횟수↓. 10분을 권장합니다.
                                 </p>
                             </div>
                         )}

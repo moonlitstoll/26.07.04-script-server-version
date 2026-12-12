@@ -47,7 +47,7 @@ const StepButton = ({ label, delta, value, onChange, min, max }) => {
     return (
         <button type="button" onClick={() => onChange(next)} disabled={atEdge}
             aria-label={`${label} ${Math.abs(delta)}초 ${delta < 0 ? '앞으로' : '뒤로'}`}
-            className="w-9 h-9 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums disabled:opacity-30">
+            className="w-8 h-9 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums disabled:opacity-30">
             {delta < 0 ? '−' : '+'}{Math.abs(delta)}
         </button>
     );
@@ -59,7 +59,8 @@ const TimeAdjuster = ({ label, value, onChange, min, max }) => {
         <div className="flex items-center gap-1">
             <span className="w-8 shrink-0 text-xs font-bold text-slate-500 dark:text-slate-400">{label}</span>
             {STEPS.map(d => <StepButton key={-d} delta={-d} {...p} />)}
-            {/* nowrap: 글꼴을 Inter로 바꾼 뒤 휴대폰에서 "03:33.2 / 0"으로 두 줄로 꺾였다(사용자 캡처) */}
+            {/* 휴대폰(폭 327px)에서 시각 칸이 73px뿐이라 끝자리가 +0.1 버튼에 가렸다 → 버튼 폭을 36→32px로 줄여 시각에 준다.
+                nowrap: 글꼴을 Inter로 바꾼 뒤 휴대폰에서 "03:33.2 / 0"으로 두 줄로 꺾였다(사용자 캡처) */}
             <span className="flex-1 min-w-0 text-center font-mono text-[15px] font-bold text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap">{formatStamp(value)}</span>
             {[...STEPS].reverse().map(d => <StepButton key={d} delta={d} {...p} />)}
         </div>
@@ -137,10 +138,10 @@ export function RetranscribeDialog({ data, selectedIdxs, duration, mediaUrl, pla
             <SentencePreview items={idxs.map(i => data[i]).filter(Boolean)} />
             <ModeOption checked={mode === 'sentence'} onClick={() => setMode('sentence')}
                 title="AI에게 맡기기"
-                desc={`선택한 ${idxs.length}개 문장을 AI가 하나씩 다시 듣고 전사합니다. 나머지 문장·타임라인은 그대로.`} />
+                desc={`선택한 ${idxs.length}개 문장을 AI가 하나씩 다시 듣고 받아씁니다. 나머지 문장·타임라인은 그대로.`} />
             <ModeOption checked={mode === 'range'} onClick={() => setMode('range')}
                 title="구간 직접 정하기"
-                desc="시작과 끝을 직접 맞추면, 그 안의 문장을 AI가 통째로 새로 전사합니다. 문장 경계가 틀렸거나 문장이 빠진 곳에." />
+                desc="시작과 끝을 직접 맞추면, 그 안의 문장을 AI가 통째로 새로 받아씁니다. 문장 경계가 틀렸거나 문장이 빠진 곳에." />
 
             {mode === 'range' && (
                 <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/60 p-3 space-y-2.5">
