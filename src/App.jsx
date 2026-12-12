@@ -41,6 +41,10 @@ const Stage2ProgressText = ({ progress }) => {
   );
 };
 
+// 대사 끝을 찾는 중에 대본을 나가려 할 때(홈·목록의 닫기 둘 다). 버튼이 기본값인 빨간 '삭제'로 나와
+// 대본이 지워지는 줄 알았다(휴대폰 점검 2026-12-12) → 사라지는 건 찾던 결과뿐임을 말하고 버튼은 '나가기'.
+const LEAVE_WHILE_DETECTING = '대사 끝나는 곳을 찾는 중입니다. 지금 나가면 찾던 결과가 저장되지 않습니다. 대본은 그대로 남아요. 나갈까요?';
+
 import { useSettings } from './hooks/useSettings';
 import { useTheme } from './hooks/useTheme';
 import { useMediaAnalysis } from './hooks/useMediaAnalysis';
@@ -851,8 +855,9 @@ const App = () => {
     // 감지는 isAnalyzing을 세우지 않아 다른 경고에 안 걸리므로 여기서 따로 확인한다.
     if (speechDetectBusy === id) {
       showConfirm({
-        message: "대사 구간을 감지하는 중입니다. 지금 닫으면 감지 결과가 저장되지 않고 사라집니다 (오디오 전송 비용도 헛됩니다). 계속할까요?",
-        danger: true,
+        message: LEAVE_WHILE_DETECTING,
+        confirmText: '나가기',
+        danger: false,
         onConfirm: () => doRemoveFile(id),
       });
       return;
@@ -901,8 +906,9 @@ const App = () => {
     // 감지 중에도 경고한다 — 감지는 isAnalyzing을 세우지 않아 예전엔 경고 없이 조용히 날아갔다
     if (speechDetectBusy) {
       showConfirm({
-        message: "대사 구간을 감지하는 중입니다. 지금 나가면 감지 결과가 저장되지 않고 사라집니다 (오디오 전송 비용도 헛됩니다). 계속할까요?",
-        danger: true,
+        message: LEAVE_WHILE_DETECTING,
+        confirmText: '나가기',
+        danger: false,
         onConfirm: doHome,
       });
     } else if (files.some(f => f.isAnalyzing)) {
@@ -1052,6 +1058,7 @@ const App = () => {
         isAnalyzing={isAnalyzing}
         isSwitchingFile={isSwitchingFile}
         paused={stage2Paused.has(activeFileId)}
+        findingSpeechEnds={!!activeFileId && speechDetectBusy === activeFileId}
         onHome={handleHome}
         onOpenHistory={() => setShowCacheHistory(true)}
         onOpenSettings={() => setShowSettings(true)}

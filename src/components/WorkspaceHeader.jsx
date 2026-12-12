@@ -6,6 +6,7 @@ const WorkspaceHeader = ({
     isAnalyzing,
     isSwitchingFile,
     paused = false, // 인터넷이 끊겨 분석이 멈춤
+    findingSpeechEnds = false, // 대사 끝 찾는 중 — 도구 줄을 닫아 두면 다른 표시가 없다
     onHome,
     onOpenHistory,
     onOpenSettings,
@@ -48,7 +49,7 @@ const WorkspaceHeader = ({
                                         // 이 문구가 계속 떠 진행 중처럼 보였다(점검 #13·#19). 실패 문장은 카드의 '다시 시도'가 알린다.
                                         : (activeFile?.data && activeFile.data.some(d => !d.isAnalyzed && !d.analysisFailed)
                                             ? `${paused ? '멈춤' : '분석 중'} (${activeFile.data.filter(d => d.isAnalyzed).length}/${activeFile.data.length})`
-                                            : activeFile?.file?.name || '준비됨')
+                                            : findingSpeechEnds ? '대사 끝 찾는 중…' : activeFile?.file?.name || '준비됨')
                                     }
                                 </span>
                             </div>
