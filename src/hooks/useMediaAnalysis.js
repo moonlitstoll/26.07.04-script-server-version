@@ -76,6 +76,11 @@ export const useMediaAnalysis = ({
         if (on) pausedRef.current.add(fileId); else pausedRef.current.delete(fileId);
         setStage2Paused(new Set(pausedRef.current));
     };
+    const clearStage2Progress = (fileId) => setStage2Progress(p => {
+        if (!p || !p[fileId]) return p;
+        const { [fileId]: _gone, ...rest } = p;
+        return Object.keys(rest).length ? rest : null;
+    });
     const resumePausedRef = useRef(null); // 최신 resumePaused(설정·키가 바뀐 뒤의 것) — 온라인 이벤트와 runStage2가 부른다
     // [대사 끝 감지] 진행 중인 파일 id (칩 스피너 표시용). null = 유휴.
     const [speechDetectBusy, setSpeechDetectBusy] = useState(null);
@@ -102,6 +107,9 @@ export const useMediaAnalysis = ({
     // 시작 직후(파일 읽는 중)에는 아직 끊을 요청이 없어서, 예전엔 '취소했습니다'라고 보여 주고 전사는 그대로 나갔다(2026-11-21 재현).
     const stage1GenRef = useRef(new Map());
     // `이름_크기` → fileId: 첫 전사가 돌고 있거나 줄 서 있는 파일. 같은 파일을 또 올리면 새로 전사하지 않고 여기에 붙는다.
+    // 받아쓰기가 도는 실행(fileId → run). 홈으로 나가면 화면 항목은 없어져도 받아쓰기는 계속되므로 따로 센다 — 화면 켜 두기(App)가 본다.
+    const stage1LiveRef = useRef(new Map());
+    const [stage1Busy, setStage1Busy] = useState(false);
     const stage1RunRef = useRef(new Map()); // `이름_크기` → 그 표시를 건 실행(아래 runFullAnalysis). 자기 표시만 지우게
     const stage1KeysRef = useRef(new Map());
     // [다시 전사 줄 세우기] 다시 전사·복구·구간 전사는 한 번에 하나씩 돈다. 예전엔 두 번째를 누르면 첫 번째가 말없이 취소됐다.
@@ -253,6 +261,8 @@ export const useMediaAnalysis = ({
             if (m) {
                 const n = (m.get(fileId) || 1) - 1;
                 if (n > 0) m.set(fileId, n); else m.delete(fileId);
+                // 도는 분석이 없는데 진행 표시만 남으면(예상 못 한 오류로 끝남) 띠도, 화면 켜 두기도 안 풀린다
+                if (n <= 0) clearStage2Progress(fileId);
             }
             // 분석이 끝까지 돌았으면(끊기지 않았고 전부 실패도 아니면) 대사 끝 자동 찾기 — 어느 경로의 분석이든.
             // 전량 실패(success 0)면 API 자체가 아픈 상태라 감지까지 얹지 않는다.
@@ -603,11 +613,7 @@ export const useMediaAnalysis = ({
         // 이 영상의 최신 실행일 때만 진행 띠 정리 (옛 실행이 새 띠를 지우지 않게)
         if (stage2LatestRunRef.current.get(fileId) === myRun) {
             stage2LatestRunRef.current.delete(fileId);
-            setStage2Progress(p => {
-                if (!p || !p[fileId]) return p;
-                const { [fileId]: _gone, ...rest } = p;
-                return Object.keys(rest).length ? rest : null;
-            });
+            clearStage2Progress(fileId);
         }
 
         if (stalled) return pauseForNet(workingData, totalSuccessCount);
@@ -752,9 +758,15 @@ export const useMediaAnalysis = ({
         const run = {};
         stage1KeysRef.current.set(runKey, fileId);
         stage1RunRef.current.set(runKey, run);
+        stage1LiveRef.current.set(fileId, run);
+        setStage1Busy(true);
         // 자기가 건 표시일 때만 지운다. 취소 → '다시 시도'는 같은 fileId로 새 실행이 표시를 다시 거는데, 취소된 앞 실행이
         // 뒤늦게 끝나며 그 표시를 지워 같은 파일을 또 올리면 전사가 두 번 나갔다(2026-11-21 독립 검토에서 실행 재현).
         const release = () => {
+            if (stage1LiveRef.current.get(fileId) === run) {
+                stage1LiveRef.current.delete(fileId);
+                setStage1Busy(stage1LiveRef.current.size > 0);
+            }
             if (stage1RunRef.current.get(runKey) !== run) return;
             stage1RunRef.current.delete(runKey);
             if (stage1KeysRef.current.get(runKey) === fileId) stage1KeysRef.current.delete(runKey);
@@ -2116,6 +2128,9 @@ export const useMediaAnalysis = ({
         analysisQueueRef.current = analysisQueueRef.current.filter(x => x.id !== fileId);
         for (const [k, id] of stage1KeysRef.current) if (id === fileId) stage1KeysRef.current.delete(k);
         stage1CtrlRef.current.get(fileId)?.abort();
+        // 소리 꺼내는 중이면 실행이 끝나기까지 시간이 걸린다 → 화면 켜 두기는 누른 순간 푼다
+        stage1LiveRef.current.delete(fileId);
+        setStage1Busy(stage1LiveRef.current.size > 0);
         setFiles(prev => prev.map(p => p.id === fileId
             ? { ...p, isAnalyzing: false, error: "전사를 취소했습니다. 다시 시도할 수 있습니다." }
             : p));
@@ -2133,5 +2148,5 @@ export const useMediaAnalysis = ({
         processFiles(e.dataTransfer.files);
     };
 
-    return { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, isDragging, onDragOver, onDragLeave, onDrop, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy };
+    return { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, isDragging, onDragOver, onDragLeave, onDrop, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy };
 };

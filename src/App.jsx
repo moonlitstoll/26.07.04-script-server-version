@@ -46,6 +46,7 @@ const Stage2ProgressText = ({ progress }) => {
 const LEAVE_WHILE_DETECTING = '대사 끝나는 곳을 찾는 중입니다. 지금 나가면 찾던 결과가 저장되지 않습니다. 대본은 그대로 남아요. 나갈까요?';
 
 import { useSettings } from './hooks/useSettings';
+import { useWakeLock } from './hooks/useWakeLock';
 import { useTheme } from './hooks/useTheme';
 import { useMediaAnalysis } from './hooks/useMediaAnalysis';
 import { useMediaCache } from './hooks/useMediaCache';
@@ -416,7 +417,7 @@ const App = () => {
 
   // 감지 완료 안내의 [그 문장 보기] — 훅보다 아래에서 정의되는 선택 상태를 쓰므로 ref로 넘긴다
   const revealSentenceRef = useRef(null);
-  const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
+  const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
     setFiles, setActiveFileId, setIsSwitchingFile, resetPlayerState,
     refreshCacheKeys: () => refreshCacheKeysRef.current && refreshCacheKeysRef.current(),
     apiKey, claudeApiKey: config.claudeApiKey, stage1Model, stage2Model, stage3Model, temperature, topP, antiRecitation, markerChar, markerInterval, chunkEnabled, chunkMinutes, realignEnabled, speechAutoDetect: config.speechAutoDetect, stage2AbortRef, stage2ActiveRef, filesRef,
@@ -424,6 +425,10 @@ const App = () => {
     onTrashChange: () => setTrashNonce(n => n + 1),
     onRevealSentence: (fileId, idx, item) => revealSentenceRef.current && revealSentenceRef.current(fileId, idx, item),
   });
+
+  // 받아쓰기(다시 전사 포함)·번역이 도는 동안만 화면을 켜 둔다. 끝·실패·중단·인터넷 끊겨 멈춤이면 셋 다 꺼져 풀린다.
+  const retranscribing = useMemo(() => files.some(f => (f.data || []).some(d => d.isRetranscribing)), [files]);
+  const screenKeptOn = useWakeLock(stage1Busy || !!stage2Progress || retranscribing);
 
   // [회귀방지] TranscriptItem(memo)에 넘길 콜백을 안정화 — 재생 중 currentTime 틱마다
   // 인라인 함수가 새로 생겨 모든 문장 카드가 리렌더되던 문제 방지. reanalyzeSentences는
@@ -1363,6 +1368,9 @@ const App = () => {
                             : '전사 중...'
                         }
                       </p>
+                      {isAnalyzing && screenKeptOn && (
+                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">받아쓰는 동안 화면이 꺼지지 않아요</p>
+                      )}
                     </div>
                     {isAnalyzing && (
                       <button
