@@ -64,7 +64,8 @@ const TranscriptItem = memo(({
     speechEndMissing = false, onSpeechEndFix,
     drillMode = false, difficulty = 'easy', drillRound = 0,
     inLoopGroup = false, groupLoopOn = false,
-    onCopyFail
+    onCopyFail,
+    analysisPaused = false
 }) => {
     const itemRef = useRef(null);
 
@@ -178,6 +179,9 @@ const TranscriptItem = memo(({
                         </button>
                     )}
                 </div>
+            ) : !item.isAnalyzed && analysisPaused ? (
+                /* 인터넷이 끊겨 멈춤 — 돌아가는 표시를 두면 진행 중으로 보인다 */
+                <div className="py-2 px-2 text-xs font-bold text-slate-500 dark:text-slate-400">멈춤 · 연결되면 이어서 번역해요</div>
             ) : !item.isAnalyzed ? (
                 /* Stage 2 Loading State */
                 <div className="py-4 px-2 space-y-3 animate-pulse">

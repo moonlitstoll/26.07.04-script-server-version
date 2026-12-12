@@ -5,6 +5,7 @@ const WorkspaceHeader = ({
     activeFile,
     isAnalyzing,
     isSwitchingFile,
+    paused = false, // 인터넷이 끊겨 분석이 멈춤
     onHome,
     onOpenHistory,
     onOpenSettings,
@@ -46,7 +47,7 @@ const WorkspaceHeader = ({
                                         // 실패로 끝난 문장(analysisFailed)은 '분석 중'으로 세지 않는다 — 예전엔 실패가 남은 채 끝나도
                                         // 이 문구가 계속 떠 진행 중처럼 보였다(점검 #13·#19). 실패 문장은 카드의 '다시 시도'가 알린다.
                                         : (activeFile?.data && activeFile.data.some(d => !d.isAnalyzed && !d.analysisFailed)
-                                            ? `분석 중 (${activeFile.data.filter(d => d.isAnalyzed).length}/${activeFile.data.length})`
+                                            ? `${paused ? '멈춤' : '분석 중'} (${activeFile.data.filter(d => d.isAnalyzed).length}/${activeFile.data.length})`
                                             : activeFile?.file?.name || '준비됨')
                                     }
                                 </span>

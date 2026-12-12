@@ -11,7 +11,7 @@ import {
 } from "./stage1Resume";
 import { clipWindowForDetection } from "../utils/speechSegments";
 import { planSpeechEndParts, runSpeechEndParts } from "../utils/speechEndParts";
-import { waitUntilOnline } from "../utils/online";
+import { waitUntilOnline, isOffline } from "../utils/online";
 import { isLeakedFrom, formatStamp } from "../utils/sentenceEdit";
 import { analyzeIntraLineRepetition } from "../utils/languageUtils";
 import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFragments } from "../utils/sentenceSplitter";
@@ -1477,6 +1477,9 @@ export async function analyzeBatchSentences(items, apiKey, modelId, signal, cont
     let lastError;
     for (let attempt = 0; attempt <= STAGE2_MAX_RETRIES; attempt++) {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        // [인터넷 끊김] 보내 봐야 실패한다 → 재시도를 다 쓰지 않고 '끊김'(offline)으로 돌려준다.
+        // 호출부(runStage2)가 실패로 굳히지 않고 멈춰 뒀다가, 연결되면 남은 문장만 이어서 분석한다.
+        if (isOffline()) return offlineResults(items);
         const timeoutCtrl = new AbortController();
         const combo = new AbortController();
         const unlink1 = linkAbort(combo, signal);
@@ -1508,11 +1511,12 @@ export async function analyzeBatchSentences(items, apiKey, modelId, signal, cont
             if (!formatRetry || failedItems.length === 0) return parsed;
             console.warn(`[Stage 2] 형식 실패 ${failedItems.length}문장 → 그 문장만 한 번 더 요청`);
             const retried = await analyzeBatchSentences(failedItems, apiKey, modelId, signal, contextItems, forceSplit, false, onStatus);
-            const byIndex = new Map(retried.filter(r => !r.failed).map(r => [r.index, r]));
+            const byIndex = new Map(retried.filter(r => !r.failed || r.offline).map(r => [r.index, r]));
             return parsed.map(p => (p.failed && byIndex.has(p.index) ? byIndex.get(p.index) : p));
         } catch (error) {
             lastError = error;
             if (signal?.aborted) throw new DOMException('Aborted', 'AbortError'); // 사용자 취소 → 재시도 없음
+            if (isOffline()) return offlineResults(items);
             const timedOut = timeoutCtrl.signal.aborted;
             if (attempt < STAGE2_MAX_RETRIES && (timedOut || isRetryableStage2Error(error))) {
                 // 지수 백오프 + 큰 지터: 503(과부하) 스파이크가 지나갈 시간 확보 + 동시 배치 재시도 분산(thundering herd 방지).
@@ -1535,6 +1539,7 @@ export async function analyzeBatchSentences(items, apiKey, modelId, signal, cont
     return failedResults(items, useClaude ? claudeFailureMessage(lastError) : '');
 }
 
+const offlineResults = (items) => items.map(item => ({ index: item.index, failed: true, offline: true }));
 const failedResults = (items, errorMessage) =>
     items.map(item => ({ index: item.index, failed: true, ...(errorMessage ? { errorMessage } : {}) }));
 

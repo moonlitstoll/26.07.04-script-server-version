@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { locateLines, replaceLines, revertEdit, restoreSpeechEnds, syncBusyFlags, lineKey, mergeAnalysis, restorePrev, settlePrev } from '../liveMerge';
+import { locateLines, replaceLines, revertEdit, restoreSpeechEnds, syncBusyFlags, lineKey, mergeAnalysis, restorePrev, settlePrev, adoptSavedAnalysis } from '../liveMerge';
 
 const S = (seconds, text, extra = {}) => ({ seconds, text, ...extra });
 const texts = (data) => data.map(d => d.text);
@@ -266,5 +266,27 @@ describe('옛 분석은 그 글자의 문장에만 되돌린다', () => {
     it('글자가 같으면 되돌린다(글자 표시가 없는 예전 보관본도)', () => {
         expect(restorePrev(S(3, 'b', { _prev: { text: 'b', translation: '옛' } })).translation).toBe('옛');
         expect(restorePrev(S(3, 'b', { _prev: { translation: '옛' } })).translation).toBe('옛');
+    });
+});
+
+describe('멈춘 분석을 잇기 전에 저장본의 분석 옮겨 오기', () => {
+    const done = (s, t, tr) => S(s, t, { isAnalyzed: true, translation: tr, analysis: `**${t}**: ${tr}` });
+
+    it('다른 항목이 먼저 끝내 저장한 문장은 옮겨 와 다시 보내지 않는다', () => {
+        const live = [done(1, 'a', '가'), S(3, 'b'), S(5, 'c')];
+        const out = adoptSavedAnalysis(live, [done(1, 'a', '가'), done(3, 'b', '나'), S(5, 'c')]);
+        expect(out.map(d => !!d.isAnalyzed)).toEqual([true, true, false]);
+        expect(out[1].translation).toBe('나');
+    });
+
+    it('이미 분석된 문장은 저장본의 다른 내용으로 덮지 않고, 재분석 중인 문장에는 옛 분석을 넣지 않는다', () => {
+        const live = [done(1, 'a', '새것'), S(3, 'b', { _prev: { text: 'b', translation: '옛' } })];
+        expect(adoptSavedAnalysis(live, [done(1, 'a', '옛것'), done(3, 'b', '옛')])).toBe(live);
+    });
+
+    it('글자가 다른 문장·저장본 없음이면 그대로', () => {
+        const live = [S(1, 'a')];
+        expect(adoptSavedAnalysis(live, [done(1, 'A', '가')])).toBe(live);
+        expect(adoptSavedAnalysis(live, undefined)).toBe(live);
     });
 });

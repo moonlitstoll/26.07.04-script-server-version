@@ -1,4 +1,4 @@
-import { useState, useRef, useLayoutEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { mediaStore } from '../utils/MediaStore';
 import { getMediaDuration, sanitizeData } from '../utils/mediaUtils';
 import { extractTranscript, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
@@ -16,7 +16,7 @@ import { selectSpeechEndTargets, withNextStarts, mergeSpeechEnds, applyManualSpe
 import { incompleteNotice } from '../services/stage1Resume';
 import { rememberAudio, reusableAudio, forgetAudio } from '../utils/audioReuse';
 import { applySplit, replaceRange, rangeNeighbors, indicesInRange, formatStamp } from '../utils/sentenceEdit';
-import { lineKey, locateLines, replaceLines, revertEdit, restoreSpeechEnds, syncBusyFlags, mergeAnalysis, restorePrev, settlePrev } from '../utils/liveMerge';
+import { lineKey, locateLines, replaceLines, revertEdit, restoreSpeechEnds, syncBusyFlags, mergeAnalysis, restorePrev, settlePrev, adoptSavedAnalysis } from '../utils/liveMerge';
 import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
@@ -67,6 +67,16 @@ export const useMediaAnalysis = ({
     // 백그라운드 Stage 2(재분석 등) 진행 표시: null 또는 { fileId, done, total }.
     // 최초 전체분석은 isAnalyzing 전체 스피너가 있으므로, 이 배너는 그 외(재분석/이어서 분석)에서 사용.
     const [stage2Progress, setStage2Progress] = useState(null);
+    // [인터넷이 끊겨 멈춘 분석] 남은 문장이 있는 채 멈춘 파일들. 화면 띠('멈춤 · 이어서 하기')와 저절로 잇기(resumePaused)가 본다.
+    // 예전엔 8초 안내 한 번뿐이라, 인터넷이 돌아와도 '분석 중'으로 보이며 영영 멈춰 있었다(휴대폰 점검 2026-12-12, 2번 중 2번).
+    const pausedRef = useRef(new Set());
+    const [stage2Paused, setStage2Paused] = useState(() => new Set());
+    const markPaused = (fileId, on) => {
+        if (pausedRef.current.has(fileId) === on) return;
+        if (on) pausedRef.current.add(fileId); else pausedRef.current.delete(fileId);
+        setStage2Paused(new Set(pausedRef.current));
+    };
+    const resumePausedRef = useRef(null); // 최신 resumePaused(설정·키가 바뀐 뒤의 것) — 온라인 이벤트와 runStage2가 부른다
     // [대사 끝 감지] 진행 중인 파일 id (칩 스피너 표시용). null = 유휴.
     const [speechDetectBusy, setSpeechDetectBusy] = useState(null);
     const speechBusyRef = useRef(false); // 중복 실행 가드는 ref로 (자동 실행 경로의 stale closure 방지)
@@ -233,6 +243,7 @@ export const useMediaAnalysis = ({
         const m = stage2ActiveRef?.current;
         if (m) m.set(fileId, (m.get(fileId) || 0) + 1);
         stage2ModelRef.current.set(fileId, rest[3]); // rest = [fileInfo, transcript, apiKey, modelId, opts]
+        markPaused(fileId, false); // 다시 돈다(또 끊기면 runStage2Inner가 다시 표시)
         let res = null;
         try {
             res = await runStage2Inner(fileId, rest[0], rest[1], rest[2], rest[3], { ...(rest[4] || {}), signal: ctrl.signal });
@@ -251,6 +262,8 @@ export const useMediaAnalysis = ({
             if (res && !res.aborted && (res.total === 0 || res.success > 0 || anyDone)) {
                 autoSpeechEnds(rest[0], { fileId, data: Array.isArray(res.data) && res.data.length ? res.data : null });
             }
+            // 마지막 요청이 끝나길 기다리는 사이 인터넷이 이미 돌아왔으면 '연결됨' 알림은 지나갔다 → 여기서 바로 잇는다
+            if (pausedRef.current.size > 0 && !isOffline()) resumePausedRef.current?.();
         }
     };
 
@@ -324,12 +337,34 @@ export const useMediaAnalysis = ({
 
         if (pendingIndices.length === 0) return { total: 0, success: 0, failedIndices: [] };
 
-        // [인터넷 없음] 요청을 보내지 않고 문장을 '분석 전' 그대로 둔다. 실패로 표시하지 않는 이유:
-        // 실패 표시는 저장되고 자동으로 다시 돌지 않는다. 그대로 두면 인터넷이 될 때 대본을 열면 이어서 분석한다(loadCache).
-        if (isOffline()) {
-            if (showToast) showToast({ message: `${OFFLINE_MESSAGE}. 연결된 뒤 대본을 다시 열면 남은 ${pendingIndices.length}문장을 이어서 분석해요.`, type: 'error', duration: 8000 });
-            return { total: pendingIndices.length, success: 0, failedIndices: [], aborted: true, data: transcript };
-        }
+        // [인터넷 없음] 시작할 때 없거나 도중에 끊기면 남은 문장을 '분석 전' 그대로 두고 멈춘다. 실패로 표시하지 않는 이유:
+        // 실패 표시는 저장되고 자동으로 다시 돌지 않는다. 멈춤 표시(markPaused)를 걸어 두면 연결됐을 때 저절로 이어지고(resumePaused),
+        // 대본을 닫았다 열어도 예전처럼 이어진다(loadCache).
+        // 재분석 중이던 문장은 옛 분석으로 되돌린다 — 인터넷이 없는 동안에도 공부할 수 있게.
+        const pauseForNet = (work, success) => {
+            let kept = 0;
+            const back = work.map((d, i) => {
+                const old = owned.has(i) && !d.isAnalyzed ? restorePrev(d) : null;
+                if (!old) return d;
+                kept++;
+                if (carry) carry.delete(lineKey(transcript[i]));
+                return old;
+            });
+            if (kept > 0) {
+                const shown = updateGlobalState(back);
+                if (shown) persistCache(fileInfo, shown, saveStatusOf(shown));
+            }
+            const left = pendingIndices.filter(i => !back[i].isAnalyzed).length;
+            const open = !!liveEntry(fileId);
+            if (left > 0 && open) markPaused(fileId, true);
+            if (showToast && kept > 0) showToast({ message: `인터넷이 끊겨 ${kept}개 문장은 기존 분석을 유지했어요. 연결된 뒤 다시 해 주세요.`, type: 'error', duration: 8000 });
+            else if (showToast && left > 0 && isOffline()) showToast({
+                message: open ? '인터넷이 끊겨 번역을 멈췄어요. 연결되면 저절로 이어서 해요.' : `${OFFLINE_MESSAGE}. 연결된 뒤 대본을 열면 남은 ${left}문장을 이어서 분석해요.`,
+                type: 'error', duration: 6000,
+            });
+            return { total: pendingIndices.length, success, failedIndices: [], aborted: true, data: published };
+        };
+        if (isOffline()) return pauseForNet(transcript, 0);
 
         // [Claude 2단계] 호출부는 늘 Gemini 키를 넘긴다(1단계가 Gemini라 항상 있음). 고른 모델이 Claude면 여기서 Claude 키로
         // 바꿔 끼운다 — 키가 없으면 요청을 하나도 보내지 않고 실패 카드+안내(Gemini로 몰래 바꾸지 않는다, 사용자 결정 Q5).
@@ -347,6 +382,8 @@ export const useMediaAnalysis = ({
         const keyFor = (modelId) => (isClaudeModel(modelId) ? claudeApiKey : currentApiKey);
         // 묶음이 사유를 달고 실패하면(Claude 키·크레딧) 마지막 사유를 안내 문구에 쓴다
         let failReason = '';
+        let netDown = false; // 도는 중에 인터넷이 끊겼다 → 새 묶음을 보내지 않고 끝에서 멈춤으로 처리
+        const noteNet = (results) => { if ((results || []).some(x => x?.offline)) netDown = true; };
         const noteFailReason = (results) => {
             const r = (results || []).find(x => x?.failed && x.errorMessage);
             if (r) failReason = r.errorMessage;
@@ -399,6 +436,7 @@ export const useMediaAnalysis = ({
             try {
                 const results = await analyzeBatchSentences(batchItems, keyFor(batchIndices.model), batchIndices.model, signal, contextItems, false, true, onBatchStatus);
                 noteFailReason(results);
+                noteNet(results);
                 if (results && !signal.aborted) {
                     let groupSuccess = 0;
                     results.forEach(res => {
@@ -430,7 +468,7 @@ export const useMediaAnalysis = ({
         };
 
         const runBatchWorker = async () => {
-            while (!signal.aborted) {
+            while (!signal.aborted && !netDown) {
                 const bi = batchCursor++;
                 if (bi >= batches.length) break;
                 await processBatch(batches[bi]);
@@ -442,7 +480,7 @@ export const useMediaAnalysis = ({
         // 결과가 '더 잘 쪼개졌을 때만' 채택하고, 여전히 뭉치면 최대 MAX_SPLIT_RETRIES회까지 재시도(퇴행 방지).
         const MAX_SPLIT_RETRIES = 3;
         let didRetry = false;
-        for (let round = 0; round < MAX_SPLIT_RETRIES && !signal.aborted; round++) {
+        for (let round = 0; round < MAX_SPLIT_RETRIES && !signal.aborted && !netDown; round++) {
             const lumped = pendingIndices.filter(idx => {
                 const d = workingData[idx];
                 return d && d.isAnalyzed && isLumpedAnalysis(d.text, d.analysis);
@@ -463,6 +501,7 @@ export const useMediaAnalysis = ({
                 try {
                     // 문맥 생략(속도) + forceSplit=true 로 강제 분할 요청
                     const results = await analyzeBatchSentences(batchItems, keyFor(idxGroup.model), idxGroup.model, signal, [], true, true, onBatchStatus);
+                    noteNet(results);
                     if (results && !signal.aborted) {
                         results.forEach(res => {
                             if (res && res.translation && !res.failed) {
@@ -501,7 +540,7 @@ export const useMediaAnalysis = ({
         // 누락 배지 3~16%/실행). 문맥 없이 작은 묶음으로 다시 보내면 대개 채워진다. 채택은 '빠진 단어가 줄었을 때만'
         // (shouldAdoptMissingRetry — 문장 전체 1청크 결과는 거부). 최대 2라운드.
         const MAX_MISSING_RETRIES = 2;
-        for (let round = 0; round < MAX_MISSING_RETRIES && !signal.aborted; round++) {
+        for (let round = 0; round < MAX_MISSING_RETRIES && !signal.aborted && !netDown; round++) {
             const missingIdx = pendingIndices.filter(idx => {
                 const d = workingData[idx];
                 return d && d.isAnalyzed && missingWordCount(d.text, d.analysis) > 0;
@@ -516,6 +555,7 @@ export const useMediaAnalysis = ({
                 const batchItems = idxGroup.map(idx => ({ index: idx, text: workingData[idx].text }));
                 try {
                     const results = await analyzeBatchSentences(batchItems, keyFor(idxGroup.model), idxGroup.model, signal, [], false, true, onBatchStatus);
+                    noteNet(results);
                     if (results && !signal.aborted) {
                         results.forEach(res => {
                             if (res && res.translation && !res.failed) {
@@ -554,8 +594,11 @@ export const useMediaAnalysis = ({
             if (shown) persistCache(fileInfo, shown, saveStatusOf(shown));
         }
 
+        // 인터넷이 끊겨 못 끝낸 문장이 남았다(다듬기 요청만 놓친 거라면 분석은 다 된 것이라 평소처럼 끝낸다)
+        const stalled = netDown && !signal.aborted && pendingIndices.some(idx => !workingData[idx].isAnalyzed);
+
         // 끝까지 돌았으면 문장별 모델 기억을 지운다. 중단됐으면 남겨 둔다 — 이어받는 분석이 남은 문장을 같은 모델로 돈다.
-        if (!signal.aborted && carry && stage2CarryRef.current.get(fileId) === carry) stage2CarryRef.current.delete(fileId);
+        if (!signal.aborted && !stalled && carry && stage2CarryRef.current.get(fileId) === carry) stage2CarryRef.current.delete(fileId);
 
         // 이 영상의 최신 실행일 때만 진행 띠 정리 (옛 실행이 새 띠를 지우지 않게)
         if (stage2LatestRunRef.current.get(fileId) === myRun) {
@@ -566,6 +609,8 @@ export const useMediaAnalysis = ({
                 return Object.keys(rest).length ? rest : null;
             });
         }
+
+        if (stalled) return pauseForNet(workingData, totalSuccessCount);
 
         // 최종적으로 여전히 미분석인 대상 = 실패 문장
         const failedIndices = pendingIndices.filter(idx => !workingData[idx].isAnalyzed);
@@ -986,6 +1031,40 @@ export const useMediaAnalysis = ({
         if (!Array.isArray(live) || !live.some(d => !d.isAnalyzed && !d.analysisFailed)) return;
         runStage2(fileId, targetFile, live, apiKey, model || stage2Model);
     };
+
+    /**
+     * [인터넷이 끊겨 멈춘 분석 잇기] 부르는 곳: 인터넷이 돌아옴 · 앱 화면으로 돌아옴 · 띠의 [이어서 하기](onlyId) · 분석이 끝난 직후.
+     * 같은 문장을 두 번 분석하지 않으려고(돈이 두 번 나간다):
+     *  - 이미 도는 분석(이 항목 또는 같은 파일의 다른 항목)이 있으면 시작하지 않는다. 그 분석이 끝날 때 다시 불린다.
+     *  - 다시 전사 중이면 그 작업에 맡긴다(끝나면 남은 문장까지 이어서 분석한다).
+     *  - 저장본에 이미 분석이 있는 문장은 옮겨 오고 남은 것만 보낸다(adoptSavedAnalysis).
+     */
+    const resumePaused = (onlyId = null) => {
+        if (isOffline()) {
+            if (onlyId && showToast) showToast({ message: '아직 인터넷이 안 돼요. 연결되면 저절로 이어서 해요.', type: 'error' });
+            return;
+        }
+        const keyOf = (p) => (p.file ? `${p.file.name}_${p.file.size}` : '');
+        for (const id of onlyId ? [onlyId] : [...pausedRef.current]) {
+            const entry = liveEntry(id);
+            if (!entry || !Array.isArray(entry.data)) { markPaused(id, false); continue; }
+            const busy = (filesRef?.current || []).some(p => keyOf(p) === keyOf(entry) && (p.isAnalyzing || stage2ActiveRef?.current?.get(p.id)));
+            if (busy || [...retranscribeJobsRef.current.values()].some(j => j.fileId === id)) continue;
+            const key = keyOf(entry);
+            const saved = unsavedRef.current.get(key)?.data || parseCacheEntry(`gemini_analysis_${key}`)?.rawData;
+            const data = adoptSavedAnalysis(entry.data, saved);
+            if (data !== entry.data) commitData(id, data);
+            if (!data.some(d => !d.isAnalyzed && !d.analysisFailed)) { markPaused(id, false); continue; }
+            resumeAnalysis(id, entry.file); // 모델은 지금 2단계 설정(끊긴 분석이 맡던 문장은 stage2CarryRef가 같은 모델로)
+        }
+    };
+    useLayoutEffect(() => { resumePausedRef.current = resumePaused; });
+    useEffect(() => {
+        const go = () => { if (pausedRef.current.size > 0 && !document.hidden) resumePausedRef.current?.(); };
+        window.addEventListener('online', go);
+        document.addEventListener('visibilitychange', go); // 앱이 뒤에 있는 동안 '연결됨' 알림을 놓쳤을 때
+        return () => { window.removeEventListener('online', go); document.removeEventListener('visibilitychange', go); };
+    }, []);
 
     /**
      * [재전사 계열 공통 뼈대] 문장별 재전사·빈칸 복구·구간 재전사가 똑같이 하던 앞뒤 처리.
@@ -2054,5 +2133,5 @@ export const useMediaAnalysis = ({
         processFiles(e.dataTransfer.files);
     };
 
-    return { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, isDragging, onDragOver, onDragLeave, onDrop, stage2Progress, detectSpeechEndsForFile, speechDetectBusy };
+    return { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, isDragging, onDragOver, onDragLeave, onDrop, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy };
 };

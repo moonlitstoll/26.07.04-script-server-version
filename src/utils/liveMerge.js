@@ -201,3 +201,16 @@ export function mergeAnalysis(live, work, owned) {
     if (patch.size === 0) return live;
     return live.map((d, i) => patch.get(i) || d);
 }
+
+/**
+ * 멈췄던 분석을 잇기 직전에, 저장본에 이미 있는 분석을 '분석 전' 문장에 옮겨 온다. 바뀐 게 없으면 받은 배열 그대로.
+ * 같은 대본이 다른 항목(원본 '연결하기'로 다시 올림)이나 다른 탭에도 열려 있으면 그쪽이 먼저 끝내 저장했을 수 있다 →
+ * 옮겨 오지 않으면 같은 문장을 또 분석해 돈이 두 번 나간다. 이미 분석된 문장과 재분석 중인 문장(_prev)은 건드리지 않는다.
+ */
+export function adoptSavedAnalysis(live, saved) {
+    if (!Array.isArray(live) || !Array.isArray(saved)) return live;
+    const waiting = new Set(live.filter(d => !d.isAnalyzed && !d._prev).map(lineKey));
+    const owned = new Set();
+    saved.forEach((s, i) => { if (s?.isAnalyzed && s.translation && waiting.has(lineKey(s))) owned.add(i); });
+    return owned.size === 0 ? live : mergeAnalysis(live, saved, owned);
+}

@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import {
-  AlertCircle, RotateCcw, X, EyeOff, Repeat, FastForward, Loader2, ChevronDown, Wand2, Settings as SettingsIcon
+  AlertCircle, Pause, RotateCcw, X, EyeOff, Repeat, FastForward, Loader2, ChevronDown, Wand2, Settings as SettingsIcon
 } from 'lucide-react';
 import { clampLoopGroupSize, slidingGroupBounds } from './utils/loopGroups';
 import { stage1FailureNotice } from './utils/failureNotice';
@@ -412,7 +412,7 @@ const App = () => {
 
   // 감지 완료 안내의 [그 문장 보기] — 훅보다 아래에서 정의되는 선택 상태를 쓰므로 ref로 넘긴다
   const revealSentenceRef = useRef(null);
-  const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage2Progress, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
+  const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetUnsaved, dismissIncomplete, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
     setFiles, setActiveFileId, setIsSwitchingFile, resetPlayerState,
     refreshCacheKeys: () => refreshCacheKeysRef.current && refreshCacheKeysRef.current(),
     apiKey, claudeApiKey: config.claudeApiKey, stage1Model, stage2Model, stage3Model, temperature, topP, antiRecitation, markerChar, markerInterval, chunkEnabled, chunkMinutes, realignEnabled, speechAutoDetect: config.speechAutoDetect, stage2AbortRef, stage2ActiveRef, filesRef,
@@ -1051,6 +1051,7 @@ const App = () => {
         activeFile={activeFile}
         isAnalyzing={isAnalyzing}
         isSwitchingFile={isSwitchingFile}
+        paused={stage2Paused.has(activeFileId)}
         onHome={handleHome}
         onOpenHistory={() => setShowCacheHistory(true)}
         onOpenSettings={() => setShowSettings(true)}
@@ -1128,6 +1129,20 @@ const App = () => {
         <div className="flex-none flex items-center gap-2 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm">
           <div className="w-3.5 h-3.5 shrink-0 border-2 border-emerald-300 dark:border-emerald-700 border-t-emerald-600 rounded-full animate-spin" />
           <Stage2ProgressText progress={stage2Progress[activeFileId]} />
+        </div>
+      )}
+
+      {/* 인터넷이 끊겨 멈춘 분석 — 연결되면 저절로 이어지고 이 띠도 사라진다(useMediaAnalysis#resumePaused) */}
+      {stage2Paused.has(activeFileId) && contentReady && (
+        <div data-banner="paused" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
+          <Pause size={14} className="shrink-0" />
+          <span className="flex-1 min-w-0 font-medium leading-tight">인터넷이 끊겨 멈춤 ({transcriptData.filter(d => d.isAnalyzed).length}/{transcriptData.length})</span>
+          <button
+            onClick={() => resumePaused(activeFileId)}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white dark:bg-amber-500/25 dark:hover:bg-amber-500/40 dark:text-amber-100 dark:border dark:border-amber-600 font-bold transition-colors"
+          >
+            이어서 하기
+          </button>
         </div>
       )}
 
@@ -1433,6 +1448,7 @@ const App = () => {
                             inLoopGroup={!!loopGroup && idx >= loopGroup.start && idx <= loopGroup.end}
                             groupLoopOn={!!loopGroup}
                             onCopyFail={handleCopyFail}
+                            analysisPaused={stage2Paused.has(activeFileId)}
                           />
                         );
                       })}
