@@ -321,14 +321,15 @@ const TranscriptItem = memo(({
                                 {coverage.kind === 'no-chunks' ? '분석 깨짐' : coverage.missing.length > 0 ? `누락 ${coverage.missing.length}` : coverage.oversplit ? '과분할' : '뭉침'}
                             </button>
                         )}
-                        {/* [B3] 전사의심 배지 — 분석 AI가 문맥상 오전사를 신고한 문장. 탭하면 이 구간만 재전사 */}
+                        {/* [B3] '다시 전사' 배지 — 분석 AI가 문맥상 잘못 받아쓴 것 같다고 신고한 문장. 탭하면 이 구간만 다시 전사.
+                            신고에 딸려 오는 추천 원문은 틀린 것이 실측돼 보여 주지 않는다(사용자 결정 2026-12-12) */}
                         {!drillMode && item.transcriptSuspect && (
                             <button
                                 onClick={(e) => { e.stopPropagation(); onRetranscribe && onRetranscribe(idx); }}
-                                title={`전사(받아쓰기) 오류 의심: ${item.transcriptSuspect} — 탭하면 이 구간만 다시 전사`}
+                                title="잘못 받아쓴 것 같은 문장 — 탭하면 이 구간만 다시 전사"
                                 className={`${HIT_BADGE} inline-flex items-center gap-1 px-1.5 py-0 leading-4 rounded-md text-[11px] font-bold border bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors`}
                             >
-                                <Volume2 size={11} /> 전사의심
+                                <Volume2 size={11} /> 다시 전사
                             </button>
                         )}
                         {/* '대사만' 끝 시각 없음 — 이 문장 뒤는 건너뛰지 않는다. 탭하면 '대사 끝 맞추기' 창 */}
