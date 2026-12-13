@@ -323,24 +323,41 @@ export function SplitDialog({ data, idx, duration, mediaUrl, playbackRate, onPau
 }
 
 // 옛 글·새 글 한 쪽. 노란 글자 = 맞은편에 없는 단어(utils/retranscribeChoice#wordDiff)
-const ChoiceOption = ({ checked, onPick, label, stamp, words, sub }) => (
-    <button type="button" role="radio" aria-checked={checked} onClick={onPick}
-        className={`w-full text-left rounded-xl border px-3 py-2 transition-colors ${checked ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 ring-1 ring-indigo-300 dark:ring-indigo-600' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700'}`}>
-        <div className="flex items-center gap-2">
-            <span className={`w-4 h-4 rounded-full border-2 shrink-0 ${checked ? 'border-indigo-600 bg-indigo-600 shadow-[inset_0_0_0_2px_white]' : 'border-slate-300 dark:border-slate-600'}`} />
-            <span className="font-bold text-sm text-slate-800 dark:text-slate-200">{label}</span>
-            <span className="ml-auto font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">{formatStamp(stamp)}</span>
-        </div>
-        <p className="mt-1 ml-6 text-[17px] leading-snug font-medium text-slate-900 dark:text-slate-100">
-            {words.map((w, i) => (
-                <span key={i}>{i > 0 ? ' ' : ''}{w.diff
-                    ? <mark className="rounded px-0.5 bg-amber-200 text-slate-900 dark:bg-amber-400/30 dark:text-amber-100">{w.text}</mark>
-                    : w.text}</span>
-            ))}
-        </p>
-        {sub && <p className="mt-0.5 ml-6 text-xs text-slate-500 dark:text-slate-400 leading-snug">{sub}</p>}
-    </button>
-);
+// lines = 들어갈 줄(retranscribeChoice#lineGroups). 두 줄 이상이면 한 줄로 잇지 않고 줄마다 시각을 붙인다 —
+// 고른 뒤 대본에 들어가는 모양 그대로(2026-12-13: 창엔 한 줄로 보였는데 "Phải!"가 따로 한 줄로 들어갔다).
+const DiffWords = ({ words }) => words.map((w, i) => (
+    <span key={i}>{i > 0 ? ' ' : ''}{w.diff
+        ? <mark className="rounded px-0.5 bg-amber-200 text-slate-900 dark:bg-amber-400/30 dark:text-amber-100">{w.text}</mark>
+        : w.text}</span>
+));
+const ChoiceOption = ({ checked, onPick, label, stamp, words, lines, sub }) => {
+    const multi = Array.isArray(lines) && lines.length > 1;
+    return (
+        <button type="button" role="radio" aria-checked={checked} onClick={onPick}
+            className={`w-full text-left rounded-xl border px-3 py-2 transition-colors ${checked ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 ring-1 ring-indigo-300 dark:ring-indigo-600' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700'}`}>
+            <div className="flex items-center gap-2">
+                <span className={`w-4 h-4 rounded-full border-2 shrink-0 ${checked ? 'border-indigo-600 bg-indigo-600 shadow-[inset_0_0_0_2px_white]' : 'border-slate-300 dark:border-slate-600'}`} />
+                <span className="font-bold text-sm text-slate-800 dark:text-slate-200">{label}</span>
+                {multi
+                    ? <span data-lines={lines.length} className="ml-auto text-xs font-bold text-slate-500 dark:text-slate-400">{lines.length}줄로 들어가요</span>
+                    : <span className="ml-auto font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">{formatStamp(stamp)}</span>}
+            </div>
+            {multi ? (
+                <div className="mt-1 ml-6 space-y-1">
+                    {lines.map((ln, i) => (
+                        <div key={i} data-line className="flex items-baseline gap-2">
+                            <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">{formatStamp(ln.seconds)}</span>
+                            <p className="text-[17px] leading-snug font-medium text-slate-900 dark:text-slate-100"><DiffWords words={ln.words} /></p>
+                        </div>
+                    ))}
+                </div>
+            ) : (
+                <p className="mt-1 ml-6 text-[17px] leading-snug font-medium text-slate-900 dark:text-slate-100"><DiffWords words={words} /></p>
+            )}
+            {sub && <p className="mt-0.5 ml-6 text-xs text-slate-500 dark:text-slate-400 leading-snug">{sub}</p>}
+        </button>
+    );
+};
 
 /**
  * 다시 전사한 뒤 '어느 글로 할까요?' (2026-12-13 사용자 결정). 시험에서 다시 전사가 20문장 중 9문장을 더 틀리게 만들어,
@@ -372,9 +389,9 @@ export function RetranscribeChoiceDialog({ items, mediaUrl, playbackRate, onPaus
                 <div key={it.block} role="radiogroup" aria-label={`${n + 1}번째 문장 고르기`} className="space-y-1.5">
                     {items.length > 1 && <p className="text-xs font-bold text-slate-500 dark:text-slate-400">{n + 1} / {items.length}</p>}
                     <ChoiceOption checked={picks[it.block] !== 'new'} onPick={() => setPicks(p => ({ ...p, [it.block]: 'old' }))}
-                        label="지금 글" stamp={it.oldStart} words={it.diff.old} sub={it.oldTranslation} />
+                        label="지금 글" stamp={it.oldStart} words={it.diff.old} lines={it.oldLines} sub={it.oldTranslation} />
                     <ChoiceOption checked={picks[it.block] === 'new'} onPick={() => setPicks(p => ({ ...p, [it.block]: 'new' }))}
-                        label="새로 들은 글" stamp={it.newStart} words={it.diff.new} sub="번역은 이 글로 바꾸면 새로 만들어요" />
+                        label="새로 들은 글" stamp={it.newStart} words={it.diff.new} lines={it.newLines} sub="번역은 이 글로 바꾸면 새로 만들어요" />
                     <PreviewButton preview={preview} name={`b${it.block}`} label="이 부분 듣기" start={it.start} end={it.end} />
                 </div>
             ))}

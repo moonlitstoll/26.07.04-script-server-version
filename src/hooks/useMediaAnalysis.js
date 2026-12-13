@@ -1300,13 +1300,16 @@ export const useMediaAnalysis = ({
             const nextText = nextIdx >= 0 ? (currentData[nextIdx].text || '') : '';
             // 대상 블록 자신의 (기존) 텍스트 — 재전사 결과 중 '진짜 대상 문장'을 골라내는 기준
             const selfText = currentData.slice(lo, hi + 1).map(d => d.text || '').join(' ');
+            // 원래 문장이 끝난 시각(묶음에서 가장 늦은 대사 끝) — 늦게 찍힌 새 뒷줄을 이 안으로 옮기는 기준(utils/retranscribeTime)
+            const ends = currentData.slice(lo, hi + 1).map(d => d.speechEnd).filter(v => Number.isFinite(v) && v > t);
+            const selfEnd = ends.length ? Math.max(...ends) : null;
             // 프롬프트 문맥용 앞뒤 2문장 (경계 파편 차단)
             const contextBefore = grabTexts(lo - 2, lo - 1);
             const contextAfter = nextIdx >= 0 ? grabTexts(nextIdx, nextIdx + 1) : [];
-            blockMap.set(lo, { lo, hi, start: t, end, prevText, nextText, selfText, contextBefore, contextAfter });
+            blockMap.set(lo, { lo, hi, start: t, end, prevText, nextText, selfText, selfEnd, contextBefore, contextAfter });
         }
         const blocks = [...blockMap.values()].sort((a, b) => a.lo - b.lo);
-        const windows = blocks.map(b => ({ start: b.start, end: b.end, prevText: b.prevText, nextText: b.nextText, selfText: b.selfText, contextBefore: b.contextBefore, contextAfter: b.contextAfter }));
+        const windows = blocks.map(b => ({ start: b.start, end: b.end, prevText: b.prevText, nextText: b.nextText, selfText: b.selfText, selfEnd: b.selfEnd, contextBefore: b.contextBefore, contextAfter: b.contextAfter }));
 
         // [속도·효율] 선택 구간이 한데 모여 있으면(유니온 ≤120초) 복구처럼 오디오 1회추출 후
         //  슬라이스 + 병렬 전사로 대폭 단축. 멀리 흩어져 유니온이 과대하면 기존 안전 방식 폴백.

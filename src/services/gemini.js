@@ -13,6 +13,7 @@ import { clipWindowForDetection } from "../utils/speechSegments";
 import { planSpeechEndParts, runSpeechEndParts } from "../utils/speechEndParts";
 import { waitUntilOnline, isOffline } from "../utils/online";
 import { isLeakedFrom, formatStamp } from "../utils/sentenceEdit";
+import { pullLateLines } from "../utils/retranscribeTime";
 import { analyzeIntraLineRepetition } from "../utils/languageUtils";
 import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFragments } from "../utils/sentenceSplitter";
 import Anthropic from "@anthropic-ai/sdk";
@@ -921,6 +922,9 @@ export function selectWindowSentences(all, w, { blockStart, blockEnd, winStart, 
             const best = [...scored].sort((a, b) => b.self - a.self)[0];
             if (best && best.self > 0) kept = [best.s];
         }
+        // 둘째 줄부터 원래 문장이 끝난 뒤(대사 끝 + 1초)에 찍힌 줄은 원래 문장 안으로 옮긴다(utils/retranscribeTime).
+        //  실측: "Phải!"가 대사 끝 56.85보다 7초 늦은 63.95로 와서 따로 한 줄로 들어갔다(정답 57.05).
+        kept = pullLateLines(kept, { blockStart, selfEnd: w.selfEnd, selfText });
     }
 
     // 4) 경계 부분 겹침(마침표 없이 붙은 앞/뒤 꼬리) 단어 단위 트림 + 빈 문장 제거

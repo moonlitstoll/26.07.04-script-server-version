@@ -8,6 +8,26 @@ const norm = (w) => w.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]
 const joinText = (lines) => (lines || []).map(d => d?.text || '').filter(Boolean).join(' ');
 
 /**
+ * 이어 붙인 글의 단어 표시(words)를 들어갈 줄마다 다시 나눈다 → [{ seconds, words }].
+ * 새 글이 두 줄 이상이면 창이 한 줄로 잇지 않고 줄마다 시각을 보여 준다(2026-12-13: "Phải!"가 이어 보였는데 따로 들어감).
+ * 같은 시각의 줄(옛 글의 같은 시각 묶음)은 한 줄로 합친다 — 들어갈 때도 시각이 같아 붙어 보인다.
+ */
+export function lineGroups(lines, words) {
+    const out = [];
+    let at = 0;
+    for (const d of lines || []) {
+        const n = String(d?.text || '').split(/\s+/).filter(Boolean).length;
+        if (!n) continue;
+        const part = (words || []).slice(at, at + n);
+        at += n;
+        const last = out[out.length - 1];
+        if (last && last.seconds === d.seconds) last.words.push(...part);
+        else out.push({ seconds: d.seconds, words: part });
+    }
+    return out;
+}
+
+/**
  * 두 글의 다른 곳 표시. 보이는 단어(띄어쓰기 단위)마다 { text, diff } — diff = 맞은편에 없는 단어(노란 글자).
  * 문장부호·대소문자만 다른 단어는 같은 말로 본다.
  */
@@ -46,6 +66,7 @@ export function choiceItems(blocks, duration = 0) {
         let end = ends.length ? Math.max(...ends) : start + 5;
         if (b.end > end) end = b.end;
         if (duration > 0) end = Math.min(end, duration);
+        const diff = wordDiff(oldText, newText);
         out.push({
             block: k,
             oldText, newText,
@@ -53,7 +74,10 @@ export function choiceItems(blocks, duration = 0) {
             newStart: b.fresh?.[0]?.seconds ?? start,
             oldTranslation: (b.old || []).map(d => d?.translation || '').filter(Boolean).join(' '),
             start, end: Math.max(end, start + 0.5),
-            diff: wordDiff(oldText, newText),
+            diff,
+            // 들어갈 모양 그대로 — 줄마다 시각과 단어(노란 글자 표시 포함)
+            oldLines: lineGroups(b.old, diff.old),
+            newLines: lineGroups(b.fresh, diff.new),
         });
     });
     return out;
