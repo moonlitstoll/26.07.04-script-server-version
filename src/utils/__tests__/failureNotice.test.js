@@ -62,3 +62,47 @@ describe('stage1FailureNotice — 전사 실패 화면 문구', () => {
         expect(n.raw).toContain('TypeError');
     });
 });
+
+describe('stage1FailureNotice — 크기 안내는 정말 크기 오류일 때만 (2026-12-13)', () => {
+    it("'exceeds'가 들어간 다른 오류는 '파일이 너무 커요'가 아니다", () => {
+        for (const raw of [
+            'Analysis failed: API Error (Stage 1): Retry count exceeds the configured limit',
+            'API Error (Stage 1): The thinking level exceeds what this model supports.',
+            'API Error (Stage 1): [400 Bad Request] Value exceeds allowed range for topP',
+        ]) {
+            const n = stage1FailureNotice(raw);
+            expect(n.title).not.toBe('파일이 너무 커요');
+            expect(n.title).not.toBe('영상이 너무 길어요');
+            expect(n.title).toBe('받아쓰기에 실패했어요');
+        }
+    });
+    it('요청이 너무 큼(413·payload size exceeds)은 크기 안내 — "15분" 근거 없는 숫자는 없다', () => {
+        for (const raw of [
+            'API Error (Stage 1): [GoogleGenerativeAI Error]: [413 Request Entity Too Large]',
+            'API Error (Stage 1): [400 Bad Request] Request payload size exceeds the limit: 20971520 bytes.',
+        ]) {
+            const n = stage1FailureNotice(raw);
+            expect(n.title).toBe('파일이 너무 커요');
+            expect(n.detail).not.toMatch(/15분/);
+            expect(n.detail).toMatch(/20MB/);
+        }
+    });
+    it('토큰 한도 초과는 "영상이 너무 길어요"', () => {
+        const n = stage1FailureNotice('API Error (Stage 1): [400 Bad Request] The input token count (1534567) exceeds the maximum number of tokens allowed (1048576).');
+        expect(n.title).toBe('영상이 너무 길어요');
+    });
+    it('gemini.js가 만든 [오류: 소리 올리기 실패]는 그 제목 그대로 + 다시 시도', () => {
+        const n = stage1FailureNotice("Analysis failed: API Error (Stage 1): [오류: 소리 올리기 실패] 구글 파일 보관함에 소리를 올리지 못했어요(자동으로 3번 해 봄). 인터넷 연결을 확인하고 잠시 후 '다시 시도'를 눌러 주세요.");
+        expect(n.title).toBe('소리 올리기 실패');
+        expect(n.action).toBe('retry');
+    });
+    it("올리기 원문(Upload failed (500))은 서버 혼잡이 아니라 '올리지 못했어요'", () => {
+        const n = stage1FailureNotice('API Error (Stage 1): Upload failed (500): {"error":{"code":500,"message":"Internal error"}}');
+        expect(n.title).toBe('소리를 올리지 못했어요');
+        expect(n.action).toBe('retry');
+    });
+    it('올리기 시작에서 키 오류면 키 안내가 먼저', () => {
+        const n = stage1FailureNotice('API Error (Stage 1): Upload start failed (400): {"error":{"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}');
+        expect(n.title).toBe('API 키 문제예요');
+    });
+});

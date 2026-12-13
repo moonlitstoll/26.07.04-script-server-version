@@ -117,7 +117,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 
 ### 대용량 파일 지원 (File API + 청크 분할)
 
-- **File API 자동 전환**: `gemini.js#blobToGeminiPart` — 오디오 15MB 이하는 inlineData(base64), 초과 시 Gemini File API로 Google 서버에 업로드 후 URI 참조. `uploadToGemini`가 multipart REST 호출 + PROCESSING 상태 폴링 처리. 실패 시 inlineData 폴백.
+- **File API 자동 전환**: `gemini.js#blobToGeminiPart` — 오디오 15MB 이하는 inlineData(base64), 초과 시 Gemini File API로 Google 서버에 업로드 후 URI 참조. `uploadToGemini`가 multipart REST 호출 + PROCESSING 상태 폴링 처리. **올리기가 실패하면 2초·5초 간격으로 다시 올리고(모두 3번, 키 오류 등 4xx는 안 함), 그래도 실패하면 소리 14MB(`INLINE_FALLBACK_MAX_MB`, base64로 20MB 요청 한도) 이하만 inlineData로 보내고 더 크면 `UploadFailedError`('소리 올리기 실패')로 끝낸다** (2026-12-13, `__tests__/uploadRetry.test.js`). 예전엔 한 번 실패하면 바로 inline으로 보내 8분 넘는 소리는 413 → 근거 없는 '파일이 너무 커요 / 15분' 안내가 떴다. 크기 안내는 이제 413·payload size exceeds일 때만, 토큰 초과는 '영상이 너무 길어요'(`failureNotice.js`).
 - **청크 분할 전사 — 설정에서 숨김 (2026-12-13)**: 조각 잇기가 고장 나 있고 고쳐도 빠진 문장이 늘어(시험 B) 스위치를 없앴고, 예전에 켜 둔 값도 `loadFromStorage`가 꺼짐으로 읽는다(`chunkSwitchHidden.test.js`). 다시 보이게 하지 말 것. 아래 코드는 남아 있다. 예전 설명: 긴 영상을 N분(5~30분, 기본 10분) 단위로 FFmpeg 분할 후 순차 전사. 30초 오버랩으로 경계 문장 유실 방지, `deduplicateOverlap`으로 중복 제거. `audioExtractor.js#splitAudio`가 무변환(copy) 분할 담당.
 - **오디오 추출 분리**: `extractAudioBlob` (FFmpeg demux) → `blobToGeminiPart` (크기별 전달 방식 선택) 2단계로 분리되어 청크/단일 패스 모두 공유.
 

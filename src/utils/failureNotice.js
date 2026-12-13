@@ -27,12 +27,24 @@ export function stage1FailureNotice(errorText) {
     if (/\b429\b|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
         return { title: '요청 한도에 걸렸어요', detail: '1분쯤 뒤에 다시 시도해 주세요. 무료 한도를 다 썼으면 내일 다시 할 수 있어요.', action: 'retry', raw };
     }
+    // 구글 파일 보관함 올리기 실패 원문(gemini.js uploadToGemini). 'Upload failed (500)'이 아래 5xx 규칙에 먼저 걸리지 않게 앞에 둔다.
+    // 전사 실패는 gemini.js가 [오류: 소리 올리기 실패]로 바꿔 보내 위 머리말 규칙에서 끝난다 — 이건 원문이 그대로 온 경우용
+    if (/Upload start failed|Upload failed \(|File not ready: state=|업로드 URL을 받지 못했습니다/i.test(msg)) {
+        return { title: '소리를 올리지 못했어요', detail: '구글 파일 보관함에 소리를 올리다 실패했어요. 인터넷 연결을 확인하고 잠시 후 다시 시도해 주세요.', action: 'retry', raw };
+    }
     if (/\b503\b|UNAVAILABLE|overloaded|\b5\d\d\b/i.test(msg)) {
         return { title: '구글 서버가 붐벼요', detail: '잠시 후 다시 시도해 주세요. 대개 몇 분 안에 풀려요.', action: 'retry', raw };
     }
     // 숨긴 '긴 영상 나눠 받아쓰기'를 켜라는 말은 뺐다(2026-12-13). [설정 열기] 버튼은 그대로 둔다(사용자 결정 화면 그림대로)
-    if (/\b413\b|too large|request entity|exceeds/i.test(msg)) {
-        return { title: '파일이 너무 커요', detail: '15분 안쪽으로 잘라서 올려 주세요.', action: 'settings', raw };
+    // 크기 안내는 정말 크기 오류일 때만(2026-12-13): 예전엔 'exceeds' 낱말 하나로도 떠서 다른 오류가 '너무 커요'로 보일 수 있었다.
+    // ① 요청이 너무 큼 — 413 / "Request payload size exceeds the limit" / "Request Entity Too Large".
+    //    앱 기준이 아니라 구글 한 요청 한도(약 20MB)라 '15분'은 근거 없는 숫자였다 → 뺌
+    if (/\b413\b|request entity too large|payload (?:size )?(?:is )?too large|payload size exceeds|\b(?:file|request|audio|media) (?:is )?too large/i.test(msg)) {
+        return { title: '파일이 너무 커요', detail: '구글이 한 번에 받는 크기(약 20MB)를 넘었어요. 다시 시도해 보고, 계속 안 되면 영상을 짧게 잘라서 올려 주세요.', action: 'settings', raw };
+    }
+    // ② 소리가 너무 김 — "input token count (N) exceeds the maximum number of tokens allowed"
+    if (/token count[^.]*exceeds|exceeds the maximum number of tokens|too many tokens/i.test(msg)) {
+        return { title: '영상이 너무 길어요', detail: 'AI가 한 번에 들을 수 있는 길이를 넘었어요. 영상을 몇 부분으로 잘라서 올려 주세요.', action: 'settings', raw };
     }
     if (/Failed to fetch|NetworkError|network error|ERR_INTERNET|ERR_NETWORK|offline/i.test(msg)) {
         return { title: '인터넷이 끊겼어요', detail: '연결을 확인한 뒤 다시 시도해 주세요.', action: 'retry', raw };

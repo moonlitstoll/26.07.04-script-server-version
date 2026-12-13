@@ -52,7 +52,9 @@ describe("'파일이 너무 커요' 안내", () => {
     it('잘라서 올리라는 말만 남고 숨긴 스위치를 켜라는 말은 없다', () => {
         const n = stage1FailureNotice(raw);
         expect(n.title).toBe('파일이 너무 커요');
-        expect(n.detail).toBe('15분 안쪽으로 잘라서 올려 주세요.');
+        // 2026-12-13: '15분'은 근거 없는 숫자라 뺐다(구글 한 요청 한도 약 20MB) — 잘라서 올리라는 말은 남는다
+        expect(n.detail).toMatch(/잘라서 올려 주세요/);
+        expect(n.detail).not.toMatch(/15분/);
         expect(n.detail).not.toMatch(/나눠|설정|고급/);
     });
     it('[설정 열기] 버튼은 그대로(action settings)', () => {

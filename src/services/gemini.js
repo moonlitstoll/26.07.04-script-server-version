@@ -177,7 +177,7 @@ async function uploadToGemini(blob, apiKey, displayName = 'audio') {
     );
     if (!startRes.ok) {
         const t = await startRes.text();
-        throw new Error(`Upload start failed (${startRes.status}): ${t}`);
+        throw Object.assign(new Error(`Upload start failed (${startRes.status}): ${t}`), { status: startRes.status });
     }
     const uploadUrl = startRes.headers.get('X-Goog-Upload-URL') || startRes.headers.get('x-goog-upload-url');
     if (!uploadUrl) throw new Error('업로드 URL을 받지 못했습니다');
@@ -193,7 +193,7 @@ async function uploadToGemini(blob, apiKey, displayName = 'audio') {
     });
     if (!uploadRes.ok) {
         const errorText = await uploadRes.text();
-        throw new Error(`Upload failed (${uploadRes.status}): ${errorText}`);
+        throw Object.assign(new Error(`Upload failed (${uploadRes.status}): ${errorText}`), { status: uploadRes.status });
     }
 
     let fileInfo = (await uploadRes.json()).file;
@@ -241,16 +241,56 @@ async function extractAudioBlob(file) {
     }
 }
 
+// 파일 보관함 올리기가 끝내 실패했을 때 직접 붙이기(inline)로 보내도 되는 소리 크기 상한(MB).
+// 구글 한 요청 한도는 약 20MB인데 직접 붙이기는 base64라 4/3배로 커진다 → 소리 약 15MB(약 8분)가 실제 한도.
+// 여유를 두고 14MB. 이보다 크면 직접 붙여 봐야 413(요청이 너무 큼)만 나므로 보내지 않고 '올리기 실패'로 끝낸다.
+export const INLINE_FALLBACK_MAX_MB = 14;
+// 올리기 실패 때 다시 올리기 전 기다리는 시간(ms) — 길이 = 다시 올리는 횟수(처음 1번 + 2번 = 모두 3번)
+const UPLOAD_RETRY_DELAYS_MS = [2000, 5000];
+
+// 다시 올려도 같은 실패인 것(키 틀림·권한 없음 등 4xx, 408·429 제외)은 다시 올리지 않는다
+function uploadRetryable(err) {
+    const st = err && err.status;
+    if (!st) return true; // 연결 끊김·처리 실패(state≠ACTIVE) 등
+    return st === 408 || st === 429 || st >= 500;
+}
+
+// 올리기를 끝내 못 했고 소리가 커서 직접 붙이기도 못 하는 경우. 화면 문구는 failureNotice가 [오류: …] 머리말로 만든다.
+export class UploadFailedError extends Error {
+    constructor(attempts, cause) {
+        super(`[오류: 소리 올리기 실패] 구글 파일 보관함에 소리를 올리지 못했어요(자동으로 ${attempts}번 해 봄). 인터넷 연결을 확인하고 잠시 후 '다시 시도'를 눌러 주세요.`);
+        this.name = 'UploadFailedError';
+        this.cause = cause;
+    }
+}
+
 // Blob → Gemini 파트 변환 (크기에 따라 inlineData 또는 File API 자동 선택)
-async function blobToGeminiPart(blob, apiKey) {
+// 올리기가 실패하면 바로 직접 붙이기로 가지 않고 간격을 두고 다시 올린다(모두 3번).
+// 그래도 실패하면 INLINE_FALLBACK_MAX_MB 이하만 직접 붙이고, 더 크면 UploadFailedError.
+// 테스트용 export — retryDelaysMs로 기다림을 줄인다.
+export async function blobToGeminiPart(blob, apiKey, { retryDelaysMs = UPLOAD_RETRY_DELAYS_MS } = {}) {
     const sizeMB = blob.size / 1024 / 1024;
     if (sizeMB > FILE_API_THRESHOLD_MB) {
-        try {
-            const uploaded = await uploadToGemini(blob, apiKey, 'audio');
-            return { fileData: { fileUri: uploaded.uri, mimeType: uploaded.mimeType } };
-        } catch (err) {
-            console.warn('[Stage 1] File API failed, falling back to inline:', err.message);
+        let lastErr = null;
+        let attempts = 0;
+        for (let i = 0; i <= retryDelaysMs.length; i++) {
+            if (i > 0) await new Promise(r => setTimeout(r, retryDelaysMs[i - 1]));
+            attempts++;
+            try {
+                const uploaded = await uploadToGemini(blob, apiKey, 'audio');
+                return { fileData: { fileUri: uploaded.uri, mimeType: uploaded.mimeType } };
+            } catch (err) {
+                lastErr = err;
+                console.warn(`[Stage 1] File API failed (${attempts}번째):`, err.message);
+                if (!uploadRetryable(err)) break;
+            }
         }
+        if (sizeMB > INLINE_FALLBACK_MAX_MB) {
+            // 키·권한 오류는 원문 그대로 올려 보내 'API 키 문제' 안내가 뜨게 한다
+            if (lastErr && lastErr.status && !uploadRetryable(lastErr)) throw lastErr;
+            throw new UploadFailedError(attempts, lastErr);
+        }
+        console.warn(`[Stage 1] File API ${attempts}번 실패, 직접 붙이기로 보냄 (${sizeMB.toFixed(1)}MB)`);
     }
     return await blobToInlinePart(blob);
 }
