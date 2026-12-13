@@ -83,6 +83,7 @@ import { getTrash, clearTrash } from './utils/trashUtils';
 import { makeRemap, remapIndices } from './utils/lineAnchors';
 import { recoverGate } from './utils/mediaRecover';
 import { lineKey } from './utils/liveMerge';
+import { shouldRestartLine } from './utils/prevRestart';
 import { parseCacheEntry, shouldShowStaleNotice, dismissCacheStale, dismissCacheNoise } from './utils/cacheUtils';
 import { noiseWarningOf } from './utils/noiseWarning';
 
@@ -396,12 +397,25 @@ const App = () => {
   const goNextGroup = useCallback((fromArg) => stepNav(1, true, fromArg), [stepNav]);
   const goPrevGroup = useCallback((fromArg) => stepNav(-1, true, fromArg), [stepNav]);
 
+  // ⏮ 2초 규칙(utils/prevRestart, 롤플레이 앱과 같은 규칙 — 2026-12-13 사용자 결정):
+  // 지금 문장을 2초 넘게 들었으면 지금 문장의 처음으로(묶음 반복 중이면 묶음은 그대로 — tapSentence),
+  // 아니면 원래 동작. 화면 ⏮ 짧게 누르기와 잠금 화면 ⏮에만 쓴다. 길게 누르기·키보드 ←는 그대로.
+  const restartLineIfLong = useCallback((fromArg) => {
+    const cur = (typeof fromArg === 'number' && fromArg >= 0) ? fromArg : (activeIdxRef.current ?? -1);
+    const v = videoRef.current;
+    if (!v || !shouldRestartLine(transcriptData, cur, v.currentTime)) return false;
+    tapSentence(cur);
+    return true;
+  }, [transcriptData, activeIdxRef, videoRef, tapSentence]);
+  const tapPrev = useCallback((fromArg) => { if (!restartLineIfLong(fromArg)) goPrev(fromArg); }, [restartLineIfLong, goPrev]);
+  const lockPrev = useCallback(() => { if (!restartLineIfLong()) goPrevGroup(); }, [restartLineIfLong, goPrevGroup]);
+
   // 이전·재생·다음·반복·번역 보기 버튼이 쓰는 값·동작 묶음. 아래 줄(PlayerControls)과 한 손 버튼(FloatingTransport)에
   // 이것 하나를 똑같이 넘긴다 — 두 자리의 버튼이 늘 같은 동작을 하게(2026-12-08 사용자 조건). 한쪽에만 따로 넘기지 말 것.
   const transport = {
     isPlaying, togglePlay,
     currentSentenceIdx: activeSentenceIdx,
-    handlePrev: goPrev, handleNext: goNext, handlePrevGroup: goPrevGroup, handleNextGroup: goNextGroup,
+    handlePrev: tapPrev, handleNext: goNext, handlePrevGroup: goPrevGroup, handleNextGroup: goNextGroup,
     isGlobalLoopActive, loopGroupSize: effLoopN, toggleLoop,
     showAnalysis, showBreakdown, onCycleAnalysis: toggleGlobalAnalysis, setShowAnalysis, drillMode,
   };
@@ -410,9 +424,10 @@ const App = () => {
   // 등록은 여기 한 곳, 한 번만 — 핸들러는 ref로 최신 함수를 부른다. 예전엔 useAudioPlayer도 따로 등록해
   // 대본이 바뀔 때마다(분석 배치·편집) 그쪽이 다시 덮어써, 잠금화면 버튼만 묶음을 무시했다.
   // 알림 버튼 탭은 사용자 제스처라 백그라운드에서도 seek+play가 정상 동작한다.
-  const goPrevRef = useRef(goPrevGroup);
+  // ⏮은 2초 규칙을 거친다(lockPrev — 2초 넘게 들었으면 지금 문장 처음, 아니면 이전 묶음).
+  const goPrevRef = useRef(lockPrev);
   const goNextRef = useRef(goNextGroup);
-  useEffect(() => { goPrevRef.current = goPrevGroup; goNextRef.current = goNextGroup; }, [goPrevGroup, goNextGroup]);
+  useEffect(() => { goPrevRef.current = lockPrev; goNextRef.current = goNextGroup; }, [lockPrev, goNextGroup]);
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
