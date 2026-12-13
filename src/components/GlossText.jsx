@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 import { splitGlossPairs } from '../utils/analysisParser';
-import { maskSuspectGlosses } from '../utils/suspectGloss';
+import { maskSuspectGlosses, maskSuspectFlash } from '../utils/suspectGloss';
 
 // 괄호 안 단어 풀이 "(Và: 그리고 + đây: 여기)" 표시 — 대본 카드와 가리기 학습이 같이 쓴다(2026-11-17).
 //  - 원어 단어만 하늘색: 풀이의 한글이 위쪽 한글 뜻과 같은 밝기라 어디가 풀이인지 안 갈렸다.
@@ -28,4 +28,16 @@ export default function GlossText({ text, keyPrefix = 'g', renderText = (t) => t
             {u.after}
         </Fragment>
     ));
+}
+
+// 줄 끝 ⚡ 칸(〔⚡표현: 뜻〕) — 괄호 풀이에서 가린 단어가 여기 나오면 뜻도 같은 빨간 글로 가린다(2026-12-13).
+// 가릴 것이 없으면 받은 글 그대로.
+export function FlashTail({ text, suspectWords = null }) {
+    const parts = maskSuspectFlash(text, suspectWords);
+    if (!parts) return text || null;
+    return parts.map((p, i) => {
+        if (p.type === 'suspect-word') return <span key={i} className={SUSPECT_WORD}>{p.text}</span>;
+        if (p.type === 'suspect-note') return <span key={i} className={SUSPECT_NOTE}>{p.text}</span>;
+        return <Fragment key={i}>{p.text}</Fragment>;
+    });
 }

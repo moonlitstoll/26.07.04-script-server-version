@@ -53,9 +53,10 @@ describe('같은 말로 보는 기준(단어째)', () => {
 describe('화면 배선 (소스 단정)', () => {
     const item = readFileSync(fileURLToPath(new URL('../../components/TranscriptItem.jsx', import.meta.url)), 'utf8');
     const gloss = readFileSync(fileURLToPath(new URL('../../components/GlossText.jsx', import.meta.url)), 'utf8');
-    it('카드는 괄호 속 풀이(GlossText)에만 의심 단어를 넘긴다 — 번역 줄·초록 글자 옆 뜻은 그대로', () => {
+    it('카드는 괄호 속 풀이(GlossText)와 줄 끝 ⚡ 칸(FlashTail)에만 의심 단어를 넘긴다 — 번역 줄·초록 글자 옆 뜻은 그대로', () => {
         expect(item).toMatch(/<GlossText text=\{breakdown\}[^>]*suspectWords=\{suspectWords\}/);
-        expect((item.match(/suspectWords=\{/g) || []).length).toBe(1); // 넘기는 곳은 괄호 속 풀이 하나뿐
+        expect(item).toMatch(/<FlashTail text=\{tail\} suspectWords=\{suspectWords\}/); // ⚡ 칸도 가림(2026-12-13 사용자 결정)
+        expect((item.match(/suspectWords=\{/g) || []).length).toBe(2); // 넘기는 곳은 이 둘뿐
         expect(item).toMatch(/item\.translation\?\.replace/); // 번역 줄은 받은 글 그대로
     });
     it('GlossText가 가린 조각을 그린다', () => {

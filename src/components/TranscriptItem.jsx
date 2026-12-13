@@ -3,7 +3,7 @@ import {
     Play, Repeat, Clock, Loader2, Check, AlertTriangle, RotateCcw, Volume2, ChevronDown, ChevronUp, FastForward, Copy
 } from 'lucide-react';
 import ClozeDrill from './ClozeDrill';
-import GlossText from './GlossText';
+import GlossText, { FlashTail } from './GlossText';
 import { checkAnalysisCoverage, coverageTitle } from '../utils/analysisCoverage';
 import { splitBreakdown, tidyGlosses } from '../utils/analysisParser';
 import { buildCloze, marksForLines } from '../utils/clozeUtils';
@@ -232,7 +232,7 @@ const TranscriptItem = memo(({
                             {breakdown && breakdownOpen && (
                                 <span className="text-slate-600 dark:text-slate-300 font-normal"><GlossText text={breakdown} keyPrefix={`b${li}`} renderText={renderBold} suspectWords={suspectWords} /></span>
                             )}
-                            {tail}
+                            <FlashTail text={tail} suspectWords={suspectWords} />
                             {/* 화살표는 마지막 줄 오른쪽 끝에 띄운다 — 따로 한 줄을 차지하면 카드마다 빈 행이 생긴다 */}
                             {hasBreakdown && li === analysisLines.length - 1 && (
                                 <span aria-hidden="true" className="float-right mt-1 text-slate-300 dark:text-slate-600">

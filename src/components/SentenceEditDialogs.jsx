@@ -19,7 +19,8 @@ const Shell = ({ title, icon, onClose, children, footer }) => {
                 <div className="px-4 pt-4 pb-2 flex items-center gap-2 text-slate-800 dark:text-slate-200 font-bold">
                     {icon}{title}
                 </div>
-                <div className="px-4 pb-3 overflow-y-auto space-y-3">{children}</div>
+                {/* pt-1: 스크롤 칸이 맨 위 항목의 바깥 테두리(고른 칸의 ring)를 1~2px 잘랐다(2026-12-13 휴대폰 확인) */}
+                <div className="px-4 pt-1 pb-3 overflow-y-auto space-y-3">{children}</div>
                 <div className="p-3 bg-slate-50 dark:bg-slate-900 flex gap-2 rounded-b-2xl">{footer}</div>
             </div>
         </div>

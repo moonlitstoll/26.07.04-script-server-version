@@ -66,3 +66,31 @@ export function maskSuspectGlosses(units, suspectWords) {
     });
     return changed ? out : units;
 }
+
+/**
+ * 줄 끝 ⚡ 칸(〔⚡표현: 뜻〕)도 같은 방식으로 가린다 (2026-12-13 사용자 결정 — 휴대폰 확인에서
+ * 괄호 풀이는 가렸는데 바로 뒤 〔⚡sờ vắng: 사라지다·행방불명〕에 지어낸 뜻이 그대로 보였다).
+ * 표현이 의심 단어와 겹치면(isSuspectTerm) 표현은 'suspect-word', 뜻은 'suspect-note'로 바꾼다.
+ * 반환: [{ type: 'text'|'suspect-word'|'suspect-note', text }] — 가릴 것이 없으면 null(받은 글 그대로 그리면 된다).
+ * 옛 '〔⚡실제: …〕'는 표현 자리가 한글이라 걸리지 않는다.
+ */
+export function maskSuspectFlash(tail, suspectWords) {
+    const s = String(tail || '');
+    if (!suspectWords?.length || !s.includes('⚡')) return null;
+    const re = /(〔⚡\s*)([^:：〕]+?)(\s*[:：])(\s*)([^〕]*?)(\s*〕)/g;
+    const out = [];
+    let at = 0, changed = false, m;
+    while ((m = re.exec(s))) {
+        if (!isSuspectTerm(m[2], suspectWords) || !m[5]) continue;
+        changed = true;
+        out.push({ type: 'text', text: s.slice(at, m.index) + m[1] });
+        out.push({ type: 'suspect-word', text: m[2] });
+        out.push({ type: 'text', text: m[3] + m[4] });
+        out.push({ type: 'suspect-note', text: SUSPECT_NOTE });
+        out.push({ type: 'text', text: m[6] });
+        at = m.index + m[0].length;
+    }
+    if (!changed) return null;
+    if (at < s.length) out.push({ type: 'text', text: s.slice(at) });
+    return out.filter(p => p.text);
+}

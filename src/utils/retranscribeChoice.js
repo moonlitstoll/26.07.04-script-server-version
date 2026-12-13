@@ -4,7 +4,10 @@
 // 순수 모듈 — 테스트 대상(utils/__tests__/retranscribeChoice.test.js). 화면은 SentenceEditDialogs#RetranscribeChoiceDialog.
 import { matchingBlocks } from './transcriptDiff';
 
-const norm = (w) => w.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+// 숫자 병기 괄호 'ba(3)'·'một nghìn(1.000)'·'(7:30)'는 받아쓰기 규칙 6이 붙이는 덧말이라 비교에서 뺀다
+// (2026-12-13 휴대폰 확인: "ba" ↔ "ba(3)"만 다른데 고르기 창이 떴다). 글자가 든 괄호('mét(m)')는 그대로 비교한다.
+const NUM_PAREN = /\(\s*[\d.,:%/\s-]*\d[\d.,:%/\s-]*\)/g;
+const norm = (w) => w.toLowerCase().normalize('NFC').replace(NUM_PAREN, '').replace(/[^\p{L}\p{M}\p{N}]/gu, '');
 const joinText = (lines) => (lines || []).map(d => d?.text || '').filter(Boolean).join(' ');
 
 /**
@@ -44,9 +47,10 @@ export function wordDiff(oldText, newText) {
     };
 }
 
-/** 글자가 사실상 같은가(문장부호·대소문자·띄어쓰기만 다름) */
+/** 글자가 사실상 같은가(문장부호·대소문자·띄어쓰기·숫자 병기 괄호만 다름) — 같으면 고르기 창을 띄우지 않는다.
+ *  띄어쓰기는 아예 빼고 비교한다('cái gì' = 'cáigì', 'ba (3)' = 'ba'). */
 export function sameWords(oldText, newText) {
-    const w = (t) => String(t || '').split(/\s+/).map(norm).filter(Boolean).join(' ');
+    const w = (t) => norm(String(t || ''));
     return w(oldText) === w(newText);
 }
 

@@ -94,6 +94,7 @@ export function saveCacheEntry(fileInfo, data, status, extra = {}) {
         const prev = readCacheMeta(cacheKey);
         const incomplete = 'incomplete' in extra ? extra.incomplete : prev?.incomplete;
         const staleDismissed = prev?.staleDismissed; // 노란 줄 닫음 표시 — 편집·분석으로 다시 저장해도 유지
+        const noiseDismissed = prev?.noiseDismissed; // '말소리 거의 없음' 경고 닫음 표시 — 같은 이유로 유지
         localStorage.setItem(cacheKey, JSON.stringify({
             data,
             metadata: {
@@ -105,7 +106,8 @@ export function saveCacheEntry(fileInfo, data, status, extra = {}) {
                 status,
                 version: analysisVersionOf(data, prev ? (prev.version ?? 0) : undefined),
                 ...(incomplete ? { incomplete } : {}),
-                ...(staleDismissed ? { staleDismissed } : {})
+                ...(staleDismissed ? { staleDismissed } : {}),
+                ...(noiseDismissed ? { noiseDismissed } : {})
             }
         }));
         return { ok: true };
@@ -123,6 +125,19 @@ export function dismissCacheStale(fileInfo) {
         const p = JSON.parse(localStorage.getItem(cacheKey) || 'null');
         if (!p || Array.isArray(p) || !p.metadata) return false;
         p.metadata.staleDismissed = ANALYSIS_VERSION;
+        localStorage.setItem(cacheKey, JSON.stringify(p));
+        return true;
+    } catch { return false; }
+}
+
+// '말소리가 거의 없거나 잘못 들었을 수 있어요' 경고 줄의 [닫기] — 그 대본에만 적는다(대본 내용은 그대로).
+export function dismissCacheNoise(fileInfo) {
+    if (!fileInfo || !fileInfo.name) return false;
+    const cacheKey = `gemini_analysis_${fileInfo.name}_${fileInfo.size}`;
+    try {
+        const p = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        if (!p || Array.isArray(p) || !p.metadata) return false;
+        p.metadata.noiseDismissed = true;
         localStorage.setItem(cacheKey, JSON.stringify(p));
         return true;
     } catch { return false; }

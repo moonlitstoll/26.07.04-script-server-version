@@ -83,7 +83,8 @@ import { getTrash, clearTrash } from './utils/trashUtils';
 import { makeRemap, remapIndices } from './utils/lineAnchors';
 import { recoverGate } from './utils/mediaRecover';
 import { lineKey } from './utils/liveMerge';
-import { parseCacheEntry, shouldShowStaleNotice, dismissCacheStale } from './utils/cacheUtils';
+import { parseCacheEntry, shouldShowStaleNotice, dismissCacheStale, dismissCacheNoise } from './utils/cacheUtils';
+import { noiseWarningOf } from './utils/noiseWarning';
 
 
 const App = () => {
@@ -272,6 +273,21 @@ const App = () => {
   const dismissStaleNotice = () => {
     if (activeFile?.file) dismissCacheStale(activeFile.file);
     setStaleDismissTick(t => t + 1);
+  };
+
+  // 말소리가 거의 없는 영상 경고(utils/noiseWarning.js): 문장 절반 넘게 '두 번 듣기' 딱지. 대본은 그대로 둔다.
+  // [닫기]는 그 대본 저장본에 적는다(metadata.noiseDismissed) — 다시 열어도 안 뜬다.
+  const noiseWarning = useMemo(() => noiseWarningOf(transcriptData), [transcriptData]);
+  const [noiseDismissTick, setNoiseDismissTick] = useState(0);
+  const noiseDismissed = useMemo(() => {
+    if (!activeFile?.file?.name) return false;
+    const meta = parseCacheEntry(`gemini_analysis_${activeFile.file.name}_${activeFile.file.size}`)?.metadata;
+    return !!meta?.noiseDismissed;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeFile?.id, noiseDismissTick]);
+  const dismissNoiseNotice = () => {
+    if (activeFile?.file) dismissCacheNoise(activeFile.file);
+    setNoiseDismissTick(t => t + 1);
   };
 
   // [자동 업데이트] 배포된 새 번들 감지 → 새로고침 안내 배너
@@ -1115,6 +1131,19 @@ const App = () => {
           <span className="flex-1 min-w-0 font-medium leading-tight">{formatClock(activeFile.incomplete.at)} 뒤 일부를 못 받았어요. 그 부근 문장을 고르고 '복구'를 눌러 채워 주세요.</span>
           <button
             onClick={() => dismissIncomplete(activeFile.id)}
+            className="shrink-0 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 font-bold hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors"
+          >
+            닫기
+          </button>
+        </div>
+      )}
+
+      {/* 말소리가 거의 없는 영상 — 받아쓰기가 잡음을 대사로 지어냈을 수 있다(문장 절반 넘게 '두 번 듣기' 딱지) */}
+      {noiseWarning.show && !noiseDismissed && contentReady && (
+        <div data-banner="noise" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
+          <span className="flex-1 min-w-0 font-medium leading-tight">이 영상은 말소리가 거의 없거나 잘못 들었을 수 있어요. ({noiseWarning.total}문장 중 {noiseWarning.marked}개가 두 번 들어 보니 달랐어요)</span>
+          <button
+            onClick={dismissNoiseNotice}
             className="shrink-0 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700 font-bold hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors"
           >
             닫기
