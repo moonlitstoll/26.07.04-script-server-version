@@ -118,7 +118,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 ### 대용량 파일 지원 (File API + 청크 분할)
 
 - **File API 자동 전환**: `gemini.js#blobToGeminiPart` — 오디오 15MB 이하는 inlineData(base64), 초과 시 Gemini File API로 Google 서버에 업로드 후 URI 참조. `uploadToGemini`가 multipart REST 호출 + PROCESSING 상태 폴링 처리. 실패 시 inlineData 폴백.
-- **청크 분할 전사**: 설정에서 활성화 가능 (기본 OFF). 긴 영상을 N분(5~30분, 기본 10분) 단위로 FFmpeg 분할 후 순차 전사. 30초 오버랩으로 경계 문장 유실 방지, `deduplicateOverlap`으로 중복 제거. `audioExtractor.js#splitAudio`가 무변환(copy) 분할 담당.
+- **청크 분할 전사 — 설정에서 숨김 (2026-12-13)**: 조각 잇기가 고장 나 있고 고쳐도 빠진 문장이 늘어(시험 B) 스위치를 없앴고, 예전에 켜 둔 값도 `loadFromStorage`가 꺼짐으로 읽는다(`chunkSwitchHidden.test.js`). 다시 보이게 하지 말 것. 아래 코드는 남아 있다. 예전 설명: 긴 영상을 N분(5~30분, 기본 10분) 단위로 FFmpeg 분할 후 순차 전사. 30초 오버랩으로 경계 문장 유실 방지, `deduplicateOverlap`으로 중복 제거. `audioExtractor.js#splitAudio`가 무변환(copy) 분할 담당.
 - **오디오 추출 분리**: `extractAudioBlob` (FFmpeg demux) → `blobToGeminiPart` (크기별 전달 방식 선택) 2단계로 분리되어 청크/단일 패스 모두 공유.
 
 ### Anti-RECITATION Mode (저작권 필터 회피)

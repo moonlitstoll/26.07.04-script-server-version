@@ -118,7 +118,8 @@ export function loadFromStorage() {
         markerInterval: localStorage.getItem(STORAGE_KEYS.markerInterval) !== null
             ? parseInt(localStorage.getItem(STORAGE_KEYS.markerInterval), 10)
             : DEFAULTS.markerInterval,
-        chunkEnabled: localStorage.getItem(STORAGE_KEYS.chunkEnabled) === 'true',
+        // '긴 영상 나눠 받아쓰기'는 설정에서 숨겼다(고장 — 2026-12-13). 예전에 켜 둔 기기도 꺼진 것으로 읽는다(보이지 않는 스위치가 켜져 있으면 안 됨)
+        chunkEnabled: false,
         chunkMinutes: localStorage.getItem(STORAGE_KEYS.chunkMinutes) !== null
             ? parseInt(localStorage.getItem(STORAGE_KEYS.chunkMinutes), 10)
             : DEFAULTS.chunkMinutes,

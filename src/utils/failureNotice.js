@@ -30,8 +30,9 @@ export function stage1FailureNotice(errorText) {
     if (/\b503\b|UNAVAILABLE|overloaded|\b5\d\d\b/i.test(msg)) {
         return { title: '구글 서버가 붐벼요', detail: '잠시 후 다시 시도해 주세요. 대개 몇 분 안에 풀려요.', action: 'retry', raw };
     }
+    // 숨긴 '긴 영상 나눠 받아쓰기'를 켜라는 말은 뺐다(2026-12-13). [설정 열기] 버튼은 그대로 둔다(사용자 결정 화면 그림대로)
     if (/\b413\b|too large|request entity|exceeds/i.test(msg)) {
-        return { title: '파일이 너무 커요', detail: '15분 안쪽으로 잘라서 올리거나, 설정 > 고급 설정에서 긴 영상 나눠 받아쓰기를 켜 주세요.', action: 'settings', raw };
+        return { title: '파일이 너무 커요', detail: '15분 안쪽으로 잘라서 올려 주세요.', action: 'settings', raw };
     }
     if (/Failed to fetch|NetworkError|network error|ERR_INTERNET|ERR_NETWORK|offline/i.test(msg)) {
         return { title: '인터넷이 끊겼어요', detail: '연결을 확인한 뒤 다시 시도해 주세요.', action: 'retry', raw };

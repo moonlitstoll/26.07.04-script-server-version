@@ -453,7 +453,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                             aria-expanded={showAdvanced}
                             className="w-full flex items-center justify-between gap-2 text-sm font-bold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
                         >
-                            <span>고급 설정 <span className="font-medium text-slate-500 dark:text-slate-400">— 자유도 · 단어 폭 · 긴 영상 나누기 · 재청취 · 저작권 차단</span></span>
+                            <span>고급 설정 <span className="font-medium text-slate-500 dark:text-slate-400">— 자유도 · 단어 폭 · 재청취 · 저작권 차단</span></span>
                             <ChevronDown size={16} className={`shrink-0 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} />
                         </button>
                     </div>
@@ -512,53 +512,9 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         </div>
                     </div>
 
-                    {/* Chunk Transcription */}
-                    <div className="space-y-4 pt-4 border-t border-slate-50 dark:border-slate-700/60">
-                        <div className="flex items-center justify-between">
-                            <div className="flex flex-col pr-3">
-                                <label className="text-sm font-bold text-slate-700 dark:text-slate-300">긴 영상 나눠 받아쓰기 (청크 분할)</label>
-                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">긴 영상을 N분 단위로 나눠 받아씁니다. 15분 이상 영상에서 빠지는 문장을 방지합니다.</span>
-                            </div>
-                            <button
-                                type="button"
-                                role="switch"
-                                aria-checked={config.chunkEnabled}
-                                onClick={() => updateField('chunkEnabled', !config.chunkEnabled)}
-                                className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${config.chunkEnabled ? 'bg-indigo-600' : 'bg-slate-200 dark:bg-slate-600'}`}
-                            >
-                                <span className={`inline-block h-5 w-5 transform rounded-full bg-white dark:bg-slate-800 shadow transition-transform ${config.chunkEnabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
-                            </button>
-                        </div>
-
-                        {config.chunkEnabled && (
-                            <div className="space-y-3 pt-1">
-                                <div className="flex items-center justify-between">
-                                    <label className="text-sm font-bold text-slate-700 dark:text-slate-300">나누는 길이</label>
-                                    <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{config.chunkMinutes}분</span>
-                                </div>
-                                <div className="px-1">
-                                    <input
-                                        type="range"
-                                        min="5"
-                                        max="30"
-                                        step="5"
-                                        value={config.chunkMinutes}
-                                        onChange={(e) => updateField('chunkMinutes', parseInt(e.target.value, 10))}
-                                        className="w-full h-2 bg-slate-100 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
-                                    />
-                                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 font-bold px-1">
-                                        <span>5분</span>
-                                        <span>10분</span>
-                                        <span>20분</span>
-                                        <span>30분</span>
-                                    </div>
-                                </div>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                                    짧을수록 받아쓰기 정확도↑, 길수록 API 호출 횟수↓. 10분을 권장합니다.
-                                </p>
-                            </div>
-                        )}
-                    </div>
+                    {/* '긴 영상 나눠 받아쓰기'(청크 분할) 스위치는 숨겼다(2026-12-13 사용자 결정). 조각을 이을 때 고장 나 있었고,
+                        고쳐 시험해 봐도 빠진 문장이 늘었다(브이로그 1 → 4~6개). 51분 영상도 나누지 않고 끝까지 받아써진다.
+                        예전에 켜 둔 값도 무시한다(useSettings#loadFromStorage). 다시 보이게 하지 말 것 */}
 
                     {/* Realign (정밀 타임스탬프) */}
                     <div className="space-y-4 pt-4 border-t border-slate-50 dark:border-slate-700/60">
