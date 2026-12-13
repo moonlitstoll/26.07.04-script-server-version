@@ -1,4 +1,5 @@
-import { Play, Pause, Eye, EyeOff, BookOpen, Repeat, SkipBack, SkipForward } from 'lucide-react';
+import { Play, Pause, Eye, EyeOff, BookOpen, Repeat, Repeat1, SkipBack, SkipForward } from 'lucide-react';
+import { REPEAT_LABEL, nextRepeatMode } from '../utils/repeatMode';
 import { analysisButtonText } from '../utils/analysisView';
 import { useHoldButton } from '../hooks/useHoldButton';
 
@@ -10,7 +11,7 @@ import { useHoldButton } from '../hooks/useHoldButton';
 //
 // t = App이 한 번 만들어 두 자리에 똑같이 넘기는 값·동작 묶음(transport):
 //   isPlaying, togglePlay, currentSentenceIdx, handlePrev, handleNext, handlePrevGroup, handleNextGroup,
-//   isGlobalLoopActive, loopGroupSize, toggleLoop, showAnalysis, showBreakdown, onCycleAnalysis, setShowAnalysis, drillMode
+//   isGlobalLoopActive, loopGroupSize, repeatMode, cycleRepeat, showAnalysis, showBreakdown, onCycleAnalysis, setShowAnalysis, drillMode
 
 // 번역/분석 3단계 순환: 👁 접힘 → 📖 풀이 펼침 → 🚫 숨김 (아이콘이 지금 상태를 보여준다).
 // 가리기에서는 👁 번역 → 📖 정답·해설 → 🚫 문장만
@@ -29,7 +30,7 @@ const AnalysisButton = ({ look, t }) => {
     );
 };
 
-// 이전·다음: 톡 = 문장(묶음 반복 중엔 묶음 안에서), 꾹 = 이전·다음 묶음. 묶음 반복이 아니면 꾹도 한 문장.
+// 이전·다음: 톡 = 문장(묶음 반복 중엔 묶음 안에서), 꾹 = 묶음 반복이면 이전·다음 묶음, 그 밖에는 앞·다음 대본(2026-12-13).
 const StepButton = ({ dir, look, t }) => {
     const tap = dir < 0 ? t.handlePrev : t.handleNext;
     const group = dir < 0 ? t.handlePrevGroup : t.handleNextGroup;
@@ -37,8 +38,9 @@ const StepButton = ({ dir, look, t }) => {
     const groupLoopOn = t.isGlobalLoopActive && t.loopGroupSize > 1;
     const name = dir < 0 ? '이전' : '다음';
     const Icon = dir < 0 ? SkipBack : SkipForward;
+    const holdText = groupLoopOn ? `${name} 묶음` : `${dir < 0 ? '앞' : '다음'} 대본`;
     return (
-        <button {...hold} aria-label={`${name} 문장`} title={groupLoopOn ? `${name} 문장 (길게 누르면 ${name} 묶음)` : `${name} 문장`} style={{ WebkitTouchCallout: 'none' }} className={look.step}>
+        <button {...hold} aria-label={`${name} 문장 (길게 누르면 ${holdText})`} title={`${name} 문장 (길게 누르면 ${holdText})`} style={{ WebkitTouchCallout: 'none' }} className={look.step}>
             <Icon className={`${look.iconMd} fill-current`} />
         </button>
     );
@@ -56,20 +58,23 @@ const PlayButton = ({ look, t }) => (
     </button>
 );
 
+// 반복: 누를 때마다 전체 → 즐겨찾기 → 이 대본 → 한 문장 → 묶음 → 전체(utils/repeatMode). 지금 방식을 작은 글자로 보인다.
 const LoopButton = ({ look, t }) => {
-    const { isGlobalLoopActive, loopGroupSize = 1, toggleLoop } = t;
+    const { repeatMode = 'script', loopGroupSize = 1, cycleRepeat } = t;
+    const next = nextRepeatMode(repeatMode);
+    const label = (m) => (m === 'group' ? `${loopGroupSize > 1 ? loopGroupSize : 2}문장 묶음` : REPEAT_LABEL[m]);
     return (
         <button
-            onClick={toggleLoop}
-            aria-label={isGlobalLoopActive
-                ? `문장 반복 끄기${loopGroupSize > 1 ? ` (${loopGroupSize}문장 묶음)` : ''}`
-                : '문장 반복 켜기'}
-            aria-pressed={isGlobalLoopActive}
-            className={look.loop(isGlobalLoopActive)}
-            title={loopGroupSize > 1 ? `${loopGroupSize}문장 묶음 반복` : 'Toggle Global Sentence Loop'}
+            onClick={cycleRepeat}
+            aria-label={`반복: ${label(repeatMode)}. 누르면 ${label(next)}`}
+            className={look.loop(repeatMode)}
+            title={`반복: ${label(repeatMode)} (누르면 ${label(next)})`}
         >
-            <Repeat className={`${look.iconSm} ${look.loopIcon(isGlobalLoopActive)}`} />
-            {loopGroupSize > 1 && (
+            {repeatMode === 'line'
+                ? <Repeat1 className={`${look.iconSm} ${look.loopIcon(repeatMode)}`} />
+                : <Repeat className={`${look.iconSm} ${look.loopIcon(repeatMode)}`} />}
+            <span aria-hidden="true" className={look.repeatTag}>{REPEAT_LABEL[repeatMode]}</span>
+            {repeatMode === 'group' && loopGroupSize > 1 && (
                 <span className={look.badge}>
                     {loopGroupSize}
                 </span>

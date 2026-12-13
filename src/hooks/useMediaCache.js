@@ -294,10 +294,12 @@ export const useMediaCache = ({
         });
     };
 
-    const loadCache = async (key) => {
+    // keepRecent: 반복(전체·즐겨찾기)이나 ⏮⏭으로 다음·앞 대본을 열 때는 목록 순서를 바꾸지 않는다.
+    // 바꾸면 듣고 난 대본들이 거꾸로 쌓여 다음에 목록에서 고를 때 '바로 아래'가 앞 대본이 된다(utils/repeatMode).
+    const loadCache = async (key, { keepRecent = false } = {}) => {
         // 목록 정렬: 마지막으로 연 영상이 맨 위. 탭한 순간에 적는다 — 미디어 불러오기를 기다린 뒤에 적으면
         // 그사이 목록으로 돌아왔을 때 순서가 안 바뀐다.
-        touchRecent(key.replace(CACHE_PREFIX, ''));
+        if (!keepRecent) touchRecent(key.replace(CACHE_PREFIX, ''));
         if (resetPlayerState) resetPlayerState();
         if (setIsSwitchingFile) setIsSwitchingFile(true);
 

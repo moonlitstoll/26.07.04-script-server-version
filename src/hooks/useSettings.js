@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { clampLoopGroupSize } from '../utils/loopGroups';
+import { readRepeatMode, DEFAULT_REPEAT_MODE } from '../utils/repeatMode';
 import { SPEECH_TAIL_PAD, clampTailPad } from '../utils/speechSegments';
 import { modelIdsForStage } from '../constants/models';
 import { normalizeThemePref, DEFAULT_THEME } from '../utils/theme';
@@ -24,7 +25,10 @@ const DEFAULTS = {
     chunkEnabled: false,
     chunkMinutes: 10,
     realignEnabled: true,
-    loopGroupSize: 1,   // 묶음 반복: 한 번에 반복할 문장 수 (1 = 기존 한 문장 반복)
+    loopGroupSize: 1,   // 묶음 반복: 한 번에 반복할 문장 수 (반복 방식이 'group'일 때만 쓴다 — utils/repeatMode.loopSizeFor)
+    // 반복 방식(utils/repeatMode): 'all' 전체 | 'fav' 즐겨찾기 | 'script' 이 대본 | 'line' 한 문장 | 'group' 묶음.
+    // 예전 '반복 켜짐/꺼짐'(miniapp_loop_active)은 처음 읽을 때 옮긴다(꺼짐 → 이 대본).
+    repeatMode: DEFAULT_REPEAT_MODE,
     speechOnlyEnabled: false, // 대사만 재생: 재생·반복 중 대사 끝~다음 대사 사이 긴 배경음악/무음 건너뛰기
     speechAutoDetect: false,  // 전사+분석 완료 후 대사 구간 감지 자동 실행 (감지 1회 비용 추가)
     // 대사만 재생에서 대사 끝 뒤에 더 듣는 여유(초). 기본값 출처는 speechSegments 하나뿐이다.
@@ -64,6 +68,7 @@ const STORAGE_KEYS = {
     chunkMinutes: 'miniapp_chunk_minutes',
     realignEnabled: 'miniapp_realign_enabled',
     loopGroupSize: 'miniapp_loop_group_size',
+    repeatMode: 'miniapp_repeat_mode',
     speechOnlyEnabled: 'miniapp_speech_only',
     speechAutoDetect: 'miniapp_speech_auto_detect',
     speechTailPad: 'miniapp_speech_tail_pad',
@@ -130,6 +135,12 @@ export function loadFromStorage() {
         loopGroupSize: localStorage.getItem(STORAGE_KEYS.loopGroupSize) !== null
             ? clampLoopGroupSize(localStorage.getItem(STORAGE_KEYS.loopGroupSize))
             : DEFAULTS.loopGroupSize,
+        // 새 키가 없으면 예전 '반복 켜짐 + 묶음 수'에서 옮긴다(반복 꺼짐 → 이 대본, 켜짐 → 한 문장/묶음)
+        repeatMode: readRepeatMode(
+            localStorage.getItem(STORAGE_KEYS.repeatMode),
+            localStorage.getItem('miniapp_loop_active'),
+            localStorage.getItem(STORAGE_KEYS.loopGroupSize) !== null ? clampLoopGroupSize(localStorage.getItem(STORAGE_KEYS.loopGroupSize)) : DEFAULTS.loopGroupSize,
+        ),
         speechOnlyEnabled: localStorage.getItem(STORAGE_KEYS.speechOnlyEnabled) === 'true',
         speechAutoDetect: localStorage.getItem(STORAGE_KEYS.speechAutoDetect) === 'true',
         // bufferTime의 Number.isFinite 패턴을 그대로 쓰면 안 된다 — 그건 '유효한 0 존중'이 목적이라

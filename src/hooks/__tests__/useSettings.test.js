@@ -291,3 +291,33 @@ describe('한 손 버튼', () => {
         expect(loadFromStorage().floatAlpha).toBe(20);
     });
 });
+
+// 반복 다섯 가지(2026-12-13): 예전 '반복 켜짐/꺼짐 + 묶음 수'를 처음 읽을 때 옮긴다(utils/repeatMode.readRepeatMode).
+describe('반복 방식 — 예전 값 옮기기', () => {
+    it('아무 값도 없으면 이 대본', () => {
+        expect(loadFromStorage().repeatMode).toBe('script');
+    });
+    it('예전 반복 꺼짐 → 이 대본(묶음 수는 그대로 기억)', () => {
+        store.set('miniapp_loop_active', 'false');
+        store.set('miniapp_loop_group_size', '5');
+        const c = loadFromStorage();
+        expect(c.repeatMode).toBe('script');
+        expect(c.loopGroupSize).toBe(5);
+    });
+    it('예전 반복 켜짐 + 1문장 → 한 문장, + 3문장 → 묶음', () => {
+        store.set('miniapp_loop_active', 'true');
+        expect(loadFromStorage().repeatMode).toBe('line');
+        store.set('miniapp_loop_group_size', '3');
+        expect(loadFromStorage().repeatMode).toBe('group');
+    });
+    it('새 값이 저장돼 있으면 예전 값보다 먼저', () => {
+        store.set('miniapp_loop_active', 'true');
+        store.set('miniapp_repeat_mode', 'fav');
+        expect(loadFromStorage().repeatMode).toBe('fav');
+    });
+    it('깨진 새 값은 예전 값으로 다시 옮긴다', () => {
+        store.set('miniapp_loop_active', 'false');
+        store.set('miniapp_repeat_mode', 'shuffle');
+        expect(loadFromStorage().repeatMode).toBe('script');
+    });
+});

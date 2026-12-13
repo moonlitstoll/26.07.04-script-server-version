@@ -77,7 +77,12 @@ import TrashModal from './components/TrashModal';
 import { LoopPopover, DrillPopover } from './components/ToolbarPopovers';
 import { RetranscribeDialog, SplitDialog, SpeechEndDialog, RetranscribeChoiceDialog } from './components/SentenceEditDialogs';
 import { getPassphrase, setPassphrase as persistPassphrase, CLOUD_ENABLED } from './services/cloudSync';
-import { getLastPos, setLastPos } from './utils/viewPosition';
+import { getLastPos, setLastPos, getLastLine, setLastLine } from './utils/viewPosition';
+import { readRecent } from './utils/recentOpen';
+import {
+  nextRepeatMode, isLoopMode, playsOn, loopSizeFor, effectiveRepeatMode, orderScripts, playlistFor, neighborScript,
+  startLineFor, isFirstStop, isLastStop, REPEAT_NOTICE, NO_FAVORITES_NOTICE,
+} from './utils/repeatMode';
 import { mediaStore } from './utils/MediaStore';
 import { getTrash, clearTrash } from './utils/trashUtils';
 import { makeRemap, remapIndices } from './utils/lineAnchors';
@@ -302,23 +307,65 @@ const App = () => {
   const difficulty = config.difficulty;  // 'easy' | 'mid' | 'hard' | 'full' (단어 약 25·50·75·100% 가림)
   const drillRound = config.drillRound;  // '새 문제' 누를 때마다 +1 → 시드 변경(껐다 켜도 유지)
 
-  const effLoopN = clampLoopGroupSize(config.loopGroupSize);
+  // ─── 반복 다섯 가지(utils/repeatMode, 2026-12-13 사용자 결정) ───
+  // 전체·즐겨찾기 = 대본 끝에서 다른 대본으로, 이 대본 = 예전 '반복 끔', 한 문장·묶음 = 예전 문장 반복.
+  const repeatMode = config.repeatMode;
+  // 즐겨찾기 (기기 간 동기화) — 반복 방식(즐겨찾기 0개면 '이 대본'처럼)을 정하는 데 필요해 재생기보다 먼저 만든다
+  const { favorites, isFavorite, toggleFavorite } = useFavorites(passphrase);
+  const effRepeatMode = effectiveRepeatMode(repeatMode, favorites.length);
+  const effLoopN = loopSizeFor(repeatMode, config.loopGroupSize);
+  // 대본 끝까지 들었을 때(전체·즐겨찾기) 할 일 — 아래에서 다음 대본 열기가 만들어진 뒤 채운다
+  const scriptEndRef = useRef(null);
+  const onScriptEnd = useCallback(() => scriptEndRef.current?.(), []);
 
   // Hooks
   const {
     videoRef, attachVideo, activeSentenceIdx, currentTime, duration, playbackRate, isGlobalLoopActive, isPlaying,
-    manualScrollNonce, handleRateChange, seekTo, togglePlay, toggleLoop, setLoopActive, jumpToSentence,
+    manualScrollNonce, handleRateChange, seekTo, togglePlay, jumpToSentence, armLoop,
     handlePrev, handleNext, stepInLoopGroup, tapSentence, resetPlayerState, activeIdxRef, lastActionTimeRef, restoreTo,
     loopAnchorIdx, loopTargetIdxRef, prepareMediaRecover
-  } = useAudioPlayer({ activeFile, bufferTime, loopGroupSize: effLoopN, speechOnly: !!config.speechOnlyEnabled, speechTailPad: config.speechTailPad });
+  } = useAudioPlayer({
+    activeFile, bufferTime, loopGroupSize: effLoopN, loopActive: isLoopMode(repeatMode), playsOn: playsOn(effRepeatMode), onScriptEnd,
+    speechOnly: !!config.speechOnlyEnabled, speechTailPad: config.speechTailPad,
+  });
   useLayoutEffect(() => { playerRecoverRef.current = { prepare: prepareMediaRecover, el: () => videoRef.current }; });
 
-  // 묶음 크기 변경: 2 이상을 고르면 반복을 자동으로 켠다(안 켜면 "골랐는데 아무 일도 안 남"이 된다).
+  // 반복 단추: 전체 → 즐겨찾기 → 이 대본 → 한 문장 → 묶음 → 전체. 바뀐 방식을 짧게 알린다(롤플레이와 같은 문구).
+  const repeatModeRef = useRef(repeatMode);
+  const favoritesRef = useRef(favorites);
+  useLayoutEffect(() => { repeatModeRef.current = repeatMode; favoritesRef.current = favorites; });
+  const setRepeatMode = useCallback((next, { notify = true } = {}) => {
+    repeatModeRef.current = next;
+    updateField('repeatMode', next);
+    armLoop(isLoopMode(next), playsOn(effectiveRepeatMode(next, favoritesRef.current.length)));
+    if (!notify) return;
+    const n = loopSizeFor(next, config.loopGroupSize);
+    const message = next === 'fav' && favoritesRef.current.length === 0 ? NO_FAVORITES_NOTICE
+      : next === 'group' ? `${n}문장 묶음으로 반복해요` : REPEAT_NOTICE[next];
+    showToast({ message, type: 'success', duration: 2000 });
+  }, [updateField, config.loopGroupSize, showToast, armLoop]);
+  const cycleRepeat = useCallback(() => setRepeatMode(nextRepeatMode(repeatModeRef.current)), [setRepeatMode]);
+  // 키보드 Enter(구간 반복): 문장 반복(한 문장·묶음)과 그 밖의 방식을 오간다 — 마지막으로 쓴 쪽으로 돌아간다
+  const lastPlainModeRef = useRef(isLoopMode(repeatMode) ? 'script' : repeatMode);
+  const lastLoopModeRef = useRef(isLoopMode(repeatMode) ? repeatMode : (clampLoopGroupSize(config.loopGroupSize) > 1 ? 'group' : 'line'));
+  useEffect(() => {
+    if (isLoopMode(repeatMode)) lastLoopModeRef.current = repeatMode; else lastPlainModeRef.current = repeatMode;
+  }, [repeatMode]);
+  const toggleLoopKey = useCallback(() => {
+    setRepeatMode(isLoopMode(repeatModeRef.current) ? lastPlainModeRef.current : lastLoopModeRef.current);
+  }, [setRepeatMode]);
+
+  // 묶음 크기 변경: 2 이상을 고르면 묶음 반복으로 바꾼다(안 바꾸면 "골랐는데 아무 일도 안 남"이 된다).
+  // 1을 고르면 묶음 반복 중일 때만 한 문장 반복으로. 묶음 수는 2 이상만 기억한다(다음에 묶음으로 돌아올 때 쓴다).
   const changeLoopGroupSize = useCallback((n) => {
     const v = clampLoopGroupSize(n);
-    updateField('loopGroupSize', v);
-    if (v > 1) setLoopActive(true);
-  }, [updateField, setLoopActive]);
+    if (v > 1) {
+      updateField('loopGroupSize', v);
+      if (repeatModeRef.current !== 'group') setRepeatMode('group', { notify: false });
+    } else if (repeatModeRef.current === 'group') {
+      setRepeatMode('line', { notify: false });
+    }
+  }, [updateField, setRepeatMode]);
 
   // 툴바 팝오버(한 번에 하나): null=닫힘, { kind: 'loop'|'drill'|'fix', anchor: 누른 칩 좌표(열 때 1회 스냅샷) }
   const [toolbarPopover, setToolbarPopover] = useState(null);
@@ -407,16 +454,83 @@ const App = () => {
     tapSentence(cur);
     return true;
   }, [transcriptData, activeIdxRef, videoRef, tapSentence]);
-  const tapPrev = useCallback((fromArg) => { if (!restartLineIfLong(fromArg)) goPrev(fromArg); }, [restartLineIfLong, goPrev]);
-  const lockPrev = useCallback(() => { if (!restartLineIfLong()) goPrevGroup(); }, [restartLineIfLong, goPrevGroup]);
+  // ─── 다른 대본으로 넘어가기(전체·즐겨찾기 반복, 길게 누르기, 잠금 화면) ───
+  // 목록에서 대본을 고른 순간의 목록 순서. 대본을 열면 그 대본이 목록 맨 위로 올라가므로(최근 연 순서) 그때그때 세면
+  // '바로 아래'가 계속 바뀐다 → 고른 순간의 순서를 지킨다(utils/repeatMode.playlistFor).
+  const playlistSnapRef = useRef(null);
+  const scriptListNow = useCallback(() => {
+    const favs = favoritesRef.current;
+    const isFav = (id) => favs.includes(id);
+    let ids = [];
+    try { ids = Object.keys(localStorage).filter(k => k.startsWith('gemini_analysis_')).map(k => k.slice('gemini_analysis_'.length)); } catch { /* 저장소 접근 불가 */ }
+    return { order: orderScripts(ids, isFav, readRecent()), isFav };
+  }, []);
+  // 다른 대본을 열고 나서 바로 틀 대본 — 위치 복원(아래 useLayoutEffect)이 보고 지운다
+  const autoPlayOpenRef = useRef(null);
+  const scriptSwitchRef = useRef(false);   // 다음 대본을 여는 중(끝 감지가 연달아 와도 한 번만)
+  const loadCacheRef = useRef(null);
+  // step: +1 다음 / -1 앞. byHold: 길게 누르기(전체·즐겨찾기가 아니어도 전체 목록 순서로 넘어간다).
+  // 반환값 true = 다른 대본을 열기 시작함. false = 갈 다른 대본이 없음(부른 쪽이 이 대본 안에서 처리).
+  const goScript = useCallback((step, { byHold = false } = {}) => {
+    const cur = activeFileRef.current;
+    if (!cur?.file?.name || scriptSwitchRef.current || !loadCacheRef.current) return false;
+    const curId = `${cur.file.name}_${cur.file.size}`;
+    const { order, isFav } = scriptListNow();
+    const mode = repeatModeRef.current;
+    if (!byHold && !playsOn(mode)) return false;
+    const listMode = mode === 'fav' && order.some(isFav) ? 'fav' : 'all';
+    const target = neighborScript(playlistFor(listMode, playlistSnapRef.current, order, isFav), curId, step);
+    if (!target) return false;
+    scriptSwitchRef.current = true;
+    autoPlayOpenRef.current = target;
+    Promise.resolve(loadCacheRef.current(`gemini_analysis_${target}`, { keepRecent: true }))
+      .finally(() => { scriptSwitchRef.current = false; });
+    return true;
+  }, [scriptListNow]);
+  // 지금 반복 방식에서 대본 끝·처음을 넘어가는가(전체·즐겨찾기, 즐겨찾기 0개면 아님)
+  const crossesScripts = useCallback(() => {
+    const mode = repeatModeRef.current;
+    if (!playsOn(mode)) return false;
+    if (mode !== 'fav') return true;
+    const { order, isFav } = scriptListNow();
+    return order.some(isFav);
+  }, [scriptListNow]);
+  const curIdxOf = useCallback((fromArg) => ((typeof fromArg === 'number' && fromArg >= 0) ? fromArg : (activeIdxRef.current ?? -1)), [activeIdxRef]);
+  // ⏭: 마지막 문장이면 다음 대본(전체·즐겨찾기). 갈 대본이 없으면(하나뿐) 평소처럼 이 대본 처음으로.
+  const crossNext = useCallback((fromArg) => crossesScripts() && isLastStop(transcriptData, curIdxOf(fromArg)) && goScript(1), [crossesScripts, transcriptData, curIdxOf, goScript]);
+  // ⏮(2초 규칙으로 앞 문장으로 갈 때): 첫 문장이면 앞 대본.
+  const crossPrev = useCallback((fromArg) => crossesScripts() && isFirstStop(transcriptData, curIdxOf(fromArg)) && goScript(-1), [crossesScripts, transcriptData, curIdxOf, goScript]);
+  const tapPrev = useCallback((fromArg) => { if (!restartLineIfLong(fromArg) && !crossPrev(fromArg)) goPrev(fromArg); }, [restartLineIfLong, crossPrev, goPrev]);
+  const tapNext = useCallback((fromArg) => { if (!crossNext(fromArg)) goNext(fromArg); }, [crossNext, goNext]);
+  // 잠금 화면: 묶음 반복이면 지금처럼 묶음 단위. 전체·즐겨찾기면 대본 끝·처음에서 다른 대본으로.
+  const lockPrev = useCallback(() => { if (!restartLineIfLong() && !crossPrev()) goPrevGroup(); }, [restartLineIfLong, crossPrev, goPrevGroup]);
+  const lockNext = useCallback(() => { if (!crossNext()) goNextGroup(); }, [crossNext, goNextGroup]);
+  // 화면 ⏮⏭ 길게 누르기: 묶음 반복이면 지금처럼 앞·다음 묶음. 그 밖에는 앞·다음 대본
+  // (즐겨찾기 반복이면 즐겨찾기 순서, 그 밖에는 전체 목록 순서). 다른 대본이 없으면 짧게 누르기와 같다.
+  const holdPrev = useCallback((fromArg) => {
+    if (repeatModeRef.current === 'group') { goPrevGroup(fromArg); return; }
+    if (!goScript(-1, { byHold: true })) goPrev(fromArg);
+  }, [goScript, goPrevGroup, goPrev]);
+  const holdNext = useCallback((fromArg) => {
+    if (repeatModeRef.current === 'group') { goNextGroup(fromArg); return; }
+    if (!goScript(1, { byHold: true })) goNext(fromArg);
+  }, [goScript, goNextGroup, goNext]);
+  // 대본 끝까지 들음(전체·즐겨찾기): 다음 대본. 갈 대본이 없으면(하나뿐) 이 대본 처음부터 다시.
+  useEffect(() => {
+    scriptEndRef.current = () => {
+      if (scriptSwitchRef.current) return;
+      if (crossesScripts() && goScript(1)) return;
+      seekTo(0);
+    };
+  });
 
   // 이전·재생·다음·반복·번역 보기 버튼이 쓰는 값·동작 묶음. 아래 줄(PlayerControls)과 한 손 버튼(FloatingTransport)에
   // 이것 하나를 똑같이 넘긴다 — 두 자리의 버튼이 늘 같은 동작을 하게(2026-12-08 사용자 조건). 한쪽에만 따로 넘기지 말 것.
   const transport = {
     isPlaying, togglePlay,
     currentSentenceIdx: activeSentenceIdx,
-    handlePrev: tapPrev, handleNext: goNext, handlePrevGroup: goPrevGroup, handleNextGroup: goNextGroup,
-    isGlobalLoopActive, loopGroupSize: effLoopN, toggleLoop,
+    handlePrev: tapPrev, handleNext: tapNext, handlePrevGroup: holdPrev, handleNextGroup: holdNext,
+    isGlobalLoopActive, loopGroupSize: effLoopN, repeatMode, cycleRepeat,
     showAnalysis, showBreakdown, onCycleAnalysis: toggleGlobalAnalysis, setShowAnalysis, drillMode,
   };
 
@@ -425,9 +539,11 @@ const App = () => {
   // 대본이 바뀔 때마다(분석 배치·편집) 그쪽이 다시 덮어써, 잠금화면 버튼만 묶음을 무시했다.
   // 알림 버튼 탭은 사용자 제스처라 백그라운드에서도 seek+play가 정상 동작한다.
   // ⏮은 2초 규칙을 거친다(lockPrev — 2초 넘게 들었으면 지금 문장 처음, 아니면 이전 묶음).
+  // ⏭은 전체·즐겨찾기 반복에서 마지막 문장이면 다음 대본(lockNext), 그 밖에는 지금처럼 다음 묶음(문장).
   const goPrevRef = useRef(lockPrev);
-  const goNextRef = useRef(goNextGroup);
-  useEffect(() => { goPrevRef.current = lockPrev; goNextRef.current = goNextGroup; }, [lockPrev, goNextGroup]);
+  const goNextRef = useRef(lockNext);
+  useEffect(() => { goPrevRef.current = lockPrev; goNextRef.current = lockNext; }, [lockPrev, lockNext]);
+  // 재생 주소가 바뀌면(다른 대본으로 넘어감) 다시 등록한다 — 소리 파일을 바꾼 뒤 잠금 화면 단추가 사라지지 않게
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
@@ -435,7 +551,7 @@ const App = () => {
     set('previoustrack', () => goPrevRef.current());
     set('nexttrack', () => goNextRef.current());
     return () => { set('previoustrack', null); set('nexttrack', null); };
-  }, []);
+  }, [mediaUrl]);
 
   // 대본 스크롤 컨테이너 (위치 저장/복원용)
   const scrollContainerRef = useRef(null);
@@ -542,6 +658,8 @@ const App = () => {
     onPurge: forgetTranscript, autoSpeechEnds
   });
 
+  useLayoutEffect(() => { loadCacheRef.current = loadCache; });
+
   // 저장 공간이 꽉 차 저장 못 한 대본이 있을 때, 다른 대본을 지워 공간이 생기면 바로 다시 저장한다
   const cacheCountRef = useRef(cacheKeys.length);
   useEffect(() => {
@@ -550,8 +668,6 @@ const App = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKeys.length]);
 
-  // 즐겨찾기 (기기 간 동기화)
-  const { isFavorite, toggleFavorite } = useFavorites(passphrase);
 
   // 구간 선택 재전사: 문장 선택 토글 (memo된 TranscriptItem용 안정 핸들러)
   const toggleSelectIdx = useCallback((idx) => {
@@ -803,6 +919,17 @@ const App = () => {
     if (item) setLastPos(f.file.name, f.file.size, topIdx, item.seconds);
   };
 
+  // [듣던 문장 기억] 하이라이트가 옮겨질 때마다 그 대본의 '마지막으로 듣던 문장'을 적는다(utils/viewPosition).
+  // 다른 대본으로 넘어가거나 목록에서 다시 열 때 이 문장부터 듣는다. 대본을 바꾸는 중(isSwitchingFile)엔 적지 않는다 —
+  // 바꾸기 직전 재생기를 0초로 돌리면서 옛 대본의 하이라이트가 첫 문장으로 옮겨지는데, 그걸 적으면 듣던 자리를 잃는다.
+  useEffect(() => {
+    const f = activeFileRef.current;
+    if (isSwitchingFile || !f?.file?.name || f.isAnalyzing || activeSentenceIdx < 0) return;
+    if (restoredForRef.current !== f.id) return;   // 위치 복원 전(열자마자)의 값은 옛 상태일 수 있다
+    const item = f.data?.[activeSentenceIdx];
+    if (item) setLastLine(f.file.name, f.file.size, activeSentenceIdx, item.seconds);
+  }, [activeSentenceIdx, activeFileId, isSwitchingFile]);
+
   const onTranscriptScroll = () => {
     if (scrollRafRef.current) return;
     scrollRafRef.current = requestAnimationFrame(() => {
@@ -834,6 +961,9 @@ const App = () => {
   }, [activeFile, processFiles, showConfirm]);
 
   const openTranscript = (key) => {
+    // 목록에서 고른 순간의 목록 순서 — 전체·즐겨찾기 반복과 길게 누르기가 이 순서로 넘겨 다닌다
+    playlistSnapRef.current = scriptListNow().order;
+    autoPlayOpenRef.current = null;
     const cur = activeFileRef.current;
     if (cur?.file?.name && !cur.isAnalyzing && key === `gemini_analysis_${cur.file.name}_${cur.file.size}`) {
       // 연달아 두 번 누르면 둘째는 재생 위치가 이미 0으로 돌아간 뒤다 → 방금(3초 안) 기억한 자리가 있으면 그대로 둔다
@@ -856,6 +986,10 @@ const App = () => {
     restoredForRef.current = activeFile.id;
 
     const pos = getLastPos(activeFile.file.name, activeFile.file.size);
+    // 다른 대본에서 넘어왔으면(전체·즐겨찾기 반복·⏮⏭·잠금 화면) 자리를 잡고 바로 튼다
+    const scriptId = `${activeFile.file.name}_${activeFile.file.size}`;
+    const play = autoPlayOpenRef.current === scriptId;
+    autoPlayOpenRef.current = null;
     // 열려 있던 대본을 다시 연 경우: 재생 자리는 듣던 문장으로, 화면은 보던 자리(없으면 그 문장)로
     const keep = reopenPosRef.current?.id === activeFile.id ? reopenPosRef.current : null;
     reopenPosRef.current = null;
@@ -866,9 +1000,18 @@ const App = () => {
         const view = pos && activeFile.data[pos.idx] ? pos.idx : at;
         const el = scrollContainerRef.current?.querySelector(`[data-idx="${view}"]`);
         if (el) el.scrollIntoView({ block: 'start' });
-        restoreTo(at, activeFile.data[at].seconds);
+        restoreTo(at, activeFile.data[at].seconds, { play });
         return;
       }
+    }
+    // 마지막으로 하이라이트된(듣던) 문장부터. 끝까지 들었으면 첫 문장부터(utils/repeatMode.startLineFor, 2026-12-13).
+    const line = startLineFor(getLastLine(activeFile.file.name, activeFile.file.size), activeFile.data.length);
+    if (line !== null || play) {
+      const at = line ?? 0;
+      const el = scrollContainerRef.current?.querySelector(`[data-idx="${at}"]`);
+      if (el) el.scrollIntoView({ block: 'start' });
+      restoreTo(at, activeFile.data[at].seconds, { play });
+      return;
     }
     const item = pos ? activeFile.data[pos.idx] : null;
     if (!item) return;
@@ -881,7 +1024,7 @@ const App = () => {
 
   // Keyboard Shortcuts
   useKeyboardShortcuts({
-    mediaUrl, activeFile, togglePlay, toggleLoop, toggleGlobalAnalysis,
+    mediaUrl, activeFile, togglePlay, toggleLoop: toggleLoopKey, toggleGlobalAnalysis,
     jumpToSentence, activeIdxRef, lastActionTimeRef, videoRef,
     onToggleHelp: () => setShowShortcuts(s => !s),
     helpOpen: showShortcuts,
@@ -1494,7 +1637,6 @@ const App = () => {
                             manualScrollNonce={isActive ? manualScrollNonce : 0}
                             seekTo={seekTo}
                             jumpToSentence={tapSentence}
-                            toggleLoop={toggleLoop}
                             isLooping={isActive && isGlobalLoopActive}
                             isGlobalLooping={isGlobalLoopActive}
                             showAnalysis={showAnalysis}

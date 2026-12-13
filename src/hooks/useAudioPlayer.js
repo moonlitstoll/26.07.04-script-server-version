@@ -25,12 +25,15 @@ function safePlay(v, setIsPlaying, label) {
 //   ⚠ 이름 주의: 이 훅 안에는 이미 `tailPad`라는 지역 변수가 두 곳(묶음/한문장 반복) 있는데
 //   그건 speechOnly와 무관하게 모든 사용자에게 적용되는 `Math.max(bufferTime, 0.35)`로 완전히
 //   다른 값이다. 섞으면 대사만 재생을 안 쓰는 사용자의 반복 끝 경계까지 바뀐다.
-export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1, speechOnly = false, speechTailPad = SPEECH_TAIL_PAD }) => {
+// loopActive: 문장을 되감는 반복(한 문장·묶음)인가. playsOn: 대본 끝에서 다른 대본으로 넘어가는가(전체·즐겨찾기 —
+//   utils/repeatMode). 그때는 브라우저의 전체 반복(v.loop)을 끄고, 끝에 닿으면 onScriptEnd를 부른다(App이 다음 대본을 연다).
+//   반복 방식은 설정(config.repeatMode)이 들고 있고 이 훅은 받아 쓰기만 한다.
+export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1, loopActive = false, playsOn = false, onScriptEnd, speechOnly = false, speechTailPad = SPEECH_TAIL_PAD }) => {
     const [activeSentenceIdx, setActiveSentenceIdx] = useState(-1);
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
     const [playbackRate, setPlaybackRate] = useState(() => clampRate(parseFloat(localStorage.getItem('miniapp_playback_rate')) || 1.0));
-    const [isGlobalLoopActive, setIsGlobalLoopActive] = useState(localStorage.getItem('miniapp_loop_active') === 'true');
+    const isGlobalLoopActive = !!loopActive;
     const [isPlaying, setIsPlaying] = useState(false);
     const [manualScrollNonce, setManualScrollNonce] = useState(0);
 
@@ -62,9 +65,15 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
 
     const triggerManualScroll = useCallback(() => setManualScrollNonce(Date.now()), []);
 
+    // 대본 끝에서 다른 대본으로 넘어가는가 + 그때 부를 함수 — 싱크 엔진은 ref로만 읽는다(재생 중 바꿔도 리스너 재부착 없음)
+    const playsOnRef = useRef(playsOn);
+    const onScriptEndRef = useRef(onScriptEnd);
+    useLayoutEffect(() => { onScriptEndRef.current = onScriptEnd; });
     useEffect(() => {
-        isGlobalLoopActiveRef.current = isGlobalLoopActive;
-    }, [isGlobalLoopActive]);
+        playsOnRef.current = playsOn;
+        // 전체·즐겨찾기에서는 브라우저의 전체 반복을 끈다 — 끝에 닿으면 ended가 와서 다음 대본으로 간다
+        if (videoRef.current) videoRef.current.loop = !isGlobalLoopActiveRef.current && !playsOn;
+    }, [playsOn]);
 
     // ── 묶음 반복(N문장) ─────────────────────────────────────────────
     // loopTargetIdxRef는 '반복할 문장'이자 '묶음을 고르는 기준 문장'이다.
@@ -79,6 +88,17 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         loopTargetIdxRef.current = (i === null || i === undefined) ? null : i;
         setLoopAnchorIdx(prev => (prev === v ? prev : v));   // 10Hz 싱크에서 불필요한 리렌더 방지
     }, []);
+
+    useLayoutEffect(() => { isGlobalLoopActiveRef.current = isGlobalLoopActive; }, [isGlobalLoopActive]);
+    // 반복 방식을 바꾼 그 순간(App의 반복 단추·Enter·묶음 칩)에 부른다 — 예전 toggleLoop가 하던 일:
+    // 문장 반복(한 문장·묶음)이 켜지면 지금 문장을 반복 기준으로 고정하고, 브라우저 전체 반복(v.loop)을 맞춘다.
+    const armLoop = useCallback((loopOn, playsOnNext) => {
+        triggerManualScroll();
+        isGlobalLoopActiveRef.current = !!loopOn;
+        playsOnRef.current = !!playsOnNext;
+        if (loopOn) setAnchor(activeIdxRef.current);
+        if (videoRef.current) videoRef.current.loop = !loopOn && !playsOnNext;
+    }, [triggerManualScroll, setAnchor]);
 
     const loopN = clampLoopGroupSize(loopGroupSize);
 
@@ -167,35 +187,6 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
             v.pause();
         }
     }, []);
-
-    const toggleLoop = useCallback(() => {
-        triggerManualScroll();
-        setIsGlobalLoopActive(prev => {
-            const next = !prev;
-            localStorage.setItem('miniapp_loop_active', next.toString());
-            if (next) {
-                // 루프가 켜질 때 현재 인덱스를 고정
-                setAnchor(activeIdxRef.current);
-            }
-            if (videoRef.current) {
-                // [Phase 4] 한곡 반복 수정: 한문장 반복이 켜지면 네이티브 루프(한곡 반복)는 꺼야 함
-                videoRef.current.loop = !next;
-            }
-            return next;
-        });
-    }, [triggerManualScroll, setAnchor]);
-
-    // 문장 반복을 특정 값으로 설정 (toggleLoop의 '값 지정' 버전).
-    // 묶음 문장 수를 2 이상으로 고르면 반복을 켜는 데 사용.
-    const setLoopActive = useCallback((val) => {
-        setIsGlobalLoopActive(prev => {
-            if (prev === val) return prev;
-            localStorage.setItem('miniapp_loop_active', val.toString());
-            if (val) setAnchor(activeIdxRef.current);
-            if (videoRef.current) videoRef.current.loop = !val;
-            return val;
-        });
-    }, [setAnchor]);
 
     const jumpToSentence = useCallback((index) => {
         if (activeFile?.data && index >= 0 && index < activeFile.data.length) {
@@ -315,7 +306,8 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         if (!v || !activeFile?.data) return;
 
         // [Phase 4] 한곡 반복 수정: 한문장 반복이 꺼져있을 때만 전체 반복(native loop) 활성화
-        v.loop = !isGlobalLoopActive;
+        // 전체·즐겨찾기 반복이면 끝에서 다음 대본으로 가야 하므로 전체 반복도 끈다(handleEnded가 넘긴다)
+        v.loop = !isGlobalLoopActive && !playsOnRef.current;
 
         const runSync = () => {
             if (!v) return;
@@ -524,6 +516,12 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
                         // 그래서 대사가 끝나도 엔딩 음악을 끝까지 다 듣고서야 브라우저 기본
                         // 전체반복이 0초로 되감았다. 여기서 첫 문장으로 바로 되감는다.
                         const target = wrapSkipTarget(data, finalIdx, v.duration, v.currentTime, bufferTime, speechTailPad);
+                        // 전체·즐겨찾기 반복: 마지막 대사가 끝났으면 처음으로 되감지 않고 다음 대본으로
+                        if (target !== null && playsOnRef.current && onScriptEndRef.current) {
+                            lastActionTimeRef.current = Date.now();
+                            onScriptEndRef.current();
+                            return;
+                        }
                         if (target !== null) {
                             lastActionTimeRef.current = Date.now();
                             v.currentTime = target;
@@ -561,13 +559,18 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         const handlePlay = () => { if (!v.paused) setIsPlaying(true); runSync(); managePulse(); };
         const handlePause = () => { if (v.paused) setIsPlaying(false); managePulse(); };
         const handleLoadedMetadata = () => { setDuration(v.duration); };
+        // 대본 끝까지 들음: 전체·즐겨찾기 반복이면 다음 대본으로(문장 반복 중이면 엔진이 이미 되감는다)
+        const handleEnded = () => {
+            handlePause();
+            if (playsOnRef.current && !isGlobalLoopActiveRef.current && onScriptEndRef.current) onScriptEndRef.current();
+        };
 
         // 1. Event Listeners (Optimized)
         v.addEventListener('timeupdate', runSync);
         v.addEventListener('seeked', runSync);
         v.addEventListener('playing', handlePlay);
         v.addEventListener('pause', handlePause);
-        v.addEventListener('ended', handlePause);
+        v.addEventListener('ended', handleEnded);
         v.addEventListener('loadedmetadata', handleLoadedMetadata);
 
         // Init pulse based on current state
@@ -580,7 +583,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
             v.removeEventListener('seeked', runSync);
             v.removeEventListener('playing', handlePlay);
             v.removeEventListener('pause', handlePause);
-            v.removeEventListener('ended', handlePause);
+            v.removeEventListener('ended', handleEnded);
             v.removeEventListener('loadedmetadata', handleLoadedMetadata);
             if (pulseId) clearInterval(pulseId);
         };
@@ -602,6 +605,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
     //  - setPositionState/playbackState도 등록하지 않는다(가짜 재생 표시 방지).
     // ─────────────────────────────────────────────────────────────
     const mediaTitle = activeFile?.file?.name || 'Media Analyzer';
+    // 재생 주소가 바뀌거나(다른 대본으로 넘어감) 재생이 다시 시작되면 다시 적는다 — 소리 파일을 바꾼 뒤 잠금 화면의 제목이 비지 않게
     useEffect(() => {
         if (!('mediaSession' in navigator)) return;
         try {
@@ -610,8 +614,10 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
                 artist: 'AI Shadowing Helper',
             });
         } catch { /* MediaMetadata 미지원 시 무시 */ }
-    }, [mediaTitle]);
+    }, [mediaTitle, mediaUrl, isPlaying]);
 
+    // 다른 대본으로 넘어간 뒤 자리를 잡으면 바로 틀지(전체·즐겨찾기 반복, ⏮⏭·잠금 화면으로 넘어갈 때)
+    const playAfterSeekRef = useRef(false);
     // 예약된 seek을 비디오가 준비되는 대로 적용 (늦게 마운트되거나 모바일서 메타데이터가 늦어도 유실 없음)
     const applyPendingSeek = useCallback(() => {
         const v = videoRef.current;
@@ -624,6 +630,13 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
             lastPosRef.current = t;
             pendingSeekRef.current = null;
             READY_EVENTS.forEach(ev => v.removeEventListener(ev, doSeek));
+            if (playAfterSeekRef.current) {
+                playAfterSeekRef.current = false;
+                lastActionTimeRef.current = Date.now();
+                wantPlayAtRef.current = Date.now();
+                setIsPlaying(true);
+                safePlay(v, setIsPlaying, 'next script');
+            }
         };
         if (v.readyState >= 1) doSeek();             // 이미 준비됨 → 즉시
         else {
@@ -683,7 +696,9 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
 
     // [위치 복원] 저장된 문장으로 재생 커서·하이라이트를 맞춘다(정지 유지, 자동재생 안 함).
     // 스크롤은 App(대본 컨테이너)에서 담당. 데이터가 마운트된 뒤 호출되어야 함.
-    const restoreTo = useCallback((idx, seconds) => {
+    // play: 자리를 잡은 뒤 바로 튼다(다른 대본으로 넘어갈 때). 기본은 멈춘 채.
+    const restoreTo = useCallback((idx, seconds, { play = false } = {}) => {
+        playAfterSeekRef.current = !!play;
         setAnchor(idx);
         lastActionTimeRef.current = Date.now();
         activeIdxRef.current = idx;
@@ -702,6 +717,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         setAnchor(null);
         setCurrentTime(0);
         lastPosRef.current = 0; lastSyncAtRef.current = 0; wantPlayAtRef.current = 0; recoverRef.current = null;
+        playAfterSeekRef.current = false;
         // 재생 길이도 반드시 초기화. 안 하면 이전 파일(또는 링크가 죽기 전)의 길이가 그대로 남아
         // 재생 불가 상태인데도 "14:04" 같은 총 시간이 표시돼 정상처럼 보인다.
         setDuration(0);
@@ -732,8 +748,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         handleRateChange,
         seekTo,
         togglePlay,
-        toggleLoop,
-        setLoopActive,
+        armLoop,
         jumpToSentence,
         handlePrev,
         handleNext,
