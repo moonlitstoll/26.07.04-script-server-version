@@ -20,6 +20,8 @@ import { lineKey, locateLines, replaceLines, revertEdit, restoreSpeechEnds, sync
 import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
+import { askSuspects, applySuspectMarks, LISTEN_MODEL } from '../services/suspectCheck';
+import { listenFlags } from '../utils/transcriptDiff';
 
 // 저장 안내의 용량 글자. 예전 toFixed(0)은 1MB 미만이 "(0MB)"로 나와 고장처럼 읽혔다.
 const mbText = (bytes) => bytes < 1048576
@@ -522,7 +524,8 @@ export const useMediaAnalysis = ({
                                         ...prev,
                                         translation: res.translation,
                                         analysis: res.analysis,
-                                        transcriptSuspect: res.transcriptSuspect || '',
+                                        // 다시 나눈 답에 [전사의심]이 없다고 앞 답의 딱지를 지우지 않는다(같은 글자 — 2026-12-13)
+                                        transcriptSuspect: res.transcriptSuspect || prev.transcriptSuspect || '',
                                         av: ANALYSIS_VERSION,
                                         isAnalyzed: true
                                     };
@@ -575,7 +578,8 @@ export const useMediaAnalysis = ({
                                         ...prev,
                                         translation: res.translation,
                                         analysis: res.analysis,
-                                        transcriptSuspect: res.transcriptSuspect || '',
+                                        // 다시 나눈 답에 [전사의심]이 없다고 앞 답의 딱지를 지우지 않는다(같은 글자 — 2026-12-13)
+                                        transcriptSuspect: res.transcriptSuspect || prev.transcriptSuspect || '',
                                         av: ANALYSIS_VERSION,
                                         isAnalyzed: true
                                     };
@@ -684,6 +688,60 @@ export const useMediaAnalysis = ({
         console.log(`[Stage 2] Finished. Analyzed: ${totalSuccessCount}/${pendingIndices.length}`);
         // data = 이 실행이 마지막으로 화면·캐시에 쓴 대본. keptOld = 실패했지만 옛 분석으로 되돌린 문장(failedIndices에도 들어 있다)
         return { total: pendingIndices.length, success: totalSuccessCount, failedIndices, keptOld, aborted: signal.aborted, data: published };
+    };
+
+    // [딱지 늘리기 — 2026-12-13, services/suspectCheck.js] 받아쓰기가 끝나면 번역과 함께 뒤에서 두 가지를 돈다.
+    // ①따로 묻기(3.8 Flash, 글자만) ②두 번 듣기(3.1 Flash Lite로 소리를 한 번 더 받아써 두 단어 이상 다른 문장).
+    // 결과는 문장의 suspectMark로 '지금 대본'에 넣는다(그사이 지우거나 고친 문장은 건너뜀). 실패해도 대본은 그대로다 — 딱지만 덜 붙는다.
+    // 두 번 듣기는 1단계가 3.1 Flash Lite일 때만 한다: 시험한 짝이 이것뿐이고, 다른 모델끼리 견주면 말투 차이로 딱지가 더 붙는다.
+    // 4 Hydrogen이면 값도 네 배쯤이라 '11분 약 131원' 안에 들지 않는다.
+    const suspectCtrlRef = useRef(new Map()); // `이름_크기` → 도는 검사의 중단 스위치(같은 파일을 새로 받아쓰거나 대본을 지우면 멈춘다)
+    const runSuspectCheck = async (fileId, sourceFile, fileForAnalysis, lines, duration) => {
+        if (!apiKey || isOffline() || !Array.isArray(lines) || lines.length === 0) return;
+        const fileKey = `${sourceFile.name}_${sourceFile.size}`;
+        suspectCtrlRef.current.get(fileKey)?.abort();
+        const ctrl = new AbortController();
+        suspectCtrlRef.current.set(fileKey, ctrl);
+        const { signal } = ctrl;
+        const texts = lines.map(d => d.text || '');
+        const land = (found, label) => {
+            if (signal.aborted) return;
+            console.log(`[딱지] ${label}: ${found.length}문장`);
+            if (found.length === 0) return;
+            const entry = liveEntry(fileId) || (filesRef?.current || []).find(p => p.file && `${p.file.name}_${p.file.size}` === fileKey) || null;
+            if (entry) {
+                if (!Array.isArray(entry.data) || entry.isAnalyzing) return; // 같은 파일을 새로 받아쓰는 중 — 옛 대본의 결과다
+                const next = applySuspectMarks(entry.data, lines, found);
+                if (next === entry.data) return;
+                commitData(entry.id, next);
+                persistCache(sourceFile, next, saveStatusOf(next));
+                return;
+            }
+            // 대본이 닫혀 있으면(홈으로 나감) 저장본에 넣는다
+            const base = unsavedRef.current.get(fileKey)?.data || parseCacheEntry(`gemini_analysis_${fileKey}`)?.rawData;
+            if (!Array.isArray(base)) return;
+            const next = applySuspectMarks(base, lines, found);
+            if (next !== base) persistCache(sourceFile, next, saveStatusOf(next));
+        };
+        const ask = (async () => {
+            const r = await askSuspects(texts, apiKey, { signal });
+            land([...r.flags].map(([at, words]) => ({ at, words, by: 'ask' })),
+                `따로 묻기(요청 ${r.usage.requests}개, 토큰 입력 ${r.usage.in}·출력 ${r.usage.out}, 실패 묶음 ${r.failed})`);
+        })();
+        const listen = stage1Model !== LISTEN_MODEL ? Promise.resolve() : (async () => {
+            const second = await extractTranscript(fileForAnalysis, apiKey, LISTEN_MODEL, {
+                totalDuration: duration, temperature, topP, signal,
+                antiRecitation, markerChar, markerInterval, chunkEnabled: false, realignEnabled,
+            });
+            const again = sanitizeData(second || [], duration).map(d => d.text || '');
+            if (again.length === 0) return;
+            land(listenFlags(texts, again).map(at => ({ at, words: [], by: 'listen' })), `두 번 듣기(${again.length}문장과 견줌)`);
+        })();
+        const settled = await Promise.allSettled([ask, listen]);
+        for (const r of settled) {
+            if (r.status === 'rejected' && r.reason?.name !== 'AbortError') console.warn('[딱지] 검사 실패(대본은 그대로):', r.reason?.message || r.reason);
+        }
+        if (suspectCtrlRef.current.get(fileKey) === ctrl) suspectCtrlRef.current.delete(fileKey);
     };
 
     /**
@@ -828,6 +886,8 @@ export const useMediaAnalysis = ({
         // 자동 감지는 이제 runStage2 래퍼가 분석이 끝날 때 건다(autoSpeechEnds). 예전엔 여기 한 곳에서만 걸어서,
         // 이 분석이 다시 시도·홈 → 다시 열기·편집으로 끊기면 아무 표시 없이 영영 안 찾았다.
         const stage2Promise = runStage2(fileId, sourceFile, data, apiKey, stage2Model);
+        // 딱지 늘리기 검사(번역과 함께 뒤에서). 실패·중단은 안에서 삼킨다
+        const checkPromise = runSuspectCheck(fileId, sourceFile, fileForAnalysis, data, duration).catch(() => {});
 
         if (saveMedia) {
             try {
@@ -863,7 +923,7 @@ export const useMediaAnalysis = ({
         }
 
         // 순차 큐: 다음 파일로 넘어가기 전에 이 파일의 Stage2까지 완료 대기 (공유 abort ref 충돌 방지)
-        if (awaitStage2) { try { await stage2Promise; } catch { /* 개별 실패는 runStage2가 처리 */ } }
+        if (awaitStage2) { try { await stage2Promise; } catch { /* 개별 실패는 runStage2가 처리 */ } await checkPromise; }
     };
 
     // 순차 분석 큐: 여러 파일을 동시에 올려도 하나씩 '끝까지'(Stage1+Stage2) 처리한다.
@@ -2120,6 +2180,9 @@ export const useMediaAnalysis = ({
     const forgetTranscript = (fileKey) => {
         // '저장 안 됨' 기록 — 안 지우면 공간이 생겼을 때 지운 대본을 다시 저장해 되살린다.
         markSaved(fileKey, true);
+        // 도는 딱지 검사도 멈춘다 — 안 멈추면 끝날 때 지운 대본의 저장본을 다시 만든다
+        suspectCtrlRef.current.get(fileKey)?.abort();
+        suspectCtrlRef.current.delete(fileKey);
         // '대사 끝을 이미 찾아 본 파일' 기억 — 안 지우면 같은 파일을 다시 올려 새로 받아써도 대사 끝을 저절로 찾지 않는다
         // (휴대폰 점검 2026-12-12). 옛 대본의 감지값도 같이 지운다: 새 대본의 같은 시각 문장에 붙으면 '이미 찾은 대본'으로 보인다.
         autoSpeechTriedRef.current.delete(fileKey);

@@ -180,6 +180,10 @@ export const sanitizeData = (data, duration = 0) => {
                 analysis: stripSameParen(item.a || item.analysis || ""),
                 // 전사의심(규칙15) 플래그: 여기서 통과시키지 않으면 캐시 재로드 때 배지가 유실된다
                 transcriptSuspect: item.transcriptSuspect || "",
+                // 딱지 늘리기 검사 결과(services/suspectCheck.js) — 여기서 안 통과시키면 다시 열 때 딱지가 사라진다
+                ...(item.suspectMark && typeof item.suspectMark === 'object' && typeof item.suspectMark.t === 'string'
+                    ? { suspectMark: { t: item.suspectMark.t, w: Array.isArray(item.suspectMark.w) ? item.suspectMark.w.filter(x => typeof x === 'string') : [], by: Array.isArray(item.suspectMark.by) ? item.suspectMark.by.filter(x => typeof x === 'string') : [] } }
+                    : {}),
                 // 대사 끝 시각(감지 패스가 채움, 선택 필드) — 숫자일 때만 통과, 아니면 필드 자체를 만들지 않음
                 ...(typeof item.speechEnd === 'number' && Number.isFinite(item.speechEnd) ? { speechEnd: item.speechEnd } : {}),
                 // 감지를 시도했으나 모델이 끝을 판단 못 한 문장 표시 (재요청 반복 방지 — 없으면 필드 생략)

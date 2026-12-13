@@ -9,6 +9,7 @@ import { splitBreakdown, tidyGlosses } from '../utils/analysisParser';
 import { buildCloze, marksForLines } from '../utils/clozeUtils';
 import { focusedByKeyboard } from '../utils/inputModality';
 import { sentenceCopyText, copyToClipboard } from '../utils/copyText';
+import { hasSuspectBadge } from '../services/suspectCheck';
 
 // **굵게** 표시 → 초록 청크
 // 베트남어는 굵기를 낮게 둔다(문장 medium, 초록 청크 semibold — 2026-11-17). bold·extrabold에서는 획이 두꺼워
@@ -322,8 +323,9 @@ const TranscriptItem = memo(({
                             </button>
                         )}
                         {/* [B3] '다시 전사' 배지 — 분석 AI가 문맥상 잘못 받아쓴 것 같다고 신고한 문장. 탭하면 이 구간만 다시 전사.
-                            신고에 딸려 오는 추천 원문은 틀린 것이 실측돼 보여 주지 않는다(사용자 결정 2026-12-12) */}
-                        {!drillMode && item.transcriptSuspect && (
+                            신고에 딸려 오는 추천 원문은 틀린 것이 실측돼 보여 주지 않는다(사용자 결정 2026-12-12).
+                            2026-12-13부터 따로 묻기·두 번 듣기 검사가 붙인 딱지(suspectMark)도 같은 배지로 보인다 */}
+                        {!drillMode && hasSuspectBadge(item) && (
                             <button
                                 onClick={(e) => { e.stopPropagation(); onRetranscribe && onRetranscribe(idx); }}
                                 title="잘못 받아쓴 것 같은 문장 — 탭하면 이 구간만 다시 전사"
