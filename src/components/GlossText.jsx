@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
 import { splitGlossPairs } from '../utils/analysisParser';
+import { maskSuspectGlosses } from '../utils/suspectGloss';
 
 // 괄호 안 단어 풀이 "(Và: 그리고 + đây: 여기)" 표시 — 대본 카드와 가리기 학습이 같이 쓴다(2026-11-17).
 //  - 원어 단어만 하늘색: 풀이의 한글이 위쪽 한글 뜻과 같은 밝기라 어디가 풀이인지 안 갈렸다.
@@ -9,13 +10,18 @@ import { splitGlossPairs } from '../utils/analysisParser';
 // 글자색·크기·굵기는 감싸는 쪽이 정한다. renderText 는 글자 조각을 그리는 함수(대본 카드는 **굵게** 처리를 넘긴다).
 const WORD = 'text-sky-700 dark:text-sky-300';
 const MARK = 'text-slate-400 dark:text-slate-500';
+// 잘못 받아쓴 것 같은 단어(딱지 검사가 짚은 것): 물결 밑줄 + 뜻 자리에 빨간 "잘못 들었을 수 있어요" (utils/suspectGloss.js, 2026-12-13)
+const SUSPECT_WORD = `${WORD} underline decoration-wavy decoration-rose-500 dark:decoration-rose-400 decoration-[1.5px] underline-offset-4`;
+const SUSPECT_NOTE = 'text-rose-600 dark:text-rose-300 font-semibold';
 
-export default function GlossText({ text, keyPrefix = 'g', renderText = (t) => t }) {
-    return splitGlossPairs(text).map((u, i) => (
+export default function GlossText({ text, keyPrefix = 'g', renderText = (t) => t, suspectWords = null }) {
+    return maskSuspectGlosses(splitGlossPairs(text), suspectWords).map((u, i) => (
         <Fragment key={`${keyPrefix}-${i}`}>
             {u.parts.map((p, j) => {
                 const key = `${keyPrefix}-${i}-${j}`;
                 if (p.type === 'word') return <span key={key} className={WORD}>{p.text}</span>;
+                if (p.type === 'suspect-word') return <span key={key} className={SUSPECT_WORD}>{p.text}</span>;
+                if (p.type === 'suspect-note') return <span key={key} className={SUSPECT_NOTE}>{p.text}</span>;
                 if (p.type === 'mark') return <span key={key} className={MARK}>{p.text}</span>;
                 return <Fragment key={key}>{renderText(p.text, key)}</Fragment>;
             })}

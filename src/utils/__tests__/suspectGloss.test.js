@@ -1,0 +1,65 @@
+// 지어낸 뜻 가리기 (utils/suspectGloss.js, 2026-12-13 사용자 결정). 예문은 시험 보고서(report-2.md)의 실제 문장이다.
+// 지키는 것: 의심 단어의 괄호 속 뜻만 "잘못 들었을 수 있어요"로 바뀌고, 나머지 글자(괄호·더하기·다른 단어 뜻)는 한 글자도 안 바뀐다.
+// 번역 줄·초록 글자 옆 뜻은 그대로(소스 단정).
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+import { splitGlossPairs } from '../analysisParser';
+import { maskSuspectGlosses, isSuspectTerm, SUSPECT_NOTE } from '../suspectGloss';
+
+const join = (units) => units.map(u => u.parts.map(p => p.text).join('') + u.after).join('');
+const kinds = (units) => units.flatMap(u => u.parts.filter(p => p.type.startsWith('suspect')).map(p => `${p.type}:${p.text}`));
+
+describe('의심 단어의 풀이만 바꾼다', () => {
+    it('가운데 묶음: khanh의 "칭얼거리다"만 바뀐다', () => {
+        const g = '(Con bé: 저 아이 + đang: ~하는 중 + khanh: 칭얼거리다 + này: ~네)';
+        const out = maskSuspectGlosses(splitGlossPairs(g), ['khanh']);
+        expect(join(out)).toBe(`(Con bé: 저 아이 + đang: ~하는 중 + khanh: ${SUSPECT_NOTE} + này: ~네)`);
+        expect(kinds(out)).toEqual(['suspect-word:khanh', `suspect-note:${SUSPECT_NOTE}`]);
+    });
+    it('마지막 묶음: 닫는 괄호는 남는다. 두 단어짜리 의심 말도', () => {
+        const g = '(Ta: 나 + sẽ: ~할 것이다 + lằng nhằng: 귀찮게 굴다←얽히다)';
+        expect(join(maskSuspectGlosses(splitGlossPairs(g), ['lằng nhằng']))).toBe(`(Ta: 나 + sẽ: ~할 것이다 + lằng nhằng: ${SUSPECT_NOTE})`);
+    });
+    it('첫 묶음, 대소문자·문장부호가 달라도 같은 말', () => {
+        const g = '(Sơ vin: 깔끔하게 입다 + có phải: ~해야 하다 + lăn tăn: 걱정하다)';
+        expect(join(maskSuspectGlosses(splitGlossPairs(g), ['sơ vin,']))).toBe(`(Sơ vin: ${SUSPECT_NOTE} + có phải: ~해야 하다 + lăn tăn: 걱정하다)`);
+    });
+    it('쌍점 앞을 띄어 써도', () => {
+        const g = '(lữa : 불 + đây: 여기)';
+        expect(join(maskSuspectGlosses(splitGlossPairs(g), ['lữa']))).toBe(`(lữa : ${SUSPECT_NOTE} + đây: 여기)`);
+    });
+    it('의심 단어가 풀이에 없거나 가릴 단어가 없으면 그대로(같은 배열)', () => {
+        const u = splitGlossPairs('(Khổ: 힘들다 + quá: 너무)');
+        expect(maskSuspectGlosses(u, ['khanh'])).toBe(u);
+        expect(maskSuspectGlosses(u, [])).toBe(u);
+        expect(maskSuspectGlosses(u, null)).toBe(u);
+    });
+});
+
+describe('같은 말로 보는 기준(단어째)', () => {
+    it('한쪽이 다른 쪽 안에 단어째 들어 있으면 같다', () => {
+        expect(isSuspectTerm('khanh', ['đang khanh'])).toBe(true);
+        expect(isSuspectTerm('đang khanh', ['khanh'])).toBe(true);
+        expect(isSuspectTerm('như huyền', ['sông như huyền'])).toBe(true);
+    });
+    it('글자 일부만 겹치는 것은 다르다', () => {
+        expect(isSuspectTerm('khanh', ['khăn'])).toBe(false);
+        expect(isSuspectTerm('an', ['đan'])).toBe(false);
+        expect(isSuspectTerm('', ['a'])).toBe(false);
+    });
+});
+
+describe('화면 배선 (소스 단정)', () => {
+    const item = readFileSync(fileURLToPath(new URL('../../components/TranscriptItem.jsx', import.meta.url)), 'utf8');
+    const gloss = readFileSync(fileURLToPath(new URL('../../components/GlossText.jsx', import.meta.url)), 'utf8');
+    it('카드는 괄호 속 풀이(GlossText)에만 의심 단어를 넘긴다 — 번역 줄·초록 글자 옆 뜻은 그대로', () => {
+        expect(item).toMatch(/<GlossText text=\{breakdown\}[^>]*suspectWords=\{suspectWords\}/);
+        expect((item.match(/suspectWords=\{/g) || []).length).toBe(1); // 넘기는 곳은 괄호 속 풀이 하나뿐
+        expect(item).toMatch(/item\.translation\?\.replace/); // 번역 줄은 받은 글 그대로
+    });
+    it('GlossText가 가린 조각을 그린다', () => {
+        expect(gloss).toMatch(/maskSuspectGlosses\(splitGlossPairs\(text\), suspectWords\)/);
+        expect(gloss).toMatch(/'suspect-note'/);
+    });
+});

@@ -9,7 +9,7 @@ import { splitBreakdown, tidyGlosses } from '../utils/analysisParser';
 import { buildCloze, marksForLines } from '../utils/clozeUtils';
 import { focusedByKeyboard } from '../utils/inputModality';
 import { sentenceCopyText, copyToClipboard } from '../utils/copyText';
-import { hasSuspectBadge } from '../services/suspectCheck';
+import { hasSuspectBadge, suspectWordsOf } from '../services/suspectCheck';
 
 // **굵게** 표시 → 초록 청크
 // 베트남어는 굵기를 낮게 둔다(문장 medium, 초록 청크 semibold — 2026-11-17). bold·extrabold에서는 획이 두꺼워
@@ -96,6 +96,9 @@ const TranscriptItem = memo(({
             .split('\n').filter(l => l.trim()).map(l => splitBreakdown(tidyGlosses(l, { hideAddedNote: true, fixArrows: true })));
     }, [item.analysis]);
     const hasBreakdown = analysisLines.some(([, b]) => b);
+    // 딱지 검사가 짚은 의심 단어 — 괄호 속 풀이의 뜻을 "잘못 들었을 수 있어요"로 가린다(utils/suspectGloss.js).
+    // 번역 줄과 초록 글자 옆 뜻은 그대로(2026-12-13 사용자에게 보인 화면 그대로)
+    const suspectWords = useMemo(() => suspectWordsOf(item), [item]);
 
     // 가리기 문제. 문장 칸과 해설 칸이 같은 문제를 봐야 가려졌던 단어를 해설에서 짚을 수 있다.
     const drill = useMemo(
@@ -227,7 +230,7 @@ const TranscriptItem = memo(({
                         <p key={li} className="font-medium">
                             {renderChunkLine(main, `m${li}`, hiddenMarks[li])}
                             {breakdown && breakdownOpen && (
-                                <span className="text-slate-600 dark:text-slate-300 font-normal"><GlossText text={breakdown} keyPrefix={`b${li}`} renderText={renderBold} /></span>
+                                <span className="text-slate-600 dark:text-slate-300 font-normal"><GlossText text={breakdown} keyPrefix={`b${li}`} renderText={renderBold} suspectWords={suspectWords} /></span>
                             )}
                             {tail}
                             {/* 화살표는 마지막 줄 오른쪽 끝에 띄운다 — 따로 한 줄을 차지하면 카드마다 빈 행이 생긴다 */}
