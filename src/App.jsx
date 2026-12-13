@@ -75,7 +75,7 @@ import NoActiveFile from './components/NoActiveFile';
 import ShortcutsHelp from './components/ShortcutsHelp';
 import TrashModal from './components/TrashModal';
 import { LoopPopover, DrillPopover } from './components/ToolbarPopovers';
-import { RetranscribeDialog, SplitDialog, SpeechEndDialog } from './components/SentenceEditDialogs';
+import { RetranscribeDialog, SplitDialog, SpeechEndDialog, RetranscribeChoiceDialog } from './components/SentenceEditDialogs';
 import { getPassphrase, setPassphrase as persistPassphrase, CLOUD_ENABLED } from './services/cloudSync';
 import { getLastPos, setLastPos } from './utils/viewPosition';
 import { mediaStore } from './utils/MediaStore';
@@ -418,6 +418,9 @@ const App = () => {
 
   // 감지 완료 안내의 [그 문장 보기] — 훅보다 아래에서 정의되는 선택 상태를 쓰므로 ref로 넘긴다
   const revealSentenceRef = useRef(null);
+  // 문장 다시 전사 뒤 '어느 글로 할까요?' 창(2026-12-13). 훅이 고른 결과를 기다린다 — 닫으면 전부 지금 글.
+  const [retxChoice, setRetxChoice] = useState(null); // { fileId, items, resolve }
+  const chooseRetranscribe = useCallback((payload) => new Promise(resolve => setRetxChoice({ ...payload, resolve })), []);
   const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
     setFiles, setActiveFileId, setIsSwitchingFile, resetPlayerState,
     refreshCacheKeys: () => refreshCacheKeysRef.current && refreshCacheKeysRef.current(),
@@ -425,6 +428,7 @@ const App = () => {
     showToast,
     onTrashChange: () => setTrashNonce(n => n + 1),
     onRevealSentence: (fileId, idx, item) => revealSentenceRef.current && revealSentenceRef.current(fileId, idx, item),
+    chooseRetranscribe,
   });
 
   // 받아쓰기(다시 전사 포함)·번역이 도는 동안만 화면을 켜 둔다. 끝·실패·중단·인터넷 끊겨 멈춤이면 셋 다 꺼져 풀린다.
@@ -462,7 +466,8 @@ const App = () => {
   const handleRetranscribeOne = useCallback((i) => {
     const opened = activeFileRef.current?.data;
     showConfirm({
-      message: '이 문장 구간의 오디오만 다시 전사할까요? (구간 오디오 전송 비용이 발생하고, 해당 구간이 새로 받아쓴 결과로 교체된 뒤 자동 재분석됩니다)',
+      // 바로 바꾸지 않고 다 들은 뒤 지금 글과 새 글을 보여 주고 고르게 한다(2026-12-13 사용자 결정)
+      message: '이 문장만 다시 들을까요? 다 들으면 전과 후를 보여 드려요.',
       confirmText: '다시 전사',
       danger: false,
       onConfirm: () => { const now = resolveNow(activeFileId, opened, [i]); if (now.length) retranscribeRef.current(activeFileId, now); },
@@ -1548,6 +1553,15 @@ const App = () => {
           onSentenceMode={() => { retranscribeSentences(editDialog.fileId, [...editDialog.idxs]); setEditDialog(null); exitSelectMode(); }}
           onRangeMode={(start, end) => { retranscribeRange(editDialog.fileId, start, end); setEditDialog(null); exitSelectMode(); }}
           onClose={() => setEditDialog(null)}
+        />
+      )}
+      {retxChoice && (
+        <RetranscribeChoiceDialog
+          items={retxChoice.items}
+          mediaUrl={activeFile?.id === retxChoice.fileId ? mediaUrl : null}
+          playbackRate={playbackRate}
+          onPausePlayer={pauseMainPlayer}
+          onDone={(picks) => { retxChoice.resolve(picks); setRetxChoice(null); }}
         />
       )}
       {editDialog?.kind === 'split' && activeFile?.id === editDialog.fileId && activeFile.data[editDialog.idx] && (

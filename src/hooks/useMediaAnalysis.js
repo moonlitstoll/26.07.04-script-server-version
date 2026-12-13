@@ -22,6 +22,7 @@ import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../util
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
 import { askSuspects, applySuspectMarks, LISTEN_MODEL } from '../services/suspectCheck';
 import { listenFlags } from '../utils/transcriptDiff';
+import { choiceItems, pickedBlocks } from '../utils/retranscribeChoice';
 
 // 저장 안내의 용량 글자. 예전 toFixed(0)은 1MB 미만이 "(0MB)"로 나와 고장처럼 읽혔다.
 const mbText = (bytes) => bytes < 1048576
@@ -63,7 +64,9 @@ export const useMediaAnalysis = ({
     filesRef,        // 최신 files 사본(App 소유). setFiles 업데이터 실행 타이밍에 의존하지 않기 위함
     showToast,
     onTrashChange,
-    onRevealSentence // (fileId, idx) — 감지 완료 안내의 [그 문장 보기]: 그 문장으로 이동 + 선택
+    onRevealSentence, // (fileId, idx) — 감지 완료 안내의 [그 문장 보기]: 그 문장으로 이동 + 선택
+    // (항목들) → Promise<{ [묶음번호]: 'new'|'old' }> — 문장 다시 전사 뒤 옛 글·새 글 고르기 창(App). 닫으면 전부 옛 글.
+    chooseRetranscribe = null,
 }) => {
     const [isDragging, setIsDragging] = useState(false);
     // 백그라운드 Stage 2(재분석 등) 진행 표시: null 또는 { fileId, done, total }.
@@ -1237,7 +1240,7 @@ export const useMediaAnalysis = ({
                 try { duration = await getMediaDuration(fileForAnalysis); } catch (e) { console.warn('duration 계산 실패:', e); }
 
                 await work({
-                    targetFile, targetUrl, currentData, fileForAnalysis, duration, signal, prep, fail,
+                    targetFile, targetUrl, currentData, fileForAnalysis, duration, signal, prep, fail, clearFlag,
                     live: () => liveEntry(fileId)?.data || currentData, // 대본이 닫혔으면 시작 때 사본(예전과 같은 동작)
                     land: landWith(duration),
                 });
@@ -1275,7 +1278,7 @@ export const useMediaAnalysis = ({
             return sortedIdx.length ? { sortedIdx } : null;
         },
         isTarget: (d, i, { sortedIdx }) => sortedIdx.includes(i),
-    }, async ({ targetFile, targetUrl, currentData, fileForAnalysis, duration, signal, fail, live, land, prep: { sortedIdx } }) => {
+    }, async ({ targetFile, targetUrl, currentData, fileForAnalysis, duration, signal, fail, clearFlag, live, land, prep: { sortedIdx } }) => {
         // 선택 문장을 '블록'(동일 시각으로 뭉친 연속 구간) 단위로 정규화.
         // 블록 시각 공유로 여러 문장이 같은 seconds를 가지면, 한 개만 교체 시 형제 문장이
         // 남아 중복이 생기므로 그 블록 전체를 통째로 교체한다. (보통은 lo===hi인 단일 문장)
@@ -1332,7 +1335,7 @@ export const useMediaAnalysis = ({
         blocks.forEach((b, k) => {
             const fresh = perWindow[k]?.sentences;
             if (fresh && fresh.length > 0) {
-                mergeBlocks.push({ old: currentData.slice(b.lo, b.hi + 1), fresh }); // 새 문장은 isAnalyzed:false 상태
+                mergeBlocks.push({ old: currentData.slice(b.lo, b.hi + 1), fresh, start: b.start, end: b.end }); // 새 문장은 isAnalyzed:false 상태
             } else {
                 failedCount++; // 실패 → 원본 유지
                 if (!firstError && perWindow[k]?.error) firstError = perWindow[k].error;
@@ -1346,8 +1349,31 @@ export const useMediaAnalysis = ({
             });
             return;
         }
+        // [옛 글·새 글 고르기 — 2026-12-13 사용자 결정] 바로 바꾸지 않고 둘을 나란히 보여 준다. 처음엔 옛 글이 골라져 있고
+        // 그냥 닫으면 옛 글이 남는다(utils/retranscribeChoice.js). 시험에서 다시 전사 20문장 중 9문장이 더 틀려졌다.
+        // 고르는 동안 '다시 전사 중' 표시는 걷는다(창이 카드를 가린 채 남지 않게). 글자가 사실상 같은 묶음은 묻지 않고 옛 글을 둔다.
+        let chosen = mergeBlocks;
+        let keptOld = 0;
+        if (chooseRetranscribe) {
+            const items = choiceItems(mergeBlocks, duration);
+            clearFlag();
+            let picks = {};
+            if (items.length > 0) {
+                try { picks = (await chooseRetranscribe({ fileId, items })) || {}; } catch { picks = {}; }
+            }
+            chosen = pickedBlocks(mergeBlocks, picks);
+            keptOld = mergeBlocks.length - chosen.length;
+            if (chosen.length === 0) {
+                fail(); // 표시 정리 + 멈췄던 분석 이어 가기
+                if (showToast) showToast({
+                    message: items.length === 0 ? '다시 들어도 같은 글이에요. 지금 글을 그대로 뒀어요.' : '지금 글을 그대로 뒀어요.',
+                    type: 'success',
+                });
+                return;
+            }
+        }
         const before = live();
-        const { data: newData, placed, skipped } = replaceLines(before, mergeBlocks);
+        const { data: newData, placed, skipped } = replaceLines(before, chosen);
         if (placed.length === 0) {
             // 전사하는 사이 사용자가 그 문장을 지우거나 잘랐다 — 손본 쪽을 남긴다
             fail();
@@ -1359,13 +1385,16 @@ export const useMediaAnalysis = ({
         persistCache(targetFile, cleanData, saveStatusOf(cleanData));
         if (refreshCacheKeys) refreshCacheKeys();
 
-        const replacedCount = mergeBlocks.length - skipped;
+        const replacedCount = chosen.length - skipped;
         const notes = [
+            keptOld ? `${keptOld}개는 지금 글 유지` : '',
             failedCount ? `${failedCount}개는 실패로 원본 유지` : '',
             skipped ? `${skipped}개는 그사이 직접 고쳐서 건너뜀` : '',
         ].filter(Boolean).join(', ');
         if (showToast) showToast({
-            message: `${replacedCount}개 구간 다시 전사 완료${notes ? `, ${notes}` : ''}. 분석 진행 중...`,
+            message: chooseRetranscribe && mergeBlocks.length === 1 && !skipped
+                ? '새 글로 바꿨어요. 번역 만드는 중...'
+                : `${replacedCount}개 구간 새 글로 바꿈${notes ? `, ${notes}` : ''}. 분석 진행 중...`,
             type: 'success'
         });
         queueFreshSpeechEnds(fileId, targetFile, before, cleanData, placed, duration);

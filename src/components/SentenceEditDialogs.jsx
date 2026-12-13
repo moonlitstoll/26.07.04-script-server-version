@@ -138,7 +138,7 @@ export function RetranscribeDialog({ data, selectedIdxs, duration, mediaUrl, pla
             <SentencePreview items={idxs.map(i => data[i]).filter(Boolean)} />
             <ModeOption checked={mode === 'sentence'} onClick={() => setMode('sentence')}
                 title="AI에게 맡기기"
-                desc={`선택한 ${idxs.length}개 문장을 AI가 하나씩 다시 듣고 받아씁니다. 나머지 문장·타임라인은 그대로.`} />
+                desc={`선택한 ${idxs.length}개 문장을 AI가 하나씩 다시 듣고 받아씁니다. 다 들으면 지금 글과 새 글을 보여 드려요(고른 쪽만 남음). 나머지 문장·타임라인은 그대로.`} />
             <ModeOption checked={mode === 'range'} onClick={() => setMode('range')}
                 title="구간 직접 정하기"
                 desc="시작과 끝을 직접 맞추면, 그 안의 문장을 AI가 통째로 새로 받아씁니다. 문장 경계가 틀렸거나 문장이 빠진 곳에." />
@@ -318,6 +318,66 @@ export function SplitDialog({ data, idx, duration, mediaUrl, playbackRate, onPau
             {mode && mode !== 'keepBoth' && (
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">지운 부분은 휴지통에 보관돼요. 남은 문장은 자동으로 다시 분석합니다.</p>
             )}
+        </Shell>
+    );
+}
+
+// 옛 글·새 글 한 쪽. 노란 글자 = 맞은편에 없는 단어(utils/retranscribeChoice#wordDiff)
+const ChoiceOption = ({ checked, onPick, label, stamp, words, sub }) => (
+    <button type="button" role="radio" aria-checked={checked} onClick={onPick}
+        className={`w-full text-left rounded-xl border px-3 py-2 transition-colors ${checked ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 ring-1 ring-indigo-300 dark:ring-indigo-600' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700'}`}>
+        <div className="flex items-center gap-2">
+            <span className={`w-4 h-4 rounded-full border-2 shrink-0 ${checked ? 'border-indigo-600 bg-indigo-600 shadow-[inset_0_0_0_2px_white]' : 'border-slate-300 dark:border-slate-600'}`} />
+            <span className="font-bold text-sm text-slate-800 dark:text-slate-200">{label}</span>
+            <span className="ml-auto font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">{formatStamp(stamp)}</span>
+        </div>
+        <p className="mt-1 ml-6 text-[17px] leading-snug font-medium text-slate-900 dark:text-slate-100">
+            {words.map((w, i) => (
+                <span key={i}>{i > 0 ? ' ' : ''}{w.diff
+                    ? <mark className="rounded px-0.5 bg-amber-200 text-slate-900 dark:bg-amber-400/30 dark:text-amber-100">{w.text}</mark>
+                    : w.text}</span>
+            ))}
+        </p>
+        {sub && <p className="mt-0.5 ml-6 text-xs text-slate-500 dark:text-slate-400 leading-snug">{sub}</p>}
+    </button>
+);
+
+/**
+ * 다시 전사한 뒤 '어느 글로 할까요?' (2026-12-13 사용자 결정). 시험에서 다시 전사가 20문장 중 9문장을 더 틀리게 만들어,
+ * 바로 바꾸지 않고 옛 글과 새 글을 나란히 보여 준다. 처음엔 지금 글이 골라져 있고, 그냥 닫으면(바깥·Esc) 지금 글이 남는다.
+ * items = utils/retranscribeChoice#choiceItems. onDone(picks) — picks = { [묶음번호]: 'new'|'old' }
+ */
+export function RetranscribeChoiceDialog({ items, mediaUrl, playbackRate, onPausePlayer, onDone }) {
+    const [picks, setPicks] = useState(() => Object.fromEntries(items.map(it => [it.block, 'old'])));
+    const preview = usePreviewPlayer(mediaUrl, { onStart: onPausePlayer, rate: playbackRate });
+    const finish = (p) => { preview.stop(); onDone(p); };
+    const keepAll = () => finish({});
+    const anyNew = Object.values(picks).some(v => v === 'new');
+    const label = items.length === 1
+        ? (anyNew ? '새 글로 바꾸기' : '지금 글 그대로 두기')
+        : (anyNew ? '고른 대로 하기' : '지금 글 그대로 두기');
+    return (
+        <Shell
+            title={<span className="flex flex-col">어느 글로 할까요?<small className="text-xs font-medium text-slate-500 dark:text-slate-400">노란 글자가 서로 다른 곳이에요</small></span>}
+            icon={<AudioLines size={18} className="text-indigo-600 dark:text-indigo-400 shrink-0" />}
+            onClose={keepAll}
+            footer={
+                <button type="button" onClick={() => finish(picks)}
+                    className="flex-1 py-2.5 text-white font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-black/40">
+                    {label}
+                </button>
+            }
+        >
+            {items.map((it, n) => (
+                <div key={it.block} role="radiogroup" aria-label={`${n + 1}번째 문장 고르기`} className="space-y-1.5">
+                    {items.length > 1 && <p className="text-xs font-bold text-slate-500 dark:text-slate-400">{n + 1} / {items.length}</p>}
+                    <ChoiceOption checked={picks[it.block] !== 'new'} onPick={() => setPicks(p => ({ ...p, [it.block]: 'old' }))}
+                        label="지금 글" stamp={it.oldStart} words={it.diff.old} sub={it.oldTranslation} />
+                    <ChoiceOption checked={picks[it.block] === 'new'} onPick={() => setPicks(p => ({ ...p, [it.block]: 'new' }))}
+                        label="새로 들은 글" stamp={it.newStart} words={it.diff.new} sub="번역은 이 글로 바꾸면 새로 만들어요" />
+                    <PreviewButton preview={preview} name={`b${it.block}`} label="이 부분 듣기" start={it.start} end={it.end} />
+                </div>
+            ))}
         </Shell>
     );
 }
