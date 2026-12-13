@@ -483,7 +483,7 @@ const App = () => {
     if (!target) return false;
     scriptSwitchRef.current = true;
     autoPlayOpenRef.current = target;
-    Promise.resolve(loadCacheRef.current(`gemini_analysis_${target}`, { keepRecent: true }))
+    Promise.resolve(loadCacheRef.current(`gemini_analysis_${target}`, { keepRecent: true, seamless: true }))
       .finally(() => { scriptSwitchRef.current = false; });
     return true;
   }, [scriptListNow]);

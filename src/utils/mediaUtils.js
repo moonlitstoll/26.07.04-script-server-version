@@ -131,6 +131,19 @@ export const graftSpeechEnds = (snapshot, memory) => {
 };
 
 /**
+ * sanitizeData의 결과가 영상 길이에 따라 달라질 수 있는가.
+ * 길이는 '모든 시각이 영상 길이를 넘으면 HH:MM:SS를 다시 읽는' 보정에만 쓰이고, 그 보정은 시각 글자가
+ * 세 칸(콜론 두 개)인 문장만 바꾼다 → 그런 문장이 하나도 없으면 길이를 몰라도 결과가 똑같다.
+ * 화면이 꺼진 채 다음 대본으로 넘어갈 때(useMediaCache.loadCache의 seamless) 길이 재기를 건너뛰는 근거다 —
+ * 숨은 페이지에서 길이 재기는 타이머(1.5초)와 파일 통째 디코딩을 기다려야 해서, 그사이 소리가 끊기면 크롬이 페이지를 얼린다.
+ * sanitized: sanitizeData(data, 0)의 결과.
+ */
+export const durationMatters = (sanitized) => Array.isArray(sanitized) && sanitized.some(item => {
+    const ts = String(item?.timestamp || '');
+    return ts.replace(/[^\d:.]/g, '').split(':').length === 3;
+});
+
+/**
  * Helper: Sanitize & Sort Data
  * duration: 영상 총 길이(초). 0이면 보정 스킵.
  */

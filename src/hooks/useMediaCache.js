@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { mediaStore } from '../utils/MediaStore';
-import { getMediaDuration, sanitizeData, graftSpeechEnds } from '../utils/mediaUtils';
+import { getMediaDuration, sanitizeData, graftSpeechEnds, durationMatters } from '../utils/mediaUtils';
 import { parseCacheEntry } from '../utils/cacheUtils';
 import { clearTrash, clearTrashById } from '../utils/trashUtils';
 import { settlePrev } from '../utils/liveMerge';
@@ -296,11 +296,15 @@ export const useMediaCache = ({
 
     // keepRecent: 반복(전체·즐겨찾기)이나 ⏮⏭으로 다음·앞 대본을 열 때는 목록 순서를 바꾸지 않는다.
     // 바꾸면 듣고 난 대본들이 거꾸로 쌓여 다음에 목록에서 고를 때 '바로 아래'가 앞 대본이 된다(utils/repeatMode).
-    const loadCache = async (key, { keepRecent = false } = {}) => {
+    // seamless: 다른 대본으로 넘어가며 바로 틀 때(전체·즐겨찾기 반복의 대본 끝, ⏮⏭·잠금 화면, 길게 누르기).
+    //   지금 소리를 멈추지 않은 채 새 소리 파일로 바꾼다. 예전엔 먼저 소리를 멈췄는데, 화면이 꺼져 있으면 크롬이
+    //   '소리 안 나는 숨은 페이지'를 바로 얼려 아래 길이 재기(타이머)가 돌지 않았다 → 대본 끝에서 멈추고 잠금 화면
+    //   ▶·⏭도 안 먹다가 화면을 켜야 넘어갔다(휴대폰 2026-12-13). 같은 까닭으로 결과가 안 바뀔 때는 길이 재기도 건너뛴다.
+    const loadCache = async (key, { keepRecent = false, seamless = false } = {}) => {
         // 목록 정렬: 마지막으로 연 영상이 맨 위. 탭한 순간에 적는다 — 미디어 불러오기를 기다린 뒤에 적으면
         // 그사이 목록으로 돌아왔을 때 순서가 안 바뀐다.
         if (!keepRecent) touchRecent(key.replace(CACHE_PREFIX, ''));
-        if (resetPlayerState) resetPlayerState();
+        if (resetPlayerState) resetPlayerState(seamless ? { keepSound: true } : undefined);
         if (setIsSwitchingFile) setIsSwitchingFile(true);
 
         const cacheEntry = parseCacheEntry(key);
@@ -363,7 +367,10 @@ export const useMediaCache = ({
             }
 
             let cacheDuration = 0;
-            if (fileForDuration) {
+            // 넘어가며 바로 틀 때: 길이에 따라 대본이 달라지지 않으면(거의 언제나) 길이를 재지 않는다(utils/mediaUtils.durationMatters).
+            // 재생기의 길이 표시는 소리 요소가 불러온 뒤 스스로 채운다.
+            const skipDuration = seamless && !durationMatters(sanitizeData(rawData, 0));
+            if (fileForDuration && !skipDuration) {
                 try { cacheDuration = await getMediaDuration(fileForDuration); } catch (e) { console.warn("Failed to get media duration:", e); }
             }
             // 캐시 스냅샷에 없고 화면에만 있던 감지 결과(speechEnd)를 여기서 미리 이식한다.

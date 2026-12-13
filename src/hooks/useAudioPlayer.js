@@ -642,6 +642,18 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         else {
             // 준비되는 즉시 seek (모바일 대응: 여러 이벤트 중 먼저 오는 것에 반응)
             READY_EVENTS.forEach(ev => v.addEventListener(ev, doSeek));
+            // 화면이 꺼져(페이지 숨김) 다른 대본으로 넘어갈 때: 준비를 기다리지 않고 지금 재생을 요청한다.
+            // 크롬은 숨은 페이지의 새 소리 파일 불러오기를 재생 요청이 올 때까지 미룰 수 있고, 소리가 끊긴 채 기다리면
+            // 페이지가 얼어 준비 이벤트가 영영 안 온다. 자리는 먼저 적어 두면(불러오기 전 currentTime) 그 자리에서 시작하고,
+            // 준비되면 위 doSeek가 같은 자리를 한 번 더 맞춘다(재생은 다시 하지 않는다).
+            if (playAfterSeekRef.current && typeof document !== 'undefined' && document.hidden) {
+                playAfterSeekRef.current = false;
+                try { v.currentTime = pendingSeekRef.current; } catch { /* noop */ }
+                lastActionTimeRef.current = Date.now();
+                wantPlayAtRef.current = Date.now();
+                // 버튼 모양(isPlaying)은 소리가 실제로 나면 'playing' 이벤트가 맞춘다(싱크 엔진의 handlePlay)
+                safePlay(v, setIsPlaying, 'next script (hidden)');
+            }
         }
     }, []);
 
@@ -709,7 +721,10 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         applyPendingSeek();
     }, [bufferTime, applyPendingSeek, setAnchor]);
 
-    const resetPlayerState = useCallback(() => {
+    // keepSound: 다른 대본으로 넘어가며 바로 틀 때(useMediaCache.loadCache의 seamless) — 지금 소리를 멈추지 않는다.
+    //   화면이 꺼져 있으면 소리가 끊긴 순간 크롬이 페이지를 얼려 다음 대본을 열지 못했다(2026-12-13 휴대폰).
+    //   새 소리 파일로 바뀌면 브라우저가 옛 소리를 알아서 끝낸다. 그 밖의 값(문장·묶음 기준·길이)은 똑같이 비운다.
+    const resetPlayerState = useCallback(({ keepSound = false } = {}) => {
         setActiveSentenceIdx(-1);
         activeIdxRef.current = -1; // CRITICAL: Reset the ref so the engine detects the first update
         // 파일이 바뀌면 이전 파일의 반복 기준 인덱스를 버린다. 안 지우면 새 파일에서
@@ -721,6 +736,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         // 재생 길이도 반드시 초기화. 안 하면 이전 파일(또는 링크가 죽기 전)의 길이가 그대로 남아
         // 재생 불가 상태인데도 "14:04" 같은 총 시간이 표시돼 정상처럼 보인다.
         setDuration(0);
+        if (keepSound) return;
         setIsPlaying(false);
         // isGlobalLoopActive stays as is (Global Setting)
         if (videoRef.current) {

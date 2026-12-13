@@ -25,7 +25,7 @@ describe('App 배선', () => {
         expect(app).toMatch(/const holdNext = useCallback\(\(fromArg\) => \{\s*if \(repeatModeRef\.current === 'group'\) \{ goNextGroup\(fromArg\); return; \}/);
     });
     it('다른 대본으로 넘어갈 때는 목록 순서(최근 연 순서)를 바꾸지 않고, 자리를 잡은 뒤 바로 튼다', () => {
-        expect(app).toContain("loadCacheRef.current(`gemini_analysis_${target}`, { keepRecent: true })");
+        expect(app).toContain("loadCacheRef.current(`gemini_analysis_${target}`, { keepRecent: true, seamless: true })");
         expect(app).toContain('restoreTo(at, activeFile.data[at].seconds, { play });');
     });
     it('목록에서 고를 때 그 순간의 목록 순서를 잡아 둔다', () => {
