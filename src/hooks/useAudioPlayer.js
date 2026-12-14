@@ -3,6 +3,7 @@ import { makeRemap } from '../utils/lineAnchors';
 import { pickRecover } from '../utils/mediaRecover';
 import { slidingGroupBounds, clampLoopGroupSize, stepWithinGroup, isInsideLoopGroup, pinStillPlaying } from '../utils/loopGroups';
 import { clampRate } from '../utils/playbackRates';
+import { attachHiddenPauseRevive } from '../utils/hiddenPause';
 import { blockSpeechEnd, trimmedLoopEnd, gapSkipTarget, wrapSkipTarget, introSkipTarget, SPEECH_TAIL_PAD } from '../utils/speechSegments';
 
 const ACTION_GUARD_MS = 1500;   // 수동 점프 후 하이라이트 보호 시간
@@ -54,6 +55,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
     const lastSyncAtRef = useRef(0);   // 재생 위치가 마지막으로 나아간 시각(ms)
     const wantPlayAtRef = useRef(0);   // ▶를 마지막으로 누른 시각(ms). 멈춤을 누르면 0
     const recoverRef = useRef(null);   // 복구 중: { fileId, time, play } — 새 주소가 준비되면 적용하고 비운다
+    const appPausedAtRef = useRef(0);  // 앱이 직접 pause()를 부른 마지막 시각(ms) — 화면 숨김 멈춤 되살리기가 '앱이 멈춘 것'은 건드리지 않게
     const fileIdRef = useRef(null);
     useLayoutEffect(() => { fileIdRef.current = activeFile?.id ?? null; });
     const attachVideo = useCallback((node) => {
@@ -184,6 +186,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
             wantPlayAtRef.current = 0;
             if (recoverRef.current) recoverRef.current.play = false;
             setIsPlaying(false);
+            appPausedAtRef.current = Date.now();
             v.pause();
         }
     }, []);
@@ -657,6 +660,25 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         }
     }, []);
 
+    // [화면 숨김 멈춤 되살리기] 영상이 든 파일은 홈으로 나가거나 화면을 끄는 순간 크롬이 소리를 멈춘다.
+    // 그 멈춤이면 같은 주소를 다시 불러와 듣던 자리부터 이어 튼다(utils/hiddenPause — 근거·조건은 그 파일 머리말).
+    // 버튼 모양(isPlaying)은 다시 소리가 나면 'playing' 이벤트가 맞춘다(싱크 엔진의 handlePlay).
+    useEffect(() => {
+        if (!videoNode || typeof document === 'undefined') return;
+        return attachHiddenPauseRevive(videoNode, document, {
+            getAppPausedAt: () => appPausedAtRef.current,
+            onRevive: (p) => {
+                lastActionTimeRef.current = Date.now();
+                wantPlayAtRef.current = Date.now();
+                Promise.resolve(p).catch((err) => {
+                    if (err && err.name === 'AbortError') return;
+                    console.error('[Player] hidden pause revive play() failed:', err);
+                    setIsPlaying(false);
+                });
+            },
+        });
+    }, [videoNode]);
+
     // 비디오 요소가 (재)마운트되면 예약된 seek 적용
     useEffect(() => { if (videoNode) applyPendingSeek(); }, [videoNode, applyPendingSeek]);
 
@@ -740,6 +762,7 @@ export const useAudioPlayer = ({ activeFile, bufferTime = 0.3, loopGroupSize = 1
         setIsPlaying(false);
         // isGlobalLoopActive stays as is (Global Setting)
         if (videoRef.current) {
+            appPausedAtRef.current = Date.now();
             videoRef.current.pause();
             videoRef.current.currentTime = 0;
         }
