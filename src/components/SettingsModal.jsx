@@ -463,7 +463,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         <div className="flex items-center justify-between">
                             <div className="flex flex-col">
                                 <label className="text-sm font-bold text-slate-700 dark:text-slate-300">받아쓰기 자유도 (temperature)</label>
-                                <span className="text-[11px] text-slate-500 dark:text-slate-400">높을수록 유연한 해석</span>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400">높을수록 유연한 해석 · 추천 0.5</span>
                             </div>
                             <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{config.temperature.toFixed(2)}</span>
                         </div>
@@ -490,7 +490,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         <div className="flex items-center justify-between">
                             <div className="flex flex-col">
                                 <label className="text-sm font-bold text-slate-700 dark:text-slate-300">단어 고르는 폭 (topP)</label>
-                                <span className="text-[11px] text-slate-500 dark:text-slate-400">높을수록 풍부한 표현</span>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400">높을수록 풍부한 표현 · 추천 0.7</span>
                             </div>
                             <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{config.topP.toFixed(2)}</span>
                         </div>
