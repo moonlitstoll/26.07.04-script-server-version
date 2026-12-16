@@ -1,7 +1,7 @@
 // '두 번 듣기' 딱지의 단어 맞대기 (utils/transcriptDiff.js). 시험(2026-12-12)의 파이썬 계산(vtext.tokens·canon,
 // difflib.SequenceMatcher autojunk=False)과 같은 답을 내야 한다 — 아래 기대값은 그 파이썬 코드로 뽑은 것이다.
 import { describe, it, expect } from 'vitest';
-import { tokens, canon, matchingBlocks, sentenceDiffCounts, listenFlags, numWords, enTokens, isVietnameseScript } from '../transcriptDiff';
+import { tokens, canon, matchingBlocks, sentenceDiffCounts, listenFlags, numWords, enTokens, isVietnameseScript, listenFlagsCovered } from '../transcriptDiff';
 
 const ct = (t) => tokens(t).map(canon);
 
@@ -66,5 +66,29 @@ describe('문장마다 다르게 적힌 단어 수', () => {
     });
     it('두 번째 글에서 통째로 빠진 문장은 빠진 단어 수만큼 센다', () => {
         expect(sentenceDiffCounts(['Rồi, xin hai nghìn.', 'Cảm ơn chị.'], ['Cảm ơn chị.'])).toEqual([4, 0]);
+    });
+});
+
+describe('두 번 듣기 — 다시 받아쓴 글이 끝까지 오지 않았을 때 (2026-12-16)', () => {
+    // 실측: 57분 브이로그의 두 번 듣기가 약 47분에서 끝나 50~57분 문장 81/82에 딱지가 붙었다.
+    const L = (seconds, text) => ({ seconds, text });
+    const first = [L(0, 'Xin chào các bạn.'), L(100, 'Hôm nay mình đi Campuchia.'), L(3000, 'Đây là Angkor Wat.'), L(3300, 'Mỗi người có một nét đẹp riêng.')];
+    it('다시 받아쓴 마지막 줄 뒤(+5초 넘음) 문장은 견주지 않아 딱지가 붙지 않는다', () => {
+        const second = [L(0, 'Xin chào các bạn.'), L(100, 'Hôm nay mình đi Campuchia.')];
+        const r = listenFlagsCovered(first, second);
+        expect(r.flags).toEqual([]);
+        expect(r.compared).toBe(2);
+        expect(r.until).toBe(105);
+    });
+    it('견준 범위 안에서 두 단어 이상 다르면 예전처럼 딱지', () => {
+        const second = [L(0, 'Xin chào các bạn.'), L(100, 'Hôm qua tôi đi Campuchia.'), L(3000, 'Đây là Angkor Wat.'), L(3300, 'Mỗi người có một nét đẹp riêng.')];
+        expect(listenFlagsCovered(first, second).flags).toEqual([1]);
+    });
+    it('예전 방식(끝 확인 없이 견줌)이면 뒤 두 문장에 딱지가 붙던 사례', () => {
+        const second = [L(0, 'Xin chào các bạn.'), L(100, 'Hôm nay mình đi Campuchia.')];
+        expect(listenFlags(first.map(d => d.text), second.map(d => d.text))).toEqual([2, 3]);
+    });
+    it('다시 받아쓴 줄이 없으면 아무것도 견주지 않는다', () => {
+        expect(listenFlagsCovered(first, [])).toEqual({ flags: [], until: 0, compared: 0 });
     });
 });

@@ -21,7 +21,7 @@ import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
 import { askSuspects, applySuspectMarks, LISTEN_MODEL } from '../services/suspectCheck';
-import { listenFlags } from '../utils/transcriptDiff';
+import { listenFlagsCovered } from '../utils/transcriptDiff';
 import { choiceItems, pickedBlocks } from '../utils/retranscribeChoice';
 
 // 저장 안내의 용량 글자. 예전 toFixed(0)은 1MB 미만이 "(0MB)"로 나와 고장처럼 읽혔다.
@@ -736,9 +736,13 @@ export const useMediaAnalysis = ({
                 totalDuration: duration, temperature, topP, signal,
                 antiRecitation, markerChar, markerInterval, chunkEnabled: false, realignEnabled,
             });
-            const again = sanitizeData(second || [], duration).map(d => d.text || '');
-            if (again.length === 0) return;
-            land(listenFlags(texts, again).map(at => ({ at, words: [], by: 'listen' })), `두 번 듣기(${again.length}문장과 견줌)`);
+            const againLines = sanitizeData(second || [], duration);
+            if (againLines.length === 0) return;
+            // 다시 받아쓴 글이 끝까지 오지 않았으면 그 뒤 문장은 견주지 않는다(견줄 글이 없어 전부 딱지가 붙던 문제)
+            const firstLines = lines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' }));
+            const { flags, until, compared } = listenFlagsCovered(firstLines, againLines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' })));
+            land(flags.map(at => ({ at, words: [], by: 'listen' })),
+                `두 번 듣기(${againLines.length}문장과 견줌, ${Math.round(until)}초까지 ${compared}/${lines.length}문장)`);
         })();
         const settled = await Promise.allSettled([ask, listen]);
         for (const r of settled) {

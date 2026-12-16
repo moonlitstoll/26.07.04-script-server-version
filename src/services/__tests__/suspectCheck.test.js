@@ -139,7 +139,7 @@ describe('훅 배선 (소스 단정 — 훅은 브라우저 의존이라 실행�
         expect(body).toMatch(/stage1Model !== LISTEN_MODEL \? Promise\.resolve\(\)/);
         expect(body).toMatch(/extractTranscript\(fileForAnalysis, apiKey, LISTEN_MODEL,/);
         expect(body).toMatch(/chunkEnabled: false/);
-        expect(body).toMatch(/listenFlags\(texts, again\)/);
+        expect(body).toMatch(/listenFlagsCovered\(firstLines, againLines/);
     });
     it('번역을 다시 나누거나 빠진 말을 다시 물어도 앞 답의 [전사의심] 딱지를 지우지 않는다', () => {
         const keep = hook.match(/transcriptSuspect: res\.transcriptSuspect \|\| prev\.transcriptSuspect \|\| ''/g) || [];

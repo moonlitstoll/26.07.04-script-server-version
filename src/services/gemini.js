@@ -8,6 +8,7 @@ import {
     isRecitationBlock, isRunawayRepeat, recitationBlockedMessage,
     planResume, spliceResume, RESUME_MAX_ATTEMPTS, RESUME_PAD_SEC, RESUME_REUPLOAD_MIN_SEC, LOOP_DUP_LINES, TIMELINE_RESTART_BACK_SEC,
     STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_IDLE_TIMEOUT_MS,
+    endedEarly, hasLinesAfter, resumeAttemptsFor, EARLY_STOP_GAP_SEC,
 } from "./stage1Resume";
 import { clipWindowForDetection } from "../utils/speechSegments";
 import { planSpeechEndParts, runSpeechEndParts } from "../utils/speechEndParts";
@@ -678,6 +679,7 @@ export async function transcribeWithResume(model, firstParts, {
     waitOnline = waitUntilOnline,
     timeouts = {},
     label = 'Stage 1',
+    earlyGapSec = EARLY_STOP_GAP_SEC, // 테스트 주입용: 마지막 줄이 구간 끝보다 이만큼 넘게 앞이면 '일찍 끝남'
 } = {}) {
     const toPart = makePart || ((blob) => blobToGeminiPart(blob, apiKey));
     const fullDuration = segEnd > segStart ? segEnd - segStart : 0;
@@ -699,6 +701,10 @@ export async function transcribeWithResume(model, firstParts, {
     let offset = segStart;
     let duration = fullDuration;
     let plan = null; // 진행 중인 이어받기 계획(null = 원래 요청)
+    // 긴 구간은 여러 번 일찍 끝날 수 있어 이어받기 횟수를 늘린다(stage1Resume.resumeAttemptsFor)
+    const maxAttempts = resumeAttemptsFor(fullDuration);
+    // 지금 요청이 '일찍 끝남'을 확인하려고 남은 소리를 다시 들려 준 것인가 — 새 줄이 없으면 진짜 끝으로 본다
+    let earlyProbe = false;
 
     const giveUp = (received, err, at) => {
         if (received.length === 0) throw err.cause || err; // 한 줄도 못 받음 → 조용한 빈 결과 대신 오류
@@ -713,7 +719,17 @@ export async function transcribeWithResume(model, firstParts, {
                 segDuration: duration, offset, hardLimit, signal, stripMarker, timeouts,
                 onPartial: onPartial ? (p) => onPartial(plan ? [...plan.keep, ...p] : p) : null,
             });
-            return plan ? stitch(plan, got) : got;
+            const merged = plan ? stitch(plan, got) : got;
+            // [일찍 끝냄] STOP으로 끝났어도 마지막 줄이 구간 끝보다 1분 넘게 앞이면 남은 소리를 한 번 더 들려 본다.
+            // 다시 들려 준 결과에 새 줄이 없으면(끝이 음악·엔딩 등) 그대로 끝낸다 — 같은 곳을 두 번 묻지 않는다.
+            if (earlyProbe && plan && !hasLinesAfter(got, plan.resumeAt)) {
+                console.log(`[${label}] ${formatTime(plan.resumeAt)} 뒤를 다시 들려줘도 새 대사가 없음 → 여기서 끝`);
+                return merged;
+            }
+            if (cutAudio && endedEarly(merged, segEnd, earlyGapSec)) {
+                throw Object.assign(new StreamIncompleteError('early', got), { fromEarly: true });
+            }
+            return merged;
         } catch (err) {
             if (!(err instanceof StreamIncompleteError)) throw err;
 
@@ -725,9 +741,10 @@ export async function transcribeWithResume(model, firstParts, {
                 if (segEnd > 0) return received; // 끝 1초 안쪽에서 끊김 — 남은 게 없다
                 return giveUp(received, err, received.length ? received[received.length - 1].seconds : segStart);
             }
-            if (attempt >= RESUME_MAX_ATTEMPTS || (received.length > 0 && !cutAudio)) {
+            if (attempt >= maxAttempts || (received.length > 0 && !cutAudio)) {
                 return giveUp(received, err, next.resumeAt);
             }
+            earlyProbe = err.reason === 'early';
 
             // 서버가 과부하·한도를 알렸으면 잠깐 기다린다(멈춤은 바로 다시).
             // 연결 끊김도 기다린다 — 예전엔 바로 다시 보내서, 인터넷이 몇 초만 끊겨도 이어받기 3번이 1초 안에 다 실패하고
@@ -756,7 +773,7 @@ export async function transcribeWithResume(model, firstParts, {
                 }
                 offset = winStart; duration = winDur; plan = next;
             }
-            console.warn(`[${label}] 스트림 끊김(${err.reason}) → ${formatTime(next.resumeAt)}부터 이어받기 (${attempt + 1}/${RESUME_MAX_ATTEMPTS})`);
+            console.warn(`[${label}] 스트림 끊김(${err.reason}) → ${formatTime(next.resumeAt)}부터 이어받기 (${attempt + 1}/${maxAttempts})`);
         }
     }
 }

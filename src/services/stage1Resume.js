@@ -30,6 +30,29 @@ export const LOOP_DUP_LINES = 50;            // 같은 줄이 연달아 이만�
 // 이어받은 6:16~ 구간을 13:14까지 받아쓰다 00:00부터 같은 구간을 통째로 다시 씀 → 예전엔 '앞 줄 +0.1초'
 // 보정이 158줄을 0.1초 간격으로 쌓았다). 정상 답 8개(같은 영상)에서는 거꾸로 간 줄이 0번이었다.
 export const TIMELINE_RESTART_BACK_SEC = 30;
+// [일찍 끝냄] 모델이 STOP으로 '다 했다'고 끝냈는데 마지막 줄이 구간 끝보다 이만큼 넘게 앞이면 남은 소리를 한 번 더 들려 본다.
+// 실측(2026-12-15~16, 휴대폰 3.1 Flash Lite, 57분 브이로그): 첫 받아쓰기가 23~24분에서 STOP으로 끝나 그 뒤가 통째로 빠진 대본이
+// 저장됐고(오류 표시 없음), 같은 영상의 '두 번 듣기'는 약 47분에서 끝나 그 뒤 문장 거의 전부(81/82)에 딱지가 붙었다.
+// 끝 몇 분이 음악·엔딩이라 원래 대사가 없는 영상도 있어서, 다시 들려 줬는데 새 줄이 안 나오면 그대로 끝낸다(한 번만 묻는다).
+export const EARLY_STOP_GAP_SEC = 60;
+// 긴 영상은 여러 번 일찍 끝날 수 있어 이어받기 횟수를 늘린다: 기본 3번 + 30분마다 1번(57분 4번, 2시간 12분 7번).
+export const RESUME_EXTRA_PER_SEC = 1800;
+export const resumeAttemptsFor = (durSec) =>
+    RESUME_MAX_ATTEMPTS + Math.floor(Math.max(0, Number(durSec) || 0) / RESUME_EXTRA_PER_SEC);
+
+// STOP으로 끝난 결과가 구간 끝까지 왔는지. 일찍 끝났으면 true(줄이 하나도 없으면 여기서 보지 않는다 — 빈 결과는 따로 처리).
+export function endedEarly(lines, segEnd, gapSec = EARLY_STOP_GAP_SEC) {
+    if (!(segEnd > 0) || !Array.isArray(lines) || lines.length === 0) return false;
+    let last = -Infinity;
+    for (const m of lines) if (m.seconds > last) last = m.seconds;
+    return segEnd - last > gapSec;
+}
+
+// '일찍 끝남'을 확인하려고 남은 소리를 다시 들려 준 결과에 새 줄이 있는지.
+// 다시 들은 구간은 마지막 줄의 시작부터라 그 줄을 또 적어 오는 게 보통이다 → 이음매(SEAM_DUP_WINDOW_SEC) 뒤의 줄만 새 줄로 센다.
+export function hasLinesAfter(cont, resumeAt) {
+    return (cont || []).some(m => m.seconds > resumeAt + SEAM_DUP_WINDOW_SEC);
+}
 
 const REASON_KO = {
     cut: '연결이 닫힘',
@@ -37,9 +60,11 @@ const REASON_KO = {
     network: '연결 끊김',
     server: '서버 과부하',
     MAX_TOKENS: '출력 길이 한도',
+    early: 'AI가 일찍 끝냄',
 };
 
 const incompleteMessage = (reason) => {
+    if (reason === 'early') return 'AI가 영상 끝까지 받아쓰지 않고 중간에 끝냈어요.';
     if (reason === 'RECITATION') return '저작권 필터(RECITATION)에 걸려 응답이 중간에 막혔어요.';
     if (reason === 'loop') return 'AI가 같은 말을 끝없이 되풀이해 중간에 끊었어요. 다시 시도해 주세요.';
     if (reason === 'restart') return 'AI가 받아쓰던 중 처음으로 돌아가 같은 부분을 다시 쓰기 시작해 중간에 끊었어요. 다시 시도해 주세요.';
@@ -114,6 +139,9 @@ export function incompleteNotice({ at, reason }) {
     }
     if (reason === 'restart') {
         return `AI가 받아쓰던 중 앞으로 되돌아가는 오류로 ${t} 이후 일부를 받지 못했어요. 그 부근 문장을 선택하고 '복구'를 눌러 채워주세요.`;
+    }
+    if (reason === 'early') {
+        return `AI가 여러 번 다시 들려줘도 ${t}에서 받아쓰기를 멈춰 그 뒤를 받지 못했어요. 그 부근 문장을 선택하고 '복구'를 눌러 채워주세요.`;
     }
     return `구글 서버가 불안정해 ${t} 이후 일부를 받지 못했어요. 그 부근 문장을 선택하고 '복구'를 눌러 채워주세요.`;
 }

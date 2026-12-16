@@ -180,3 +180,23 @@ export function listenFlags(firstTexts, secondTexts, minWords = LISTEN_MIN_WORDS
     const c = sentenceDiffCounts(firstTexts, secondTexts);
     return c.map((n, i) => (n >= minWords ? i : -1)).filter(i => i >= 0);
 }
+
+// 다시 받아쓴 글이 '끝까지 오지 않았을 때' 그 뒤 문장은 견주지 않는다.
+// 실측(2026-12-16, 57분 브이로그): 두 번 듣기가 약 47분에서 끝나 그 뒤 문장 거의 전부(50~57분 81/82)에 딱지가 붙었다 —
+// 견줄 글이 없으니 '다르게 적힘'으로 세어진 것이다. 다시 받아쓴 마지막 줄 시각 + 여유(LISTEN_COVER_TAIL_SEC)까지만 견준다.
+export const LISTEN_COVER_TAIL_SEC = 5;
+/**
+ * @param {{seconds:number,text:string}[]} firstLines  지금 대본
+ * @param {{seconds:number,text:string}[]} secondLines 한 번 더 받아쓴 줄
+ * @returns {{flags:number[], until:number, compared:number}} flags = firstLines 번호, until = 견준 마지막 시각, compared = 견준 문장 수
+ */
+export function listenFlagsCovered(firstLines, secondLines, minWords = LISTEN_MIN_WORDS) {
+    if (!Array.isArray(secondLines) || secondLines.length === 0) return { flags: [], until: 0, compared: 0 };
+    let last = -Infinity;
+    for (const d of secondLines) if (d.seconds > last) last = d.seconds;
+    const until = last + LISTEN_COVER_TAIL_SEC;
+    const idx = [];
+    firstLines.forEach((d, i) => { if (d.seconds <= until) idx.push(i); });
+    const flags = listenFlags(idx.map(i => firstLines[i].text || ''), secondLines.map(d => d.text || ''), minWords);
+    return { flags: flags.map(k => idx[k]), until, compared: idx.length };
+}

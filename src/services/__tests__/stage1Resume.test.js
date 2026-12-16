@@ -15,6 +15,7 @@ import {
     isStreamComplete, isResumableStreamError, planResume, spliceResume,
     isRecitationBlock, isRunawayRepeat, incompleteNotice, recitationBlockedMessage,
     StreamIncompleteError, RESUME_MAX_ATTEMPTS,
+    endedEarly, hasLinesAfter, resumeAttemptsFor, EARLY_STOP_GAP_SEC,
 } from '../stage1Resume';
 import { transcribeWithResume } from '../gemini';
 
@@ -243,6 +244,9 @@ function setup(scripts, extra = {}) {
         onIncomplete: (info) => incompletes.push(info),
         backoffMs: () => 0,
         timeouts: { firstChunkMs: 1000, idleMs: 1000 },
+        // 이 파일의 가짜 대본은 4분짜리 노래 길이(SONG_END)에 몇 줄만 흘려보내는 것이 많아, '일찍 끝남' 검사(2026-12-16)를
+        // 켜 두면 모든 시험이 그 검사를 탄다. 여기서는 끄고, 일찍 끝남은 아래 '일찍 끝냄' 묶음에서 실제 값으로 따로 본다.
+        earlyGapSec: Infinity,
         ...extra,
     };
     const firstParts = [{ fullAudio: true }, 'FIRST_PROMPT'];
@@ -267,7 +271,7 @@ describe('실제 이어받기 루프 — 끊기지 않으면 예전과 똑같다
         expect(out.map(m => m.text)).toEqual(['Xin chào.', 'Tạm biệt.']);
     });
 
-    it('모델이 스스로 일찍 끝낸 경우(이른 END_OF_AUDIO + STOP)는 예전처럼 믿는다', async () => {
+    it('일찍 끝남 검사를 끄면(earlyGapSec 무한) 모델이 스스로 일찍 끝낸 것을 예전처럼 믿는다', async () => {
         const t = setup([{ steps: [{ text: L(0, 'Xin chào.') + '[02:00.00] [END_OF_AUDIO]\n', finish: 'STOP' }] }]);
         await t.run();
         expect(t.model.calls).toHaveLength(1);
@@ -661,7 +665,8 @@ describe('시각이 크게 거꾸로 감 = 모델이 처음으로 돌아가 다�
     it('이어받아도 계속 처음으로 돌아가면 받은 데까지 두고 사유를 알린다', async () => {
         // 이어받은 클립마다 60초쯤 받다가 또 00:01로 돌아감(클립이 길게 남도록 영상 길이를 넉넉히)
         const again = { steps: [{ text: L(0.3, 'Again one.') + L(60, 'Again two.') + L(1, 'Back to start.'), finish: 'STOP' }] };
-        const t = setup([{ steps: RESTART_STEPS }, again, again, again], { segEnd: 2000, hardLimit: 2000 });
+        // 이어받기 횟수는 구간 길이에 따라 는다(2000초 = 3 + 1번, resumeAttemptsFor)
+        const t = setup([{ steps: RESTART_STEPS }, ...Array(resumeAttemptsFor(2000)).fill(again)], { segEnd: 2000, hardLimit: 2000 });
         const out = await t.run();
         expect(out.every((m, i) => i === 0 || m.seconds - out[i - 1].seconds > 0.15)).toBe(true);
         expect(t.incompletes).toHaveLength(1);
@@ -693,5 +698,90 @@ describe('맨 앞에서 끊기면 소리를 다시 자르지 않는다 (2026-11-
         expect(t.cuts).toHaveLength(1);
         expect(t.cuts[0].start).toBeCloseTo(64.7, 5);
         expect(secs(out)).toEqual([0, 65, 69.7]);
+    });
+});
+
+
+// ─── 일찍 끝냄 (2026-12-16) ───────────────────────────────────────
+// 실측: 57분 브이로그(3438.9초)를 휴대폰 3.1 Flash Lite로 받아쓰니 23~24분에서 STOP으로 끝나 뒤가 통째로 빠졌고(오류 표시 없음),
+// 같은 영상의 '두 번 듣기'는 약 47분에서 끝났다. STOP이어도 마지막 줄이 끝보다 1분 넘게 앞이면 남은 소리를 다시 들려 본다.
+const VLOG_END = 3438.92;
+const longRun = (scripts) => setup(scripts, { segEnd: VLOG_END, hardLimit: VLOG_END, earlyGapSec: EARLY_STOP_GAP_SEC });
+
+describe('일찍 끝냄 — 판정과 횟수', () => {
+    it('마지막 줄이 끝보다 1분 넘게 앞이면 일찍 끝난 것', () => {
+        expect(endedEarly([line(0, 'a'), line(1430, 'b')], VLOG_END)).toBe(true);
+        expect(endedEarly([line(0, 'a'), line(VLOG_END - 59, 'b')], VLOG_END)).toBe(false);
+    });
+    it('줄이 없거나 전체 길이를 모르면 보지 않는다', () => {
+        expect(endedEarly([], VLOG_END)).toBe(false);
+        expect(endedEarly([line(10, 'a')], 0)).toBe(false);
+    });
+    it('다시 들은 결과에서 이음매(2초) 뒤에 나온 줄만 새 줄로 센다', () => {
+        expect(hasLinesAfter([line(3200.1, 'same')], 3200)).toBe(false);
+        expect(hasLinesAfter([line(3200.1, 'same'), line(3260, 'new')], 3200)).toBe(true);
+    });
+    it('이어받기 횟수: 기본 3번 + 30분마다 1번', () => {
+        expect(resumeAttemptsFor(0)).toBe(RESUME_MAX_ATTEMPTS);
+        expect(resumeAttemptsFor(VLOG_END)).toBe(RESUME_MAX_ATTEMPTS + 1);
+        expect(resumeAttemptsFor(7933.3)).toBe(RESUME_MAX_ATTEMPTS + 4); // 2시간 12분 시험 영상
+    });
+    it('끝내 다 못 받으면 "일찍 끝냄" 사유로 알린다', () => {
+        expect(incompleteNotice({ at: 1500, reason: 'early' })).toMatch(/받아쓰기를 멈춰/);
+    });
+});
+
+describe('실제 이어받기 루프 — 일찍 끝냄', () => {
+    it('실측 사례: 23:50에서 STOP으로 끝나면 그 줄부터 남은 소리를 잘라 이어 받아 끝까지 채운다', async () => {
+        const t = longRun([
+            { steps: [{ text: L(0, 'Bắt cóc, trích và lừa đảo.') + L(1430, 'Mình đến Siem Reap rồi.'), finish: 'STOP' }] },
+            // 클립은 1430 - 0.3 = 1429.7초부터 — 시각은 클립 기준
+            { steps: [{ text: L(0.3, 'Mình đến Siem Reap rồi.') + L(100, 'Đi ăn tối nào.') + L(1999, 'Mỗi người có một nét đẹp riêng.'), finish: 'STOP' }] },
+        ]);
+        const out = await t.run();
+        expect(t.model.calls).toHaveLength(2);
+        expect(t.cuts).toHaveLength(1);
+        expect(t.cuts[0].start).toBeCloseTo(1429.7, 1);
+        expect(secs(out)).toEqual([0, 1430, 1529.7, 3428.7]);
+        expect(out.filter(m => m.text === 'Mình đến Siem Reap rồi.')).toHaveLength(1); // 이음매 줄이 두 번 들어가지 않는다
+        expect(t.incompletes).toHaveLength(0);
+    });
+
+    it('끝 몇 분이 음악이라 다시 들려줘도 새 대사가 없으면 한 번만 묻고 그대로 끝낸다', async () => {
+        const t = longRun([
+            { steps: [{ text: L(0, 'Xin chào.') + L(3200, 'Hẹn gặp lại.'), finish: 'STOP' }] },
+            { steps: [{ text: L(0.3, 'Hẹn gặp lại.'), finish: 'STOP' }] },
+            { steps: [{ text: L(0.3, 'Không được gọi lần này.'), finish: 'STOP' }] },
+        ]);
+        const out = await t.run();
+        expect(t.model.calls).toHaveLength(2);
+        expect(secs(out)).toEqual([0, 3200]);
+        expect(t.incompletes).toHaveLength(0);
+    });
+
+    it('다시 들려줄 때마다 조금씩 더 받고 또 일찍 끝나면, 정해진 횟수까지 이어 받고 받은 데까지 저장하며 알린다', async () => {
+        const scripts = [{ steps: [{ text: L(0, 'Một.') + L(1000, 'giữ'), finish: 'STOP' }] }];
+        for (let i = 0; i < 10; i++) scripts.push({ steps: [{ text: L(0.3, 'giữ') + L(100, `Câu ${i}.`) + L(100.5, 'giữ'), finish: 'STOP' }] });
+        const t = longRun(scripts);
+        const out = await t.run();
+        const max = resumeAttemptsFor(VLOG_END);
+        expect(t.model.calls).toHaveLength(1 + max);
+        expect(t.incompletes).toHaveLength(1);
+        expect(t.incompletes[0].reason).toBe('early');
+        expect(out.length).toBeGreaterThan(2); // 받은 것은 잃지 않는다
+    });
+
+    it('끝까지 받았으면(마지막 줄이 끝 1분 안) 예전과 똑같이 요청 1번', async () => {
+        const t = longRun([{ steps: [{ text: L(0, 'Xin chào.') + L(VLOG_END - 30, 'Tạm biệt.'), finish: 'STOP' }] }]);
+        await t.run();
+        expect(t.model.calls).toHaveLength(1);
+        expect(t.cuts).toHaveLength(0);
+    });
+
+    it('오디오를 자를 수 없는 호출(cutAudio 없음)은 일찍 끝남을 보지 않는다', async () => {
+        const t = setup([{ steps: [{ text: L(0, 'Xin chào.') + L(1430, 'a'), finish: 'STOP' }] }],
+            { segEnd: VLOG_END, hardLimit: VLOG_END, earlyGapSec: EARLY_STOP_GAP_SEC, cutAudio: null });
+        await t.run();
+        expect(t.model.calls).toHaveLength(1);
     });
 });
