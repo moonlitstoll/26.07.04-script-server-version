@@ -35,6 +35,46 @@ export const TIMELINE_RESTART_BACK_SEC = 30;
 // 저장됐고(오류 표시 없음), 같은 영상의 '두 번 듣기'는 약 47분에서 끝나 그 뒤 문장 거의 전부(81/82)에 딱지가 붙었다.
 // 끝 몇 분이 음악·엔딩이라 원래 대사가 없는 영상도 있어서, 다시 들려 줬는데 새 줄이 안 나오면 그대로 끝낸다(한 번만 묻는다).
 export const EARLY_STOP_GAP_SEC = 60;
+// [되감기 반복] 모델이 앞에서 들은 장면을 새 시각으로 다시 써 넣는 경우. 실측(2026-12-16): 1시간 35분 브이로그를 PC에서
+// 받아쓰니 61~73분 자리에 27~37분 내용(긴 문장 67개)을 다시 적었고, 57분 캄보디아 휴대폰 대본은 45분부터 끝까지 35~37분 내용
+// (92문장)이 되풀이됐다. 시각은 앞으로 가서 '처음으로 되돌아감(restart)'에도, 같은 줄 연속(loop)에도 안 걸렸다.
+// 긴 문장이 이만큼 넘게 앞에 나온 문장과 연달아 똑같으면 되풀이로 본다. 휴대폰 대본 24개·예전 시험 결과 26개에 돌려 보니
+// 진짜 되풀이 2개만 걸리고 정상 대본은 0개였다(짧은 기준 15자·120초·3줄은 노래 후렴·합본 인사말로 6개가 잘못 걸림).
+export const REPLAY_MIN_CHARS = 20;  // 글자·숫자만 센 길이. 이보다 짧은 줄("Vâng.", "Ok.")은 보지 않는다
+export const REPLAY_GAP_SEC = 300;   // 앞 문장과 이만큼 넘게 떨어져 있어야 되풀이 후보
+export const REPLAY_RUN = 3;         // 후보가 이만큼 연달아 나오면 되풀이(짧은 줄은 건너뛰고, 다른 긴 줄이 끼면 처음부터)
+
+/**
+ * 받아쓰는 동안 '앞 장면 되풀이'를 지켜본다. prior = 이미 가진 줄(이어받기 앞부분).
+ * see(line)는 되풀이로 판정되면 그 되풀이가 시작된 줄의 시각을, 아니면 null을 돌려준다.
+ */
+export function createReplayGuard(prior = [], { minChars = REPLAY_MIN_CHARS, gapSec = REPLAY_GAP_SEC, run = REPLAY_RUN } = {}) {
+    const first = new Map();
+    let n = 0;
+    let start = null;
+    const remember = (line) => {
+        const k = normText(line?.text);
+        if (k.length >= minChars && !first.has(k)) first.set(k, line.seconds);
+    };
+    for (const m of prior || []) remember(m);
+    return {
+        see(line) {
+            const k = normText(line?.text);
+            if (k.length < minChars) return null;
+            const t0 = first.get(k);
+            if (t0 !== undefined && line.seconds - t0 > gapSec) {
+                n++;
+                if (n === 1) start = line.seconds;
+                if (n >= run) return start;
+            } else {
+                n = 0;
+            }
+            if (t0 === undefined) first.set(k, line.seconds);
+            return null;
+        },
+    };
+}
+
 // 긴 영상은 여러 번 일찍 끝날 수 있어 이어받기 횟수를 늘린다: 기본 3번 + 30분마다 1번(57분 4번, 2시간 12분 7번).
 export const RESUME_EXTRA_PER_SEC = 1800;
 export const resumeAttemptsFor = (durSec) =>
@@ -61,6 +101,7 @@ const REASON_KO = {
     server: '서버 과부하',
     MAX_TOKENS: '출력 길이 한도',
     early: 'AI가 일찍 끝냄',
+    replay: 'AI가 앞 장면을 되풀이함',
 };
 
 const incompleteMessage = (reason) => {
@@ -68,6 +109,7 @@ const incompleteMessage = (reason) => {
     if (reason === 'RECITATION') return '저작권 필터(RECITATION)에 걸려 응답이 중간에 막혔어요.';
     if (reason === 'loop') return 'AI가 같은 말을 끝없이 되풀이해 중간에 끊었어요. 다시 시도해 주세요.';
     if (reason === 'restart') return 'AI가 받아쓰던 중 처음으로 돌아가 같은 부분을 다시 쓰기 시작해 중간에 끊었어요. 다시 시도해 주세요.';
+    if (reason === 'replay') return 'AI가 받아쓰던 중 앞에서 들은 장면을 다시 적기 시작해 중간에 끊었어요. 다시 시도해 주세요.';
     return `구글 서버 응답이 중간에 끊겼어요(${REASON_KO[reason] || reason}). 잠시 후 다시 시도해 주세요.`;
 };
 
@@ -139,6 +181,9 @@ export function incompleteNotice({ at, reason }) {
     }
     if (reason === 'restart') {
         return `AI가 받아쓰던 중 앞으로 되돌아가는 오류로 ${t} 이후 일부를 받지 못했어요. 그 부근 문장을 선택하고 '복구'를 눌러 채워주세요.`;
+    }
+    if (reason === 'replay') {
+        return `AI가 앞에서 들은 장면을 다시 적는 오류로 ${t} 이후 일부를 받지 못했어요. 그 부근 문장을 선택하고 '복구'를 눌러 채워주세요.`;
     }
     if (reason === 'early') {
         return `AI가 여러 번 다시 들려줘도 ${t}에서 받아쓰기를 멈춰 그 뒤를 받지 못했어요. 그 부근 문장을 선택하고 '복구'를 눌러 채워주세요.`;

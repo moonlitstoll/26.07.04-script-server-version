@@ -8,7 +8,7 @@ import {
     isRecitationBlock, isRunawayRepeat, recitationBlockedMessage,
     planResume, spliceResume, RESUME_MAX_ATTEMPTS, RESUME_PAD_SEC, RESUME_REUPLOAD_MIN_SEC, LOOP_DUP_LINES, TIMELINE_RESTART_BACK_SEC,
     STREAM_FIRST_CHUNK_TIMEOUT_MS, STREAM_IDLE_TIMEOUT_MS,
-    endedEarly, hasLinesAfter, resumeAttemptsFor, EARLY_STOP_GAP_SEC,
+    endedEarly, hasLinesAfter, resumeAttemptsFor, EARLY_STOP_GAP_SEC, createReplayGuard,
 } from "./stage1Resume";
 import { clipWindowForDetection } from "../utils/speechSegments";
 import { planSpeechEndParts, runSpeechEndParts } from "../utils/speechEndParts";
@@ -446,10 +446,13 @@ async function transcribeStream(model, parts, {
     signal = null,
     stripMarker = null,
     timeouts = {},
+    priorLines = [], // 이미 가진 앞부분(이어받기) — '앞 장면 되풀이' 판정에 쓴다
 } = {}) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
     let fullText = "";
+    const replayGuard = createReplayGuard(priorLines);
+    let replayFrom = null; // 모델이 앞 장면을 다시 적기 시작한 시각(절대 초)
     const matches = [];
     let prevNorm = null; // 직전 줄 정규화 텍스트 (연속 중복 검사용)
     let prevDupTime = -1; // 직전 줄의 상대 시각
@@ -590,11 +593,17 @@ async function transcribeStream(model, parts, {
                 }
                 const parsed = parseLine(line);
                 if (restarted) break;
-                if (parsed) matches.push(parsed);
+                if (parsed) {
+                    matches.push(parsed);
+                    const from = replayGuard.see(parsed);
+                    if (from !== null) { replayFrom = from; break; }
+                }
                 else if (line.trim() && !LINE_REGEX.test(line)) unmatched++;
                 if (dupRun >= LOOP_DUP_LINES) { looped = true; break; }
             }
             if (restarted) { ctrl.abort(); break; }
+            // [앞 장면 되풀이] 되풀이가 시작된 줄부터 버리고 그 자리에서 이어받는다(stage1Resume.createReplayGuard)
+            if (replayFrom !== null) { ctrl.abort(); break; }
             // 줄바꿈 없이 끝난 마커(스트림 마지막 조각)
             if (!endedByMarker && !looped && fullText.includes('[END_OF_AUDIO]') && markerEnds()) endedByMarker = true;
             if (endedByMarker) break;
@@ -621,6 +630,12 @@ async function transcribeStream(model, parts, {
     } finally {
         clearTimeout(watchdog);
         unlink();
+    }
+
+    if (replayFrom !== null) {
+        const kept = matches.filter(m => m.seconds < replayFrom);
+        if (onPartial) onPartial([...kept]);
+        throw new StreamIncompleteError('replay', kept, null);
     }
 
     if (looped || restarted || inBandError || !isStreamComplete({ finishReason, endedByMarker })) {
@@ -717,6 +732,7 @@ export async function transcribeWithResume(model, firstParts, {
         try {
             const got = await transcribeStream(model, parts, {
                 segDuration: duration, offset, hardLimit, signal, stripMarker, timeouts,
+                priorLines: plan ? plan.keep : [],
                 onPartial: onPartial ? (p) => onPartial(plan ? [...plan.keep, ...p] : p) : null,
             });
             const merged = plan ? stitch(plan, got) : got;

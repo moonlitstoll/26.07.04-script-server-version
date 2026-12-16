@@ -16,6 +16,7 @@ import {
     isRecitationBlock, isRunawayRepeat, incompleteNotice, recitationBlockedMessage,
     StreamIncompleteError, RESUME_MAX_ATTEMPTS,
     endedEarly, hasLinesAfter, resumeAttemptsFor, EARLY_STOP_GAP_SEC,
+    createReplayGuard, REPLAY_GAP_SEC,
 } from '../stage1Resume';
 import { transcribeWithResume } from '../gemini';
 
@@ -783,5 +784,92 @@ describe('실제 이어받기 루프 — 일찍 끝냄', () => {
             { segEnd: VLOG_END, hardLimit: VLOG_END, earlyGapSec: EARLY_STOP_GAP_SEC, cutAudio: null });
         await t.run();
         expect(t.model.calls).toHaveLength(1);
+    });
+});
+
+
+// ── 앞 장면 되풀이(2026-12-16 실측) ──
+// 57분 캄보디아 휴대폰 대본: 45:12부터 35:33~37:22 내용이 새 시각으로 다시 적혔다(92문장). 아래 세 줄이 그 실제 문장이다.
+const CAM_A = 'Như kiểu đi đường Hà Nội Việt Nam ấy.';
+const CAM_B = 'Tiếp theo thì tụi mình đi vô một cái khu ẩm thực Khmer.';
+const CAM_C = 'Chị này thì ngồi trên thuyền đổ bánh xèo này, ngó qua một vòng.';
+
+describe('앞 장면 되풀이 — 판정', () => {
+    const feed = (guard, lines) => { for (const l of lines) { const r = guard.see(l); if (r !== null) return r; } return null; };
+
+    it('실측 사례: 5분 넘게 앞의 긴 문장이 세 줄 연달아 다시 나오면 첫 줄 시각을 돌려준다', () => {
+        const g = createReplayGuard();
+        expect(feed(g, [line(2133, CAM_A), line(2140, CAM_B), line(2148, CAM_C), line(2200, 'Một câu khác hẳn ở giữa đoạn này.')])).toBeNull();
+        expect(feed(g, [line(2712, CAM_A), line(2740, CAM_B), line(2747, CAM_C)])).toBe(2712);
+    });
+
+    it('짧은 줄("Vâng.", "Ok.")은 건너뛴다 — 사이에 끼어도 연달아 센다', () => {
+        const g = createReplayGuard();
+        feed(g, [line(100, CAM_A), line(110, CAM_B), line(120, CAM_C)]);
+        expect(feed(g, [line(800, CAM_A), line(801, 'Vâng.'), line(805, CAM_B), line(806, 'Ok.'), line(810, CAM_C)])).toBe(800);
+    });
+
+    it('사이에 새 긴 문장이 끼면 처음부터 다시 센다(두 줄 되풀이 + 새 문장 + 한 줄은 되풀이 아님)', () => {
+        const g = createReplayGuard();
+        feed(g, [line(100, CAM_A), line(110, CAM_B), line(120, CAM_C)]);
+        expect(feed(g, [line(800, CAM_A), line(805, CAM_B), line(806, 'Hôm nay trời đẹp quá các bạn ạ.'), line(810, CAM_C)])).toBeNull();
+    });
+
+    it('5분 안에 다시 나오는 문장(노래 후렴 등)은 되풀이로 보지 않는다', () => {
+        const g = createReplayGuard();
+        feed(g, [line(100, CAM_A), line(110, CAM_B), line(120, CAM_C)]);
+        const t = 100 + REPLAY_GAP_SEC - 10;
+        expect(feed(g, [line(t, CAM_A), line(t + 5, CAM_B), line(t + 10, CAM_C)])).toBeNull();
+    });
+
+    it('이미 가진 앞부분(이어받기)과 같은 문장도 센다', () => {
+        const g = createReplayGuard([line(100, CAM_A), line(110, CAM_B), line(120, CAM_C)]);
+        expect(feed(g, [line(900, CAM_A), line(905, CAM_B), line(910, CAM_C)])).toBe(900);
+    });
+
+    it('되풀이로 끝내 다 못 받으면 그 사유로 알린다', () => {
+        expect(incompleteNotice({ at: 2712, reason: 'replay' })).toMatch(/앞에서 들은 장면/);
+        expect(new StreamIncompleteError('replay').message).toMatch(/앞에서 들은 장면/);
+    });
+});
+
+describe('실제 이어받기 루프 — 앞 장면 되풀이', () => {
+    it('되풀이가 시작되면 그 앞 줄에서 끊고 이어 받아, 되풀이한 문장은 대본에 남지 않는다', async () => {
+        const t = longRun([
+            { steps: [
+                { text: L(0, 'Xin chào các bạn.') + L(2133, CAM_A) + L(2140, CAM_B) + L(2148, CAM_C) + L(2700, 'Đây là câu thật ở bốn lăm phút.') },
+                { text: L(2712, CAM_A) + L(2740, CAM_B) + L(2747, CAM_C) + L(2800, 'Câu sau đó cũng bị lặp lại.') + L(3400, 'Hết.'), finish: 'STOP' },
+            ] },
+            // 이어받기: 2700 - 0.3 = 2699.7초부터
+            { steps: [{ text: L(0.3, 'Đây là câu thật ở bốn lăm phút.') + L(20, 'Mình ăn tối ở chợ đêm Siem Reap.') + L(700, 'Tạm biệt mọi người nhé.'), finish: 'STOP' }] },
+        ]);
+        const out = await t.run();
+        expect(t.model.calls).toHaveLength(2);
+        expect(t.cuts[0].start).toBeCloseTo(2699.7, 1);
+        expect(out.filter(m => m.text === CAM_A)).toHaveLength(1);           // 2133의 원래 문장만
+        expect(out.some(m => m.seconds >= 2712 && [CAM_A, CAM_B, CAM_C].includes(m.text))).toBe(false);
+        expect(out.some(m => m.text === 'Câu sau đó cũng bị lặp lại.')).toBe(false); // 되풀이 뒤에 붙은 줄도 버린다
+        expect(secs(out)).toEqual([0, 2133, 2140, 2148, 2700, 2719.7, 3399.7]);
+        expect(t.incompletes).toHaveLength(0);
+    });
+
+    it('이어 받은 요청이 앞부분을 또 되풀이하면 다시 끊고, 횟수를 다 쓰면 되풀이 전까지만 저장하고 알린다', async () => {
+        const replayAgain = { steps: [{ text: L(0.3, 'Đây là câu thật ở bốn lăm phút.') + L(10, CAM_A) + L(20, CAM_B) + L(30, CAM_C) + L(40, 'Lặp tiếp.'), finish: 'STOP' }] };
+        const scripts = [{ steps: [{ text: L(0, 'Xin chào các bạn.') + L(2133, CAM_A) + L(2140, CAM_B) + L(2148, CAM_C) + L(2700, 'Đây là câu thật ở bốn lăm phút.') + L(2712, CAM_A) + L(2740, CAM_B) + L(2747, CAM_C), finish: 'STOP' }] }];
+        for (let i = 0; i < 10; i++) scripts.push(replayAgain);
+        const t = longRun(scripts);
+        const out = await t.run();
+        expect(t.model.calls).toHaveLength(1 + resumeAttemptsFor(VLOG_END));
+        expect(t.incompletes).toHaveLength(1);
+        expect(t.incompletes[0].reason).toBe('replay');
+        expect(out.some(m => m.seconds > 2700)).toBe(false);
+        expect(secs(out)).toEqual([0, 2133, 2140, 2148, 2700]);
+    });
+
+    it('되풀이가 없으면 예전과 똑같다(요청 1번)', async () => {
+        const t = longRun([{ steps: [{ text: L(0, 'Xin chào.') + L(2133, CAM_A) + L(2140, CAM_B) + L(VLOG_END - 30, 'Tạm biệt.'), finish: 'STOP' }] }]);
+        await t.run();
+        expect(t.model.calls).toHaveLength(1);
+        expect(t.cuts).toHaveLength(0);
     });
 });
