@@ -1,5 +1,6 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
+import { readMp4AacTrack, extractAudioWavInPieces } from './mp4AudioPieces';
 
 let ffmpegInstance = null;
 let isLoading = false;
@@ -74,7 +75,26 @@ function encodeWAV(samples, sampleRate) {
  * @param {number} targetRate 목표 샘플레이트 (기본 16000)
  * @returns {Promise<Blob>} audio/wav Blob
  */
+// 소리가 이보다 길면(초) 통째로 풀지 않고 조각씩 풀어 이어 붙인다(MP4 + AAC일 때).
+// 통째로 풀면 1시간에 약 1GB를 써서 2시간 넘는 영상은 휴대폰 크롬이 멈췄다(2026-12-16).
+export const PIECE_MIN_SEC = 3600;
+
 export async function extractAudioWav(file, targetRate = TARGET_SAMPLE_RATE) {
+    // 긴 MP4는 조각씩 푼다. 지원하지 않는 파일이거나 실패하면 아래 예전 방식으로 간다.
+    try {
+        const track = await readMp4AacTrack(file);
+        if (track && track.durationSec > PIECE_MIN_SEC) {
+            const t0 = Date.now();
+            const wav = await extractAudioWavInPieces(file, { track, targetRate });
+            if (wav) {
+                console.log(`[Audio] 긴 소리를 조각씩 풀어 이음: ${Math.round(track.durationSec)}초, ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
+                return wav;
+            }
+        }
+    } catch (e) {
+        console.warn('[Audio] 조각씩 풀기 실패, 통째로 풉니다:', e && e.message);
+    }
+
     let arrayBuffer = await file.arrayBuffer();
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) throw new Error('AudioContext 미지원 브라우저');
