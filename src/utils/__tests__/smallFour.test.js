@@ -65,19 +65,19 @@ describe('① 말소리가 거의 없는 영상 경고', () => {
     });
 });
 
-describe('② ⚡ 칸 뜻도 가리기', () => {
+describe('② ⚡ 칸 뜻도 빨간색으로 (2026-12-16부터 가리지 않음)', () => {
     const tail = ' 〔⚡sờ vắng: 사라지다·행방불명〕';
     const text = (parts) => parts.map(p => p.text).join('');
-    it('괄호 풀이에서 가린 sờ·vắng이 ⚡ 표현에 나오면 뜻을 가린다(04:51 "Đi sờ vắng rồi.")', () => {
+    it('의심 단어 sờ·vắng이 ⚡ 표현에 나오면 표현과 뜻을 빨간 조각으로 — 글자는 그대로(04:51 "Đi sờ vắng rồi.")', () => {
         const out = maskSuspectFlash(tail, ['sờ', 'vắng']);
-        expect(text(out)).toBe(` 〔⚡sờ vắng: ${SUSPECT_NOTE}〕`);
+        expect(text(out)).toBe(tail);
         expect(out.filter(p => p.type !== 'text')).toEqual([
             { type: 'suspect-word', text: 'sờ vắng' },
-            { type: 'suspect-note', text: SUSPECT_NOTE },
+            { type: 'suspect-note', text: '사라지다·행방불명' },
         ]);
     });
     it('의심 단어가 두 단어짜리여도, 대소문자가 달라도', () => {
-        expect(text(maskSuspectFlash('〔⚡Sờ vắng: 사라지다〕', ['sờ vắng']))).toBe(`〔⚡Sờ vắng: ${SUSPECT_NOTE}〕`);
+        expect(text(maskSuspectFlash('〔⚡Sờ vắng: 사라지다〕', ['sờ vắng']))).toBe('〔⚡Sờ vắng: 사라지다〕');
     });
     it('⚡ 표현이 의심 단어와 겹치지 않으면, 의심 단어가 없으면, 옛 "⚡실제:"면 그대로(null)', () => {
         expect(maskSuspectFlash(' 〔⚡quẩy: 클럽 가서 놀다〕', ['khanh'])).toBeNull();
@@ -86,10 +86,10 @@ describe('② ⚡ 칸 뜻도 가리기', () => {
         expect(maskSuspectFlash(' 〔⚡실제: 이성에게 관심 표현하다〕', ['sờ'])).toBeNull();
         expect(maskSuspectFlash('', ['sờ'])).toBeNull();
     });
-    it('화면: 빨간 안내로 그리고, 지어낸 뜻은 안 보인다', () => {
+    it('화면: 뜻은 그대로 보이고 빨간색으로 칠한다(안내 문구로 가리지 않음)', () => {
         const html = renderToStaticMarkup(createElement(FlashTail, { text: tail, suspectWords: ['vắng'] }));
-        expect(html).toContain(SUSPECT_NOTE);
-        expect(html).not.toContain('행방불명');
+        expect(html).not.toContain(SUSPECT_NOTE);
+        expect(html).toContain('행방불명');
         expect(html).toContain('text-rose-600');
         const plainHtml = renderToStaticMarkup(createElement(FlashTail, { text: tail, suspectWords: ['khanh'] }));
         expect(plainHtml).toContain('사라지다·행방불명');

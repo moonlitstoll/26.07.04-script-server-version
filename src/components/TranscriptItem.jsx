@@ -96,7 +96,7 @@ const TranscriptItem = memo(({
             .split('\n').filter(l => l.trim()).map(l => splitBreakdown(tidyGlosses(l, { hideAddedNote: true, fixArrows: true })));
     }, [item.analysis]);
     const hasBreakdown = analysisLines.some(([, b]) => b);
-    // 딱지 검사가 짚은 의심 단어 — 괄호 속 풀이의 뜻을 "잘못 들었을 수 있어요"로 가린다(utils/suspectGloss.js).
+    // 딱지 검사가 짚은 의심 단어 — 괄호 속 풀이에서 그 단어와 뜻을 빨간색으로 칠한다(뜻은 가리지 않음, 2026-12-16 · utils/suspectGloss.js).
     // 번역 줄과 초록 글자 옆 뜻은 그대로(2026-12-13 사용자에게 보인 화면 그대로)
     const suspectWords = useMemo(() => suspectWordsOf(item), [item]);
 

@@ -10,9 +10,10 @@ import { maskSuspectGlosses, maskSuspectFlash } from '../utils/suspectGloss';
 // 글자색·크기·굵기는 감싸는 쪽이 정한다. renderText 는 글자 조각을 그리는 함수(대본 카드는 **굵게** 처리를 넘긴다).
 const WORD = 'text-sky-700 dark:text-sky-300';
 const MARK = 'text-slate-400 dark:text-slate-500';
-// 잘못 받아쓴 것 같은 단어(딱지 검사가 짚은 것): 물결 밑줄 + 뜻 자리에 빨간 "잘못 들었을 수 있어요" (utils/suspectGloss.js, 2026-12-13)
-const SUSPECT_WORD = `${WORD} underline decoration-wavy decoration-rose-500 dark:decoration-rose-400 decoration-[1.5px] underline-offset-4`;
-const SUSPECT_NOTE = 'text-rose-600 dark:text-rose-300 font-semibold';
+// 잘못 받아쓴 것 같은 단어(딱지 검사가 짚은 것): 단어는 빨간 글자 + 물결 밑줄, 뜻은 가리지 않고 빨간 글자로 (utils/suspectGloss.js).
+// 2026-12-13엔 뜻 자리를 "잘못 들었을 수 있어요"로 가렸는데, 2026-12-16 사용자가 뜻은 그대로 보이고 빨간색으로만 표시하게 바꿈.
+const SUSPECT_WORD = 'text-rose-600 dark:text-rose-300 underline decoration-wavy decoration-rose-500 dark:decoration-rose-400 decoration-[1.5px] underline-offset-4';
+const SUSPECT_NOTE = 'text-rose-600 dark:text-rose-300';
 
 export default function GlossText({ text, keyPrefix = 'g', renderText = (t) => t, suspectWords = null }) {
     return maskSuspectGlosses(splitGlossPairs(text), suspectWords).map((u, i) => (
@@ -30,7 +31,7 @@ export default function GlossText({ text, keyPrefix = 'g', renderText = (t) => t
     ));
 }
 
-// 줄 끝 ⚡ 칸(〔⚡표현: 뜻〕) — 괄호 풀이에서 가린 단어가 여기 나오면 뜻도 같은 빨간 글로 가린다(2026-12-13).
+// 줄 끝 ⚡ 칸(〔⚡표현: 뜻〕) — 의심 단어가 여기 나오면 표현과 뜻을 같은 빨간 글로 칠한다(2026-12-13, 12-16부터 뜻은 가리지 않음).
 // 가릴 것이 없으면 받은 글 그대로.
 export function FlashTail({ text, suspectWords = null }) {
     const parts = maskSuspectFlash(text, suspectWords);

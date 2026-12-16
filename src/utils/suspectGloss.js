@@ -1,4 +1,6 @@
-// 지어낸 뜻 가리기 (2026-12-13 사용자 결정 '지어낸 뜻 가리기: 만들기').
+// 의심 단어 빨간 표시 (2026-12-13 '지어낸 뜻 가리기'로 시작 → 2026-12-16 사용자 결정으로 뜻은 가리지 않고 빨간색으로만 표시).
+// 2026-12-16: "틀린 것 같아 보이는 것도 뜻이 안 나오게 하지 말고 분석은 똑같이, 해설에는 빨간색으로 쳐 놓고 내가 보고 골라서 재전사"
+//  → 뜻 글자는 그대로 두고 단어(물결 밑줄)와 뜻을 빨간색으로 칠하기만 한다. 아래 '가린다'는 설명은 처음 만들 때의 것.
 // 잘못 받아쓴 단어에도 번역이 그럴듯한 뜻을 지어 붙인다(예: 실제 'đan khăn'(목도리를 뜨다)을 'khanh'으로 받아쓰고 "칭얼거리다").
 // 딱지 검사(따로 묻기, services/suspectCheck.js)가 짚은 의심 단어의 괄호 속 풀이만 "잘못 들었을 수 있어요"로 바꿔 보인다.
 // 추가 요청 없음. 번역 줄(파란 칸)과 초록 글자 바로 옆 뜻은 그대로 둔다(사용자에게 보인 화면 그림대로 — 이번엔 안 건드림).
@@ -33,7 +35,7 @@ export function isSuspectTerm(term, suspectWords) {
 
 /**
  * splitGlossPairs 결과에서 의심 단어 묶음의 뜻을 바꾼다. 반환 모양은 같고, 바꾼 묶음은
- * 단어 조각 type 'suspect-word', 뜻 자리 type 'suspect-note'(글자 = SUSPECT_NOTE)가 된다.
+ * 단어 조각 type 'suspect-word', 뜻 자리 type 'suspect-note'(글자 = 원래 뜻, 2026-12-16부터 가리지 않음)가 된다.
  * 뜻 앞 공백과 마지막 묶음의 닫는 괄호는 남긴다. 가릴 단어가 없으면 받은 배열을 그대로 돌려준다.
  */
 export function maskSuspectGlosses(units, suspectWords) {
@@ -50,6 +52,8 @@ export function maskSuspectGlosses(units, suspectWords) {
         const meaning = u.parts.slice(ci + 1, end).map(p => p.text).join('');
         const lead = meaning.match(/^\s*/)[0];
         const tail = ui === units.length - 1 ? (meaning.match(/\s*\)\s*$/) || [''])[0] : (meaning.match(/\s*$/) || [''])[0];
+        const core = meaning.slice(lead.length, meaning.length - tail.length);
+        if (!core) return u;
         changed = true;
         return {
             ...u,
@@ -58,7 +62,7 @@ export function maskSuspectGlosses(units, suspectWords) {
                 { type: 'suspect-word', text: u.parts[wi].text },
                 ...u.parts.slice(wi + 1, ci + 1),
                 ...(lead ? [{ type: 'text', text: lead }] : []),
-                { type: 'suspect-note', text: SUSPECT_NOTE },
+                { type: 'suspect-note', text: core }, // 뜻은 그대로(빨간색으로만 그린다, 2026-12-16)
                 ...(tail ? [{ type: 'text', text: tail }] : []),
                 ...u.parts.slice(end),
             ],
@@ -86,7 +90,7 @@ export function maskSuspectFlash(tail, suspectWords) {
         out.push({ type: 'text', text: s.slice(at, m.index) + m[1] });
         out.push({ type: 'suspect-word', text: m[2] });
         out.push({ type: 'text', text: m[3] + m[4] });
-        out.push({ type: 'suspect-note', text: SUSPECT_NOTE });
+        out.push({ type: 'suspect-note', text: m[5] }); // 뜻은 그대로(빨간색으로만, 2026-12-16)
         out.push({ type: 'text', text: m[6] });
         at = m.index + m[0].length;
     }

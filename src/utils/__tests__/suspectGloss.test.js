@@ -1,5 +1,5 @@
 // 지어낸 뜻 가리기 (utils/suspectGloss.js, 2026-12-13 사용자 결정). 예문은 시험 보고서(report-2.md)의 실제 문장이다.
-// 지키는 것: 의심 단어의 괄호 속 뜻만 "잘못 들었을 수 있어요"로 바뀌고, 나머지 글자(괄호·더하기·다른 단어 뜻)는 한 글자도 안 바뀐다.
+// 2026-12-16부터 뜻은 가리지 않는다: 의심 단어와 그 뜻이 빨간 조각(suspect-word·suspect-note)으로 표시만 되고, 글자는 한 글자도 안 바뀐다.
 // 번역 줄·초록 글자 옆 뜻은 그대로(소스 단정).
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
@@ -14,20 +14,27 @@ describe('의심 단어의 풀이만 바꾼다', () => {
     it('가운데 묶음: khanh의 "칭얼거리다"만 바뀐다', () => {
         const g = '(Con bé: 저 아이 + đang: ~하는 중 + khanh: 칭얼거리다 + này: ~네)';
         const out = maskSuspectGlosses(splitGlossPairs(g), ['khanh']);
-        expect(join(out)).toBe(`(Con bé: 저 아이 + đang: ~하는 중 + khanh: ${SUSPECT_NOTE} + này: ~네)`);
-        expect(kinds(out)).toEqual(['suspect-word:khanh', `suspect-note:${SUSPECT_NOTE}`]);
+        expect(join(out)).toBe(g);
+        expect(kinds(out)).toEqual(['suspect-word:khanh', 'suspect-note:칭얼거리다']);
+        expect(join(out)).not.toContain(SUSPECT_NOTE);
     });
     it('마지막 묶음: 닫는 괄호는 남는다. 두 단어짜리 의심 말도', () => {
         const g = '(Ta: 나 + sẽ: ~할 것이다 + lằng nhằng: 귀찮게 굴다←얽히다)';
-        expect(join(maskSuspectGlosses(splitGlossPairs(g), ['lằng nhằng']))).toBe(`(Ta: 나 + sẽ: ~할 것이다 + lằng nhằng: ${SUSPECT_NOTE})`);
+        const out = maskSuspectGlosses(splitGlossPairs(g), ['lằng nhằng']);
+        expect(join(out)).toBe(g);
+        expect(kinds(out)).toEqual(['suspect-word:lằng nhằng', 'suspect-note:귀찮게 굴다←얽히다']);
     });
     it('첫 묶음, 대소문자·문장부호가 달라도 같은 말', () => {
         const g = '(Sơ vin: 깔끔하게 입다 + có phải: ~해야 하다 + lăn tăn: 걱정하다)';
-        expect(join(maskSuspectGlosses(splitGlossPairs(g), ['sơ vin,']))).toBe(`(Sơ vin: ${SUSPECT_NOTE} + có phải: ~해야 하다 + lăn tăn: 걱정하다)`);
+        const out = maskSuspectGlosses(splitGlossPairs(g), ['sơ vin,']);
+        expect(join(out)).toBe(g);
+        expect(kinds(out)).toEqual(['suspect-word:Sơ vin', 'suspect-note:깔끔하게 입다']);
     });
     it('쌍점 앞을 띄어 써도', () => {
         const g = '(lữa : 불 + đây: 여기)';
-        expect(join(maskSuspectGlosses(splitGlossPairs(g), ['lữa']))).toBe(`(lữa : ${SUSPECT_NOTE} + đây: 여기)`);
+        const out = maskSuspectGlosses(splitGlossPairs(g), ['lữa']);
+        expect(join(out)).toBe(g);
+        expect(kinds(out)).toEqual(['suspect-word:lữa', 'suspect-note:불']);
     });
     it('의심 단어가 풀이에 없거나 가릴 단어가 없으면 그대로(같은 배열)', () => {
         const u = splitGlossPairs('(Khổ: 힘들다 + quá: 너무)');
