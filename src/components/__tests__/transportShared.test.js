@@ -54,8 +54,13 @@ describe('App은 묶음 하나를 두 자리에 넘긴다', () => {
         for (const word of ['handlePrev', 'handleNext', 'toggleLoop', 'togglePlay', 'onCycleAnalysis', 'isPlaying']) expect(tag, word).not.toContain(word);
     });
     it('고치기(문장 선택) 중과 설정이 끔일 때는 띄우지 않는다', () => {
-        expect(app).toContain("{config.floatSide !== 'off' && !selectMode && (");
-    });    it('설정의 진하기를 떠 있는 버튼에 넘기고, 버튼은 그 값을 쓴다(고정값 아님)', () => {
+        expect(app).toContain('{config.floatOn && !selectMode && (');
+    });
+    it('설정의 좌우 자리를 떠 있는 버튼에 넘기고, 버튼은 그 값으로 자리를 잡는다', () => {
+        expect(app).toMatch(/<FloatingTransport [^>]*xPct=\{config\.floatX\}/);
+        expect(float).toContain('left: floatLeftCss({ xPct, size }),');
+    });
+    it('설정의 진하기를 떠 있는 버튼에 넘기고, 버튼은 그 값을 쓴다(고정값 아님)', () => {
         expect(app).toMatch(/<FloatingTransport [^>]*alphaPct=\{config\.floatAlpha\}/);
         expect(float).toContain('clampFloatAlpha(alphaPct) / 100');
     });

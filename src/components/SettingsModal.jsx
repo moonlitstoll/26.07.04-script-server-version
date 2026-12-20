@@ -7,7 +7,7 @@ import { SPEECH_TAIL_PAD, TAIL_PAD_MIN, TAIL_PAD_MAX } from '../utils/speechSegm
 import { mediaStore } from '../utils/MediaStore';
 import { useEscapeToClose } from '../hooks/useEscapeToClose';
 import { THEME_OPTIONS } from '../utils/theme';
-import { FLOAT_SIDES, FLOAT_TOP_MIN, FLOAT_TOP_MAX, FLOAT_TOP_STEP, FLOAT_ALPHA_MIN, FLOAT_ALPHA_MAX, FLOAT_ALPHA_STEP, FLOAT_ORDER, clampFloatAlpha, placeFloat } from '../utils/floatTransport';
+import { FLOAT_X_MIN, FLOAT_X_MAX, FLOAT_TOP_MIN, FLOAT_TOP_MAX, FLOAT_TOP_STEP, FLOAT_ALPHA_MIN, FLOAT_ALPHA_MAX, FLOAT_ALPHA_STEP, FLOAT_ORDER, clampFloatAlpha, clampFloatX, placeFloat } from '../utils/floatTransport';
 import OfflineStatus from './OfflineStatus';
 
 const MARKER_PRESETS = ['※', '#', '|', '·', '❖', '∂', '¤'];
@@ -18,11 +18,11 @@ const formatBytes = (b) => {
     return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(0)} MB`;
 };
 
-// 한 손 버튼 높이·진하기 미리보기: 설정 창이 화면을 덮어 뒤의 버튼이 안 보이므로, 작은 휴대폰 그림에 같은 계산(placeFloat)으로 자리를 그린다.
+// 한 손 버튼 자리·진하기 미리보기: 설정 창이 화면을 덮어 뒤의 버튼이 안 보이므로, 작은 휴대폰 그림에 같은 계산(placeFloat)으로 자리를 그린다.
 // 그림 속 대본 영역은 휴대폰에서 보통 나오는 높이(520px)를 줄인 것이다.
 const PREVIEW_AREA_H = 520;
 const PREVIEW_SCALE = 0.22;
-const FloatPreview = ({ side, topPct, alphaPct }) => {
+const FloatPreview = ({ xPct, topPct, alphaPct }) => {
     const { top, size, gap } = placeFloat({ areaH: PREVIEW_AREA_H, topPct });
     const k = PREVIEW_SCALE;
     const dot = Math.round(size * k);
@@ -31,12 +31,16 @@ const FloatPreview = ({ side, topPct, alphaPct }) => {
             <div className="h-[10px] bg-slate-200 dark:bg-slate-700" />
             <div className="relative px-1.5 py-1.5 space-y-[5px]" style={{ height: `${Math.round(PREVIEW_AREA_H * k)}px` }}>
                 {Array.from({ length: 13 }, (_, i) => (
-                    <div key={i} className="h-[3px] rounded bg-slate-200 dark:bg-slate-700" style={{ width: `${[92, 70, 84, 55][i % 4]}%` }} />
+                    <div key={i} className="relative h-[3px]">
+                        <div className="h-full rounded bg-slate-200 dark:bg-slate-700" style={{ width: `${[92, 70, 84, 55][i % 4]}%` }} />
+                        {/* 카드의 복사 아이콘 자리(실제 오른쪽 17px, 16px 크기를 같은 비율로) — 버튼과 겹치는지 보라고 그린다 */}
+                        {i % 2 === 1 && <span data-copy-mark className="absolute right-[-2px] -top-px w-[4px] h-[4px] border border-slate-400 dark:border-slate-400" />}
+                    </div>
                 ))}
                 <div
                     data-float-preview
-                    className={`absolute flex flex-col ${side === 'left' ? 'left-1' : 'right-1'}`}
-                    style={{ top: `${Math.round(top * k)}px`, gap: `${Math.max(1, Math.round(gap * k))}px`, opacity: clampFloatAlpha(alphaPct) / 100 }}
+                    className="absolute flex flex-col"
+                    style={{ top: `${Math.round(top * k)}px`, left: `calc(2px + (100% - ${dot + 4}px) * ${clampFloatX(xPct) / 100})`, gap: `${Math.max(1, Math.round(gap * k))}px`, opacity: clampFloatAlpha(alphaPct) / 100 }}
                 >
                     {/* 진짜 버튼과 같은 색(transportLooks의 FLOAT_LOOK)이라야 고른 진하기가 실제와 비슷하게 보인다 */}
                     {FLOAT_ORDER.map((kind) => (
@@ -199,27 +203,27 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">시스템 = 휴대폰·PC의 다크 모드 설정을 따라갑니다.</p>
                     </div>
 
-                    {/* 한 손 버튼 — 고르면 바로 적용. 켜면 높이 막대와 작은 휴대폰 그림이 나온다. */}
+                    {/* 한 손 버튼 — 고르면 바로 적용. 켜면 높이·좌우·진하기 막대와 작은 휴대폰 그림이 나온다. */}
                     <div className="space-y-2 pt-4 border-t border-slate-50 dark:border-slate-700/60">
                         <label className="text-sm font-bold text-slate-700 dark:text-slate-300">한 손 버튼</label>
                         <div className="flex w-full rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-                            {FLOAT_SIDES.map((v) => (
+                            {[false, true].map((v) => (
                                 <button
-                                    key={v}
-                                    onClick={() => updateField('floatSide', v)}
-                                    aria-pressed={config.floatSide === v}
-                                    className={`flex-1 py-2 text-sm font-bold transition-colors ${config.floatSide === v
+                                    key={String(v)}
+                                    onClick={() => updateField('floatOn', v)}
+                                    aria-pressed={config.floatOn === v}
+                                    className={`flex-1 py-2 text-sm font-bold transition-colors ${config.floatOn === v
                                         ? 'bg-indigo-600 text-white'
                                         : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
                                 >
-                                    {{ off: '끔', left: '왼쪽', right: '오른쪽' }[v]}
+                                    {v ? '켬' : '끔'}
                                 </button>
                             ))}
                         </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">이전·재생·다음·반복·번역 보기 버튼을 대본 옆에 흐리게 한 벌 더 띄웁니다. 아래 줄 버튼과 똑같이 움직입니다.</p>
-                        {config.floatSide !== 'off' && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">이전·재생·다음·반복·번역 보기 버튼을 대본 위에 흐리게 한 벌 더 띄웁니다. 아래 줄 버튼과 똑같이 움직입니다.</p>
+                        {config.floatOn && (
                             <div className="flex items-center gap-4 pt-1">
-                                <FloatPreview side={config.floatSide} topPct={config.floatTop} alphaPct={config.floatAlpha} />
+                                <FloatPreview xPct={config.floatX} topPct={config.floatTop} alphaPct={config.floatAlpha} />
                                 <div className="flex-1 min-w-0">
                                     <div className="flex items-center justify-between">
                                         <label htmlFor="float-top" className="text-sm font-bold text-slate-700 dark:text-slate-300">높이</label>
@@ -240,6 +244,24 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                         <span>아래</span>
                                     </div>
                                     <div className="flex items-center justify-between mt-3">
+                                        <label htmlFor="float-x" className="text-sm font-bold text-slate-700 dark:text-slate-300">좌우</label>
+                                        <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{config.floatX}%</span>
+                                    </div>
+                                    <input
+                                        id="float-x"
+                                        type="range"
+                                        min={FLOAT_X_MIN}
+                                        max={FLOAT_X_MAX}
+                                        step={1}
+                                        value={config.floatX}
+                                        onChange={(e) => updateField('floatX', parseInt(e.target.value, 10))}
+                                        className="w-full h-2 mt-3 bg-slate-100 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                                    />
+                                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mt-2 font-bold px-1">
+                                        <span>왼쪽</span>
+                                        <span>오른쪽</span>
+                                    </div>
+                                    <div className="flex items-center justify-between mt-3">
                                         <label htmlFor="float-alpha" className="text-sm font-bold text-slate-700 dark:text-slate-300">진하기</label>
                                         <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{config.floatAlpha}%</span>
                                     </div>
@@ -257,7 +279,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                         <span>흐리게</span>
                                         <span>진하게</span>
                                     </div>
-                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">왼쪽 그림에서 자리와 진하기를 확인하세요. 눌러도 진하기는 그대로입니다.</p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">왼쪽 그림의 작은 네모가 복사 버튼입니다. 겹치지 않게 좌우를 맞춰 보세요.</p>
                                 </div>
                             </div>
                         )}

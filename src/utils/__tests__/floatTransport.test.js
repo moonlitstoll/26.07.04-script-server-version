@@ -2,7 +2,7 @@
 // 숫자는 휴대폰에서 실제로 나오는 대본 영역 높이로 박아 둔다(상수를 그대로 단정에 쓰면 기준을 바꿔도 같이 움직인다).
 import { describe, it, expect } from 'vitest';
 import {
-    placeFloat, clampFloatTop, normalizeFloatSide, FLOAT_ORDER, DEFAULT_FLOAT_ALPHA, clampFloatAlpha,
+    placeFloat, clampFloatTop, readFloatOn, readFloatX, clampFloatX, floatLeftCss, FLOAT_ORDER, DEFAULT_FLOAT_ALPHA, clampFloatAlpha,
 } from '../floatTransport';
 
 describe('placeFloat — 버튼 묶음 자리', () => {
@@ -33,10 +33,30 @@ describe('placeFloat — 버튼 묶음 자리', () => {
 });
 
 describe('저장값 규칙', () => {
-    it('자리는 끔·왼쪽·오른쪽만, 그 밖은 끔', () => {
-        expect(normalizeFloatSide('left')).toBe('left');
-        expect(normalizeFloatSide('right')).toBe('right');
-        for (const bad of [null, undefined, '', 'top', 'LEFT', 'true']) expect(normalizeFloatSide(bad), String(bad)).toBe('off');
+    it('켬·끔: 새 값이 먼저, 없으면 예전 왼쪽·오른쪽을 켬으로, 그 밖은 끔', () => {
+        expect(readFloatOn('true', null)).toBe(true);
+        expect(readFloatOn('false', 'right')).toBe(false);
+        expect(readFloatOn(null, 'right')).toBe(true);
+        expect(readFloatOn(null, 'left')).toBe(true);
+        for (const bad of [null, undefined, '', 'off', 'top', 'LEFT', 'true']) expect(readFloatOn(null, bad), String(bad)).toBe(false);
+        expect(readFloatOn('abc', 'right')).toBe(true);
+    });
+    it('좌우: 새 값이 먼저, 없으면 예전 왼쪽은 0 · 나머지는 100(쓰던 자리 그대로)', () => {
+        expect(readFloatX('84', 'right')).toBe(84);
+        expect(readFloatX('0', 'right')).toBe(0);
+        expect(readFloatX(null, 'left')).toBe(0);
+        expect(readFloatX(null, 'right')).toBe(100);
+        expect(readFloatX(null, null)).toBe(100);
+        expect(readFloatX('abc', 'left')).toBe(0);
+        expect(clampFloatX(-5)).toBe(0);
+        expect(clampFloatX(300)).toBe(100);
+        expect(clampFloatX(undefined)).toBe(100);
+    });
+    it('좌우 자리: 양 끝에서 버튼이 가장자리 10px 안쪽(둘레 여유 6px 빼면 4px)', () => {
+        // 44 + 여유 6×2 + 끝 4×2 = 64
+        expect(floatLeftCss({ xPct: 0, size: 44 })).toBe('calc(4px + (100% - 64px) * 0)');
+        expect(floatLeftCss({ xPct: 100, size: 44 })).toBe('calc(4px + (100% - 64px) * 1)');
+        expect(floatLeftCss({ xPct: 80, size: 30 })).toBe('calc(4px + (100% - 50px) * 0.8)');
     });
     it('높이는 10~90으로 가두고 숫자가 아니면 60', () => {
         expect(clampFloatTop('35')).toBe(35);
@@ -56,13 +76,13 @@ describe('정한 것', () => {
         expect(DEFAULT_FLOAT_ALPHA).toBe(20);
     });
 
-    it('진하기는 10~60%, 10% 단위로 가둔다(오염값은 기본 20%)', () => {
+    it('진하기는 1~60%, 1% 단위로 가둔다(오염값은 기본 20%)', () => {
         expect(clampFloatAlpha(20)).toBe(20);
         expect(clampFloatAlpha('40')).toBe(40);
-        expect(clampFloatAlpha(34)).toBe(30);
-        expect(clampFloatAlpha(35)).toBe(40);
-        expect(clampFloatAlpha(0)).toBe(10);
-        expect(clampFloatAlpha(5)).toBe(10);
+        expect(clampFloatAlpha(34.4)).toBe(34);
+        expect(clampFloatAlpha(3)).toBe(3);
+        expect(clampFloatAlpha(0)).toBe(1);
+        expect(clampFloatAlpha(-5)).toBe(1);
         expect(clampFloatAlpha(70)).toBe(60);
         expect(clampFloatAlpha(100)).toBe(60);
         expect(clampFloatAlpha('abc')).toBe(20);

@@ -188,7 +188,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 
 ### 한 손 버튼 — 「한 손 버튼 (2026-12-08)」
 
-- 진하기는 눌러도 그대로 — 누를 때 진해지게 되돌리지 말 것.
+- 설정은 끔/켬 + 높이·좌우·진하기(1~60%) 막대. 진하기는 눌러도 그대로 — 누를 때 진해지게 되돌리지 말 것.
 - **버튼 동작은 `components/TransportButtons.jsx` 한 곳에만 둔다** — 아래 줄과 떠 있는 버튼은 App의 `transport` 묶음 하나를 받는다. 한쪽에만 동작·값을 따로 넣지 말 것(`transportShared.test.js`).
 - 떠 있는 버튼은 대본 스크롤 영역의 첫 자식(높이 0 sticky) — 영역 밖에 겹쳐 올리지 말 것. 고치기 중에는 숨긴다.
 
@@ -196,7 +196,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 
 - `SettingsModal`은 `{config, updateField, onLockVault, onClose}` props 수신 (개별 setter 대신 `updateField` 함수 사용)
 - `EmptyState`도 동일하게 `{config, updateField}`로 설정을 전달
-- **문장 복사 버튼 (2026-12-08 사용자 결정)**: 카드 머리 줄 오른쪽 끝 아이콘, 문장만 복사(`utils/copyText.js` — 시각·화자 빼고 한 줄, 숫자 괄호 그대로). 성공은 체크 1.5초, 안내 줄은 실패할 때만. 가리기·고치기 중 숨김. 한 손 버튼이 가리면 대본을 밀어서 누른다(자리 옮기지 않기로 함).
+- **문장 복사 버튼 (2026-12-08 사용자 결정)**: 카드 머리 줄 오른쪽 끝 아이콘, 문장만 복사(`utils/copyText.js` — 시각·화자 빼고 한 줄, 숫자 괄호 그대로). 성공은 체크 1.5초, 안내 줄은 실패할 때만. 가리기·고치기 중 숨김. 한 손 버튼이 가리면 한 손 버튼을 좌우 막대로 비킨다(복사 아이콘 자리는 옮기지 않는다, 2026-12-20 사용자 결정).
 - `TranscriptItem`은 카드 내에서 문장 종결 부호(`.` `?` `!`) 기준 시각적 줄바꿈 처리. drill 관련 props(`drillMode/difficulty/drillRound`) 추가됨. **memo 컴포넌트이므로 App은 콜백을 안정 참조(useCallback/idx는 컴포넌트 내부에서 바인딩)로 넘겨 재생 중 currentTime 틱마다 전체 카드가 리렌더되지 않게 함.**
 - **모달 공통**: `SettingsModal`/`CacheHistoryModal`/`TrashModal`/`ConfirmModal`은 `useEscapeToClose` + backdrop `onClick`(내용은 `stopPropagation`)로 ESC·배경 클릭 닫기. SettingsModal의 ESC/배경은 '유지', 명시적 Cancel만 스냅샷 복원.
 

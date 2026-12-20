@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { TransportButton } from './TransportButtons';
 import { FLOAT_LOOK } from './transportLooks';
-import { FLOAT_ORDER, clampFloatAlpha, FLOAT_HIT_PAD, FLOAT_EDGE, placeFloat } from '../utils/floatTransport';
+import { FLOAT_ORDER, clampFloatAlpha, FLOAT_HIT_PAD, floatLeftCss, placeFloat } from '../utils/floatTransport';
 
 // 한 손 버튼: 대본 위에 흐리게 떠 있는 이전·재생·다음·반복·번역 보기.
 // 버튼 자체는 아래 줄과 같은 부품(TransportButton)이고, 여기는 자리·진하기만 맡는다.
@@ -10,8 +10,9 @@ import { FLOAT_ORDER, clampFloatAlpha, FLOAT_HIT_PAD, FLOAT_EDGE, placeFloat } f
 // 스크롤 영역 밖에 겹쳐 올리면 버튼 위에서 시작한 밀기가 대본을 못 움직인다 — 안에 두면 평소처럼 밀린다
 // (밀면 브라우저가 pointercancel을 보내 꾹 누르기도 취소된다).
 // areaRef = 대본 스크롤 영역. 높이를 재서 묶음이 영역 밖으로 안 나가게 한다(영상을 키우면 영역이 낮아진다).
-// alphaPct = 진하기(설정 %, 10~60). 눌러도 그대로다 — 누를 때 진해지면 그 순간 뒤의 글자가 가려진다(2026-12-08 사용자 요청).
-const FloatingTransport = ({ transport, side, topPct, alphaPct, areaRef }) => {
+// xPct = 좌우 자리(0 왼쪽 끝 ~ 100 오른쪽 끝).
+// alphaPct = 진하기(설정 %, 1~60). 눌러도 그대로다 — 누를 때 진해지면 그 순간 뒤의 글자가 가려진다(2026-12-08 사용자 요청).
+const FloatingTransport = ({ transport, xPct, topPct, alphaPct, areaRef }) => {
     const [areaH, setAreaH] = useState(0);
 
     useEffect(() => {
@@ -38,11 +39,11 @@ const FloatingTransport = ({ transport, side, topPct, alphaPct, areaRef }) => {
             <div
                 role="group"
                 aria-label="한 손 버튼"
-                data-float-transport={side}
+                data-float-transport
                 className="absolute flex flex-col pointer-events-auto transition-opacity duration-150"
                 style={{
                     top: `${top - FLOAT_HIT_PAD}px`,
-                    [side === 'left' ? 'left' : 'right']: `${FLOAT_EDGE - FLOAT_HIT_PAD}px`,
+                    left: floatLeftCss({ xPct, size }),
                     padding: `${FLOAT_HIT_PAD}px`,
                     gap: `${gap}px`,
                     '--fs': `${size}px`,
