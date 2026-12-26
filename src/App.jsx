@@ -345,15 +345,6 @@ const App = () => {
     showToast({ message, type: 'success', duration: 2000 });
   }, [updateField, config.loopGroupSize, showToast, armLoop]);
   const cycleRepeat = useCallback(() => setRepeatMode(nextRepeatMode(repeatModeRef.current)), [setRepeatMode]);
-  // 키보드 Enter(구간 반복): 문장 반복(한 문장·묶음)과 그 밖의 방식을 오간다 — 마지막으로 쓴 쪽으로 돌아간다
-  const lastPlainModeRef = useRef(isLoopMode(repeatMode) ? 'script' : repeatMode);
-  const lastLoopModeRef = useRef(isLoopMode(repeatMode) ? repeatMode : (clampLoopGroupSize(config.loopGroupSize) > 1 ? 'group' : 'line'));
-  useEffect(() => {
-    if (isLoopMode(repeatMode)) lastLoopModeRef.current = repeatMode; else lastPlainModeRef.current = repeatMode;
-  }, [repeatMode]);
-  const toggleLoopKey = useCallback(() => {
-    setRepeatMode(isLoopMode(repeatModeRef.current) ? lastPlainModeRef.current : lastLoopModeRef.current);
-  }, [setRepeatMode]);
 
   // 묶음 크기 변경: 2 이상을 고르면 묶음 반복으로 바꾼다(안 바꾸면 "골랐는데 아무 일도 안 남"이 된다).
   // 1을 고르면 묶음 반복 중일 때만 한 문장 반복으로. 묶음 수는 2 이상만 기억한다(다음에 묶음으로 돌아올 때 쓴다).
@@ -515,6 +506,18 @@ const App = () => {
     if (repeatModeRef.current === 'group') { goNextGroup(fromArg); return; }
     if (!goScript(1, { byHold: true })) goNext(fromArg);
   }, [goScript, goNextGroup, goNext]);
+  // 키보드 ←/→ = 화면 ⏮⏭ 짧게(단 2초 규칙은 화면·잠금 화면만 — utils/prevRestart), Shift+←/→ = 길게(2026-12-26).
+  // 꾹 눌러 생긴 자동 반복(repeat)으로는 다른 대본으로 넘어가지 않는다 — 화면 버튼도 한 번 누름에 한 번만 넘어간다.
+  const keyPrev = useCallback((repeat) => {
+    if (repeat && crossesScripts() && isFirstStop(transcriptData, curIdxOf())) return;
+    if (!crossPrev()) goPrev();
+  }, [crossesScripts, transcriptData, curIdxOf, crossPrev, goPrev]);
+  const keyNext = useCallback((repeat) => {
+    if (repeat && crossesScripts() && isLastStop(transcriptData, curIdxOf())) return;
+    if (!crossNext()) goNext();
+  }, [crossesScripts, transcriptData, curIdxOf, crossNext, goNext]);
+  const keyHoldPrev = useCallback((repeat) => { if (!repeat || repeatModeRef.current === 'group') holdPrev(); }, [holdPrev]);
+  const keyHoldNext = useCallback((repeat) => { if (!repeat || repeatModeRef.current === 'group') holdNext(); }, [holdNext]);
   // 대본 끝까지 들음(전체·즐겨찾기): 다음 대본. 갈 대본이 없으면(하나뿐) 이 대본 처음부터 다시.
   useEffect(() => {
     scriptEndRef.current = () => {
@@ -1024,13 +1027,13 @@ const App = () => {
 
   // Keyboard Shortcuts
   useKeyboardShortcuts({
-    mediaUrl, activeFile, togglePlay, toggleLoop: toggleLoopKey, toggleGlobalAnalysis,
-    jumpToSentence, activeIdxRef, lastActionTimeRef, videoRef,
+    mediaUrl, activeFile, togglePlay, cycleRepeat, toggleGlobalAnalysis,
+    lastActionTimeRef, videoRef,
     onToggleHelp: () => setShowShortcuts(s => !s),
     helpOpen: showShortcuts,
     playbackRate, handleRateChange,
-    onPrevSentence: goPrev, onNextSentence: goNext,
-    onPrevGroup: goPrevGroup, onNextGroup: goNextGroup,
+    onPrev: keyPrev, onNext: keyNext,
+    onHoldPrev: keyHoldPrev, onHoldNext: keyHoldNext,
   });
 
   const removeFile = (id, e) => {
