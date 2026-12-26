@@ -224,9 +224,9 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 
 ### Keyboard Shortcuts — 「Keyboard Shortcuts (구현: `hooks/useKeyboardShortcuts.js`, 표시: `components/ShortcutsHelp.jsx`)」
 
-Space: 재생/일시정지, Enter: 반복 방식 바꾸기(반복 버튼과 같은 순환), B: 분석 토글, ←/→: 문장 이동(묶음 반복 중엔 묶음 안에서), Shift+←/→: 앞·다음 대본(묶음 반복 중엔 묶음), ↑/↓: 5초 탐색, `[`/`]`: 배속 -/+, `?`: 도움말 토글. **단축키를 추가하면 `ShortcutsHelp.jsx`의 목록도 함께 갱신할 것**(둘이 따로 관리됨). ←/→는 App의 `keyPrev`/`keyNext`, Shift는 `keyHoldPrev`/`keyHoldNext`에 위임(모드 인식).
+Space: 재생/일시정지, Enter: 반복 방식 바꾸기(반복 버튼과 같은 순환), B: 분석 토글, ←/→: 문장 이동(묶음 반복 중엔 묶음 안에서, 2초 넘게 들었으면 ←는 그 문장 처음으로), Shift+←/→: 앞·다음 대본(묶음 반복 중엔 묶음), ↑/↓: 5초 탐색, `[`/`]`: 배속 -/+, `?`: 도움말 토글. **단축키를 추가하면 `ShortcutsHelp.jsx`의 목록도 함께 갱신할 것**(둘이 따로 관리됨). ←/→는 App의 `keyPrev`/`keyNext`, Shift는 `keyHoldPrev`/`keyHoldNext`에 위임(모드 인식).
 
-- **단축키는 같은 일을 하는 화면 버튼과 같은 함수를 쓴다** — 버튼 동작을 바꾸면 단축키·도움말도 같이 볼 것(`shortcutsMatchButtons.test.js`). 꾹 누른 자동 반복으로는 대본을 넘기지 않는다. ←에 2초 규칙이 없는 것만 예외.
+- **단축키는 같은 일을 하는 화면 버튼과 같은 함수를 쓴다** — 버튼 동작을 바꾸면 단축키·도움말도 같이 볼 것(`shortcutsMatchButtons.test.js`). 꾹 누른 자동 반복으로는 대본을 넘기지 않고, ←의 2초 규칙도 쉰다(앞 문장으로 계속 감).
 
 - 묶음 반복 중: 짧게 = 묶음 안에서 한 문장씩(`stepInLoopGroup`, 앵커 안 옮김), 길게(0.4초 꾹·Shift·잠금화면) = 이전·다음 묶음. 문장을 누르면 묶음 안이면 그 문장만, 밖이면 새 묶음(`tapSentence`).
 - **마우스로 누른 칸에 초점이 남아 있어도 Space·Enter는 단축키다**(`inputModality.js#focusedByKeyboard`, Tab으로 온 경우만 그 칸 누르기).

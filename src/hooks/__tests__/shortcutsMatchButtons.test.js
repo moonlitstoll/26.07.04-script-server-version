@@ -16,6 +16,7 @@ vi.mock('react', () => ({ useRef: (v) => ({ current: v }), useEffect: (fn) => { 
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts';
 import { __setModality } from '../../utils/inputModality';
 import { stepRate } from '../../utils/playbackRates';
+import { shouldRestartLine } from '../../utils/prevRestart';
 
 const NAMES = ['togglePlay', 'cycleRepeat', 'toggleGlobalAnalysis', 'handleRateChange', 'onToggleHelp', 'onPrev', 'onNext', 'onHoldPrev', 'onHoldNext'];
 const mount = (extra = {}) => {
@@ -136,15 +137,54 @@ describe('App 배선: 버튼과 같은 함수', () => {
         expect(shortcutArgs).toContain('onHoldPrev: keyHoldPrev, onHoldNext: keyHoldNext,');
         expect(app).toMatch(/const tapNext = [^\n]*if \(!crossNext\(fromArg\)\) goNext\(fromArg\);/);
         expect(app).toMatch(/const keyNext = [\s\S]{0,160}if \(!crossNext\(\)\) goNext\(\);/);
-        expect(app).toMatch(/const keyPrev = [\s\S]{0,160}if \(!crossPrev\(\)\) goPrev\(\);/);
+        expect(transport).toContain('handlePrev: tapPrev,');
+        expect(app).toMatch(/const keyPrev = [^\n]*\n\s*if \(!repeat\) \{ tapPrev\(\); return; \}/);
         expect(app).toMatch(/const keyHoldNext = [^\n]*\) holdNext\(\);/);
         expect(app).toMatch(/const keyHoldPrev = [^\n]*\) holdPrev\(\);/);
     });
     it('꾹 눌러 생긴 자동 반복으로는 대본을 넘기지 않는다', () => {
         expect(app).toMatch(/const keyNext = [^\n]*\n\s*if \(repeat && crossesScripts\(\) && isLastStop\(/);
-        expect(app).toMatch(/const keyPrev = [^\n]*\n\s*if \(repeat && crossesScripts\(\) && isFirstStop\(/);
+        expect(app).toMatch(/const keyPrev = [^\n]*\n[^\n]*\n\s*if \(crossesScripts\(\) && isFirstStop\([^\n]*\) return;/);
         expect(app).toMatch(/const keyHoldNext = [^\n]*if \(!repeat \|\| repeatModeRef\.current === 'group'\)/);
         expect(app).toMatch(/const keyHoldPrev = [^\n]*if \(!repeat \|\| repeatModeRef\.current === 'group'\)/);
+    });
+});
+
+// App 안의 실제 함수 글을 그대로 꺼내 돌린다(사본을 따로 적지 않는다) — 한 번 누름과 꾹 누름이 2초 규칙을 다르게 쓰는지.
+describe('←의 2초 규칙: 한 번 누르면 ⏮과 같고, 꾹 누르면 앞 문장으로 계속', () => {
+    const body = (name) => app.match(new RegExp(`const ${name} = useCallback\\(([\\s\\S]*?), \\[[^\\]]*\\]\\);`))[1];
+    const data = [0, 10, 20, 30].map(seconds => ({ seconds }));
+    const run = ({ cur, now, crosses = false }) => {
+        const log = [];
+        const env = {
+            transcriptData: data, activeIdxRef: { current: cur }, videoRef: { current: { currentTime: now } }, shouldRestartLine,
+            tapSentence: (i) => { log.push(`처음 ${i}`); env.videoRef.current.currentTime = data[i].seconds; },
+            goPrev: () => { const i = env.activeIdxRef.current - 1; log.push(`앞 ${i}`); env.activeIdxRef.current = i; env.videoRef.current.currentTime = data[i].seconds; },
+            crossPrev: () => crosses && env.activeIdxRef.current === 0 && !!log.push('앞 대본'),
+            crossesScripts: () => crosses, isFirstStop: (d, i) => i === 0, curIdxOf: () => env.activeIdxRef.current,
+        };
+        const make = (name) => { env[name] = new Function(...Object.keys(env), `return ${body(name)}`)(...Object.values(env)); };
+        ['restartLineIfLong', 'tapPrev', 'keyPrev'].forEach(make);
+        return { env, log };
+    };
+    it('한 번 누름은 2초 전후 모두 ⏮ 버튼과 같다(첫 문장·앞 대본 포함)', () => {
+        for (const crosses of [false, true]) for (const [cur, now, want] of [[2, 21.5, '앞 1'], [2, 22.5, '처음 2'], [0, 2.5, '처음 0'], ...(crosses ? [[0, 1.5, '앞 대본']] : [])]) {
+            const key = run({ cur, now, crosses }), btn = run({ cur, now, crosses });
+            key.env.keyPrev(false); btn.env.tapPrev(cur);
+            expect(key.log).toEqual([want]);
+            expect(key.log).toEqual(btn.log);
+        }
+    });
+    it('두 번 누르면 그 문장 처음 → 앞 문장', () => {
+        const t = run({ cur: 2, now: 25 });
+        t.env.keyPrev(false); t.env.keyPrev(false);
+        expect(t.log).toEqual(['처음 2', '앞 1']);
+    });
+    it('꾹 누르는 동안은 2초 넘게 들은 자리여도 앞 문장으로 가고, 첫 문장에서 선다', () => {
+        const t = run({ cur: 3, now: 35, crosses: true });
+        t.env.keyPrev(false);
+        for (let i = 0; i < 5; i++) { t.env.videoRef.current.currentTime += 5; t.env.keyPrev(true); }
+        expect(t.log).toEqual(['처음 3', '앞 2', '앞 1', '앞 0']);
     });
 });
 
@@ -153,5 +193,6 @@ describe('도움말', () => {
     it('단축키마다 한 줄이 있고, Enter 설명이 반복 버튼 순서와 같다', () => {
         for (const keys of ["['Space']", "['Enter']", "['B']", "['←', '→']", "['Shift', '←', '→']", "['↑', '↓']", "['[', ']']", "['?']"]) expect(help).toContain(`keys: ${keys}`);
         expect(help).toContain('전체 → 즐겨찾기 → 이 대본 → 1문장 → 묶음');
+        expect(help).toContain('2초 넘게 들었으면 ←는 그 문장 처음으로');
     });
 });

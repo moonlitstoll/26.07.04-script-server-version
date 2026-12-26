@@ -437,7 +437,7 @@ const App = () => {
 
   // ⏮ 2초 규칙(utils/prevRestart, 롤플레이 앱과 같은 규칙 — 2026-12-13 사용자 결정):
   // 지금 문장을 2초 넘게 들었으면 지금 문장의 처음으로(묶음 반복 중이면 묶음은 그대로 — tapSentence),
-  // 아니면 원래 동작. 화면 ⏮ 짧게 누르기와 잠금 화면 ⏮에만 쓴다. 길게 누르기·키보드 ←는 그대로.
+  // 아니면 원래 동작. 화면 ⏮ 짧게 누르기, 키보드 ←(2026-12-26), 잠금 화면 ⏮에 쓴다. 길게 누르기·Shift+←는 그대로.
   const restartLineIfLong = useCallback((fromArg) => {
     const cur = (typeof fromArg === 'number' && fromArg >= 0) ? fromArg : (activeIdxRef.current ?? -1);
     const v = videoRef.current;
@@ -506,12 +506,14 @@ const App = () => {
     if (repeatModeRef.current === 'group') { goNextGroup(fromArg); return; }
     if (!goScript(1, { byHold: true })) goNext(fromArg);
   }, [goScript, goNextGroup, goNext]);
-  // 키보드 ←/→ = 화면 ⏮⏭ 짧게(단 2초 규칙은 화면·잠금 화면만 — utils/prevRestart), Shift+←/→ = 길게(2026-12-26).
+  // 키보드 ←/→ = 화면 ⏮⏭ 짧게(←는 2초 규칙까지 같다), Shift+←/→ = 길게(2026-12-26).
   // 꾹 눌러 생긴 자동 반복(repeat)으로는 다른 대본으로 넘어가지 않는다 — 화면 버튼도 한 번 누름에 한 번만 넘어간다.
+  // ←를 꾹 누르는 동안(자동 반복)은 2초 규칙도 쉰다 — 한 문장 처음에 갇히지 않고 앞 문장으로 계속 간다.
   const keyPrev = useCallback((repeat) => {
-    if (repeat && crossesScripts() && isFirstStop(transcriptData, curIdxOf())) return;
-    if (!crossPrev()) goPrev();
-  }, [crossesScripts, transcriptData, curIdxOf, crossPrev, goPrev]);
+    if (!repeat) { tapPrev(); return; }
+    if (crossesScripts() && isFirstStop(transcriptData, curIdxOf())) return;
+    goPrev();
+  }, [tapPrev, crossesScripts, transcriptData, curIdxOf, goPrev]);
   const keyNext = useCallback((repeat) => {
     if (repeat && crossesScripts() && isLastStop(transcriptData, curIdxOf())) return;
     if (!crossNext()) goNext();
