@@ -182,7 +182,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 - **중단 스위치는 영상마다** (`Map<fileId, AbortController>`, `stage2Progress`도 fileId별) — **전역 스위치로 되돌리지 말 것.**
 - **⚠️ `f.isAnalyzing`은 '전사(Stage 1) 중'만 뜻한다** — Stage 2 진행 여부는 **`stage2ActiveRef`(`Map<fileId, 실행중 개수>`)**로 판별한다.
 - 저장 상태는 실제 분석된 문장 기준(`saveStatusOf`, 'partial'), 기록 창 깜박임은 지금 도는 영상만(`cacheStatusOf`, `runningKeys`). 진행 띠의 재시도 사유는 `onStatus`(묶음당 전체 기다림 상한은 아직 없다).
-- 파일을 다시 올려도 남은 분석을 이어서 한다. **`loadCache`는 Stage 2가 도는 중이면 재개를 건너뛴다**(중복 분석 비용).
+- 파일을 다시 올려도 남은 분석을 이어서 한다. **`loadCache`는 Stage 2가 도는 중이면 재개를 건너뛴다**(중복 분석 비용). **저절로 넘어간 대본(`goScript` → `seamless`)은 재생만 — 유료 요청(남은 분석·대사 끝 찾기)을 시작하지 않는다**, 직접 열 때만 잇는다.
 - 목록 순서: 즐겨찾기 묶음 위, 각 묶음은 최근 연 순(`utils/recentOpen.js`, 기록은 `loadCache`/`loadCloud` **시작 시**).
 - **Stage 2 실패 문장**: `analysisFailed` → '다시 시도' UI(`reanalyzeSentences`).
 

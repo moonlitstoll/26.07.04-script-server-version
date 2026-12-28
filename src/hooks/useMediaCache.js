@@ -436,6 +436,9 @@ export const useMediaCache = ({
             // 다시 돌아, 날아간 배치(동시 2~3개 × 25문장)를 중복 분석하게 된다.
             if (stage2Running) {
                 console.log('[Cache Load] 이 대본의 분석이 이미 진행 중 → Stage 2 재시작 건너뜀');
+            } else if (seamless) {
+                // [저절로 넘어간 대본은 재생만] 누르지 않은 대본에서 유료 요청(남은 분석·대사 끝 찾기)을 시작하지 않는다
+                // (2026-12-28 사용자 결정). 남은 분석은 목록·홈에서 직접 열 때 이어진다.
             } else if (hasPending && apiKey && newFileEntry.file?.name && runStage2) {
                 console.log(`[Cache Load] ${dataForStage2.filter(d => !d.isAnalyzed).length} pending items detected. Resuming Stage 2...`);
                 runStage2(id, newFileEntry.file, dataForStage2, apiKey, stage2Model);
