@@ -10,6 +10,15 @@
 //  - 같은 소리를 보내면 결과가 글자·시각까지 매번 똑같다(다시 보내도 사고가 고쳐지지 않는다).
 //  - 응답 parts가 여러 개로 나뉘어 올 때가 있다 → 전부 이어 붙인다.
 //  - 숫자는 아라비아 숫자로 쓴다("300 m"). 화자 표시는 없다.
+//
+// [끝까지 받았는지 — 2026-12-30] 이 모델도 답이 중간에 끊길 수 있는데 예전엔 끝 사유를 기록만 해서, 앞부분만 온 답이
+// 아무 표시 없이 짧은 대본으로 저장됐다(가짜 답으로 재현). 지금은 wordsReceiver가 답을 살펴 덜 왔으면 StreamIncompleteError를
+// 던지고, 지시문 모델과 같은 이어받기 루프(gemini.js#transcribeWithResume)가 남은 소리를 다시 받는다.
+
+import {
+    StreamIncompleteError, createReplayGuard, isRunawayRepeat, isStreamComplete, isServerBusyError, hasLinesAfter,
+    LOOP_DUP_LINES, TIMELINE_RESTART_BACK_SEC,
+} from './stage1Resume';
 
 export const TRANSCRIBE_SENTENCE_GAP_SEC = 0.7; // 단어 사이가 이보다 길게 비면 문장을 끊는다(시험의 words2sent 규칙)
 const SENTENCE_END = /[.?!…。？！]["'”’)\]]*$/;
@@ -35,6 +44,10 @@ export function offsetSeconds(v) {
 
 /** 응답 JSON → 단어 목록 [{w, s, e}] (절대 시각 = 클립 시각 + offset). parts를 전부 이어 붙인다. */
 export function wordsFromResponse(json, offset = 0) {
+    return rawWords(json, offset).sort((a, b) => a.s - b.s);
+}
+// 답에 온 순서 그대로(정렬 전)
+function rawWords(json, offset) {
     const out = [];
     for (const c of json?.candidates || []) {
         for (const p of c?.content?.parts || []) {
@@ -47,8 +60,20 @@ export function wordsFromResponse(json, offset = 0) {
             }
         }
     }
-    out.sort((a, b) => a.s - b.s);
     return out;
+}
+
+/**
+ * 시각이 크게(30초 넘게) 거꾸로 간 첫 자리의 단어 번호(답에 온 순서 기준, 없으면 -1).
+ * 모델이 처음으로 돌아가 다시 쓴 것 — 시각순으로 섞으면 같은 말이 두 겹이 되므로 그 뒤는 버리고 이어받는다.
+ */
+export function restartIndex(words) {
+    let max = -Infinity;
+    for (let i = 0; i < words.length; i++) {
+        if (words[i].s < max - TIMELINE_RESTART_BACK_SEC) return i;
+        if (words[i].s > max) max = words[i].s;
+    }
+    return -1;
 }
 
 /** 단어 가운데 시각이 [start, end) 안인 단어만(구간 다시 받아쓰기에서 앞뒤 이웃 문장 단어를 뺀다 — 시험 칸 B와 같은 기준) */
@@ -131,7 +156,8 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 /**
  * 소리 파트(inlineData 또는 fileData) 하나를 보내 단어 목록을 받는다.
  * 지시문·생각 설정·언어는 보내지 않는다(위 머리말). 429·5xx·연결 끊김은 몇 번 다시 보낸다.
- * @returns {Promise<{words: Array<{w,s,e}>, finishReason: string|null, modelVersion: string}>}
+ * restarted: 답의 시각이 처음으로 되돌아가 그 뒤 단어를 버렸는지(restartIndex)
+ * @returns {Promise<{words: Array<{w,s,e}>, finishReason: string|null, restarted: boolean, modelVersion: string}>}
  */
 export async function transcribeWords(part, apiKey, {
     modelId = 'gemini-transcribe-1', offset = 0, signal = null, fetchImpl = null, retryDelaysMs = [3000, 8000, 20000],
@@ -165,9 +191,11 @@ export async function transcribeWords(part, apiKey, {
                 if (!RETRY_STATUSES.has(status)) throw lastErr;
             } else {
                 const json = await res.json();
-                const finishReason = json?.candidates?.[0]?.finishReason || null;
-                const words = wordsFromResponse(json, offset);
-                return { words, finishReason, modelVersion: json?.modelVersion || '' };
+                const finishReason = json?.candidates?.[0]?.finishReason || json?.promptFeedback?.blockReason || null;
+                const raw = rawWords(json, offset);
+                const cut = restartIndex(raw);
+                const words = (cut >= 0 ? raw.slice(0, cut) : raw).sort((a, b) => a.s - b.s);
+                return { words, finishReason, restarted: cut >= 0, modelVersion: json?.modelVersion || '' };
             }
         } catch (err) {
             if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -184,4 +212,73 @@ export async function transcribeWords(part, apiKey, {
         }
     }
     throw lastErr || new Error('받아쓰기 요청 실패');
+}
+
+const lineKey = (l) => (l?.text || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * 같은 말 되풀이가 시작된 줄 번호(없으면 -1). 그 번호부터 버린다.
+ *  - 1~4줄 묶음이 똑같이 이어져 LOOP_DUP_LINES(50)줄 넘게 되풀이되면 첫 묶음만 남긴다. 실제 대화의 "Bye bye" 몇 번이나
+ *    노래 후렴은 50줄에 한참 못 미친다(2026-12-30까지 받은 진짜 답 전부에서 0번).
+ *  - 끊는 부호 없이 길어진 한 줄이 같은 단어뿐이면(isRunawayRepeat) 그 줄부터.
+ */
+export function loopStart(lines, { minLines = LOOP_DUP_LINES, maxPeriod = 4 } = {}) {
+    const keys = lines.map(lineKey);
+    let first = -1;
+    const mark = (i) => { if (first < 0 || i < first) first = i; };
+    for (let p = 1; p <= maxPeriod; p++) {
+        let run = 0;
+        for (let i = p; i < keys.length; i++) {
+            run = keys[i] === keys[i - p] ? run + 1 : 0;
+            if (run >= minLines) { mark(i - run + 1); break; }
+        }
+    }
+    const long = lines.findIndex(l => isRunawayRepeat(l.text));
+    if (long >= 0) mark(long);
+    return first;
+}
+
+/**
+ * 받아쓰기 전용 모델용 '한 번 받기' — gemini.js#transcribeWithResume에 receive로 넘긴다.
+ * 끝까지 온 답이면 줄을 돌려주고, 덜 왔으면(끝 사유가 STOP이 아님·되풀이·처음으로 되돌아감) 받은 데까지 담아
+ * StreamIncompleteError를 던진다. '일찍 끝냄(STOP인데 영상 끝보다 1분 넘게 앞)'은 루프가 본다.
+ *
+ * 지시문 모델과 다른 점
+ *  - 연결·서버 오류는 transcribeWords가 이미 4번 보낸 뒤다. 첫 요청이면 오류 그대로 던지고(예전과 같음),
+ *    이어받던 중이면 noRetry로 넘겨 받은 데까지 저장하고 표시한다(앞부분까지 잃지 않게).
+ *  - 같은 소리에는 같은 답이 온다 → 덜 온 답에 새 줄이 하나도 없으면 한 번만 더 보내 본다(같은 값을 여러 번 내지 않게).
+ */
+export function wordsReceiver(apiKey, { modelId = 'gemini-transcribe-1', send = transcribeWords } = {}) {
+    let stuck = 0; // 덜 왔는데 앞으로 나아가지도 못한 답이 연달아 온 횟수
+    return async (parts, { offset = 0, hardLimit = 0, signal = null, onPartial = null, priorLines = [], resumeAt = null } = {}) => {
+        const resuming = resumeAt != null;
+        let r;
+        try {
+            r = await send(parts[0], apiKey, { modelId, offset, signal });
+        } catch (err) {
+            if (err?.name === 'AbortError' || !resuming) throw err;
+            throw Object.assign(new StreamIncompleteError(isServerBusyError(err) ? 'server' : 'network', [], err), { noRetry: true });
+        }
+        // 이어받은 소리의 앞 여유(RESUME_PAD_SEC)에 걸린 앞 문장 꼬리는 뺀다. 0.1초는 다시 들을 때 시각이 조금 당겨지는 몫
+        const words = resuming ? wordsInRange(r.words, resumeAt - 0.1, Infinity) : r.words;
+        let lines = wordsToLines(words, { hardLimit });
+        console.log(`[Stage 1] 단어 ${words.length}개 → ${lines.length}문장 (끝 사유 ${r.finishReason || '없음'}, ${r.modelVersion || ''})`);
+
+        let reason = null;
+        if (!isStreamComplete({ finishReason: r.finishReason })) reason = r.finishReason || 'cut';
+        else if (r.restarted) reason = 'restart';
+        const loop = loopStart(lines);
+        if (loop >= 0) { lines = lines.slice(0, loop); reason = 'loop'; }
+        const guard = createReplayGuard(priorLines);
+        for (const l of lines) {
+            const from = guard.see(l);
+            if (from !== null) { lines = lines.filter(x => x.seconds < from); reason = 'replay'; break; }
+        }
+        if (onPartial && lines.length > 0) onPartial([...lines]);
+        if (reason) {
+            stuck = (resuming ? hasLinesAfter(lines, resumeAt) : lines.length > 0) ? 0 : stuck + 1;
+            throw Object.assign(new StreamIncompleteError(reason, lines), { noRetry: stuck >= 2 });
+        }
+        return lines;
+    };
 }

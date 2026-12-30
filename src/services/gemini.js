@@ -19,7 +19,7 @@ import { analyzeIntraLineRepetition } from "../utils/languageUtils";
 import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFragments } from "../utils/sentenceSplitter";
 import Anthropic from "@anthropic-ai/sdk";
 import { GEMINI_MODEL_IDS as VALID_MODELS, DEFAULT_MODEL_ID, getThinkingLevel, isClaudeModel, isWordsModel, promptModelFor } from "../constants/models";
-import { transcribeWords, wordsToLines, linesForWindow } from "./transcribe1";
+import { transcribeWords, wordsToLines, linesForWindow, wordsReceiver } from "./transcribe1";
 
 // 소리를 보내는 경로(전사·재전사·감지)의 모델 확정. Claude ID는 목록에 없어 기본 Gemini로 폴백된다.
 const resolveModel = (modelId) =>
@@ -674,6 +674,8 @@ async function transcribeStream(model, parts, {
  *  - cutAudio(start, dur): 이어받을 구간 오디오(Blob)를 잘라 주는 함수(start = 절대 초)
  *  - onIncomplete({at, reason}): 끝내 다 못 받았을 때 알림(받은 데까지는 반환한다)
  *  - makePart/backoffMs/timeouts/waitOnline: 테스트 주입용(기본값이 실제 동작)
+ *  - receive/reuploadMinSec: 받아쓰기 전용 모델용(transcribe1.js#wordsReceiver). 지시문 모델은 기본값 그대로 쓴다.
+ *    reuploadMinSec 0 = 맨 앞에서 끊겨도 늘 남은 소리를 잘라 보낸다(같은 소리를 다시 보내면 같은 답이 오는 모델이라).
  * 테스트가 가짜 모델로 이 '실제' 루프를 돌리기 위해 export 한다.
  */
 export async function transcribeWithResume(model, firstParts, {
@@ -695,8 +697,11 @@ export async function transcribeWithResume(model, firstParts, {
     timeouts = {},
     label = 'Stage 1',
     earlyGapSec = EARLY_STOP_GAP_SEC, // 테스트 주입용: 마지막 줄이 구간 끝보다 이만큼 넘게 앞이면 '일찍 끝남'
+    receive = null,
+    reuploadMinSec = RESUME_REUPLOAD_MIN_SEC,
 } = {}) {
     const toPart = makePart || ((blob) => blobToGeminiPart(blob, apiKey));
+    const receiveOnce = receive || ((p, o) => transcribeStream(model, p, o));
     const fullDuration = segEnd > segStart ? segEnd - segStart : 0;
 
     // 이음매 정리: 이어받은 첫 줄 머리에 '바로 앞 문장'이 붙어 오면 그 겹친 단어를 잘라낸다
@@ -730,9 +735,10 @@ export async function transcribeWithResume(model, firstParts, {
 
     for (let attempt = 0; ; attempt++) {
         try {
-            const got = await transcribeStream(model, parts, {
+            const got = await receiveOnce(parts, {
                 segDuration: duration, offset, hardLimit, signal, stripMarker, timeouts,
                 priorLines: plan ? plan.keep : [],
+                resumeAt: plan ? plan.resumeAt : null, // 받아쓰기 전용 모델만 본다
                 onPartial: onPartial ? (p) => onPartial(plan ? [...plan.keep, ...p] : p) : null,
             });
             const merged = plan ? stitch(plan, got) : got;
@@ -757,7 +763,7 @@ export async function transcribeWithResume(model, firstParts, {
                 if (segEnd > 0) return received; // 끝 1초 안쪽에서 끊김 — 남은 게 없다
                 return giveUp(received, err, received.length ? received[received.length - 1].seconds : segStart);
             }
-            if (attempt >= maxAttempts || (received.length > 0 && !cutAudio)) {
+            if (attempt >= maxAttempts || err.noRetry || (received.length > 0 && !cutAudio)) {
                 return giveUp(received, err, next.resumeAt);
             }
             earlyProbe = err.reason === 'early';
@@ -772,7 +778,7 @@ export async function transcribeWithResume(model, firstParts, {
                 await abortableSleep(backoffMs(attempt), signal);
             }
 
-            if (received.length === 0 || next.resumeAt - segStart < RESUME_REUPLOAD_MIN_SEC) {
+            if (received.length === 0 || next.resumeAt - segStart < reuploadMinSec) {
                 // 한 줄도 못 받았거나 구간 맨 앞(1분 안)에서 끊겼다 → 원래 요청을 그대로 다시(오디오를 다시 자르고 올리지 않음).
                 // 앞쪽에서 끊기면 '남은 부분'이 사실상 전체라 잘라 올려도 아끼는 게 없고 휴대폰은 올리는 데 1분씩 쓴다.
                 parts = firstParts; offset = segStart; duration = fullDuration; plan = null;
@@ -1186,14 +1192,14 @@ export async function retranscribeSegments(file, apiKey, modelId = DEFAULT_MODEL
 
 /**
  * [Stage 1 — 받아쓰기 전용 모델] 소리를 한 번에(긴 영상 나눠 받기를 켰으면 조각마다) 보내 단어 시각을 받고 문장 줄로 묶는다.
- * 지시문 모델의 스트리밍·이어받기·재청취 정렬은 쓰지 않는다(응답이 한 번에 오고, 문장을 뭉치지 않는다).
+ * 응답이 한 번에 오고 문장을 뭉치지 않아 스트리밍·재청취 정렬은 쓰지 않는다. 끝까지 받았는지 검사와 이어받기는
+ * 지시문 모델과 같은 루프(transcribeWithResume)를 쓴다 — 덜 온 답을 말없이 저장하지 않는다(2026-12-30).
  */
-async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded }) {
+async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded, onIncomplete }) {
     console.log(`[Stage 1] model: ${modelName} (단어 시각)${shouldChunk ? ` [Chunked]` : ''}`);
     try {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
         const audioBlob = await extractAudioBlob(file);
-        let words = [];
         if (shouldChunk) {
             const chunks = await splitAudio(audioBlob, totalDuration, chunkDurationSec, 30);
             let lines = [];
@@ -1211,12 +1217,18 @@ async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, 
         const part = await blobToGeminiPart(audioBlob, apiKey);
         if (part.fileData && onAudioUploaded) onAudioUploaded(part);
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-        const r = await transcribeWords(part, apiKey, { modelId: modelName, offset: 0, signal });
-        words = r.words;
-        const lines = wordsToLines(words, { hardLimit: totalDuration });
-        console.log(`[Stage 1] 단어 ${words.length}개 → ${lines.length}문장 (끝 사유 ${r.finishReason || '없음'}, ${r.modelVersion})`);
+        const lines = await transcribeWithResume(null, [part], {
+            segStart: 0,
+            segEnd: totalDuration,
+            hardLimit: totalDuration,
+            onPartial: onProgress,
+            signal, apiKey, onIncomplete,
+            receive: wordsReceiver(apiKey, { modelId: modelName }),
+            reuploadMinSec: 0,
+            cutAudio: (start, dur) => extractSegmentWav(audioBlob, start, dur),
+        });
         if (lines.length === 0) {
-            throw new Error(`API Error (Stage 1): No valid data found. Video might just be music/noise. (받은 단어 ${words.length}개, 끝 사유 ${r.finishReason || '없음'})`);
+            throw new Error('API Error (Stage 1): No valid data found. Video might just be music/noise. (받은 문장 0개, 끝 사유 STOP)');
         }
         if (onProgress) onProgress([...lines]);
         return lines;
@@ -1225,6 +1237,11 @@ async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, 
         console.error('Stage 1 Error (words): ', err);
         const errStr = String(err.message || err);
         if (errStr.startsWith('API Error')) throw err;
+        // 한 마디도 못 받고 막힌 경우. '저작권 차단 피하기'는 지시문이 있어야 해서 이 모델에는 듣지 않는다 → 모델을 바꾸라고 안내
+        if (err instanceof StreamIncompleteError) {
+            if (err.reason === 'RECITATION') throw new Error("[오류: 저작권 필터] 노래 가사·연설처럼 이미 알려진 내용과 똑같아 구글 AI가 받아쓰기를 막았습니다. 설정에서 1단계 모델을 3.1 Flash Lite로 바꿔 다시 시도해 보세요.");
+            throw new Error(`[오류: 답을 받지 못함] ${err.message} (끝 사유 ${err.reason})`);
+        }
         if (/\b503\b|UNAVAILABLE|overloaded/i.test(errStr)) {
             throw new Error('[오류: 구글 서버 과부하] 구글 AI 서버가 지금 붐빕니다(자동으로 몇 번 다시 보내 봄). 잠시 후 \'다시 시도\' 버튼을 눌러주세요.');
         }
@@ -1255,7 +1272,7 @@ export async function extractTranscript(file, apiKey, modelId = DEFAULT_MODEL_ID
     const shouldChunk = chunkEnabled && totalDuration > chunkDurationSec;
 
     if (isWordsModel(modelName)) {
-        return extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded });
+        return extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded, onIncomplete });
     }
 
     console.log(`[Stage 1] model: ${modelName}${shouldChunk ? ` [Chunked: ${chunkMinutes}min]` : ''}${antiRecitation ? ` [AntiRecitation]` : ''}`);

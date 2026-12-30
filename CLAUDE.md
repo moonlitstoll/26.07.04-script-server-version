@@ -78,6 +78,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 - 정상 완료는 `finishReason: STOP`(또는 90% 이후 `[END_OF_AUDIO]`). 없으면 끊김(`StreamIncompleteError`). `MAX_TOKENS`·`OTHER`·반복 루프·`RECITATION`도 끊김. **SAFETY 등 그 밖의 차단과 4xx는 기존대로 오류.**
 - 반복 루프 감지(`isRunawayRepeat`, `LOOP_DUP_LINES`) 때 **반드시 연결까지 끊을 것(`ctrl.abort()`)** — `break`만 하면 SDK tee 때문에 출력 한도까지 생성·과금된다.
 - 이어받기는 마지막으로 온전히 받은 줄의 시작부터, 줄바꿈 전 마지막 조각은 버린다. 다시 받은 '버렸던 줄'은 원래 시각을 쓴다(`spliceResume`). 시각이 30초 넘게 거꾸로 가면(`TIMELINE_RESTART_BACK_SEC`) 끊고 이어받기, 구간 시작 1분(`RESUME_REUPLOAD_MIN_SEC`) 안에서 끊기면 처음 요청을 그대로 다시 보낸다.
+- Transcribe 1도 같은 루프(`transcribeWithResume`의 `receive` = `transcribe1.js#wordsReceiver`)로 끝까지 받았는지 본다 — **끝 사유를 기록만 하고 저장하는 길을 새로 만들지 말 것.**
 - 재정렬·구간 재전사/복구는 끊김을 **감지만** 한다(조용히 문장이 빠지지 않게 실패로 알림).
 
 ### 대용량 파일 — 「대용량 파일 지원 (File API + 청크 분할)」
