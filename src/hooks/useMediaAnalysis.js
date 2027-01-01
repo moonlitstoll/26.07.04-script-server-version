@@ -814,7 +814,8 @@ export const useMediaAnalysis = ({
             if (signal.aborted || !nowLines()) return 0;
             const told = gapNotesNow(idNow(), sourceFile);
             const sure = patchPlaces(words, heard).filter(p => !clips.some(c => c.heard && c.start <= p.end && p.start <= c.end));
-            const spots = [...sure, ...quietPlaces(words).filter(q => !sure.some(p => p.start < q.end && q.start < p.end))]
+            const quiet = quietPlaces(words).filter(q => !clips.some(c => c.heard && c.from <= q.at + 1 && c.to >= q.at + 1)); // settle이 이미 들은 빈 곳은 뺀다
+            const spots = [...sure, ...quiet.filter(q => !sure.some(p => p.start < q.end && q.start < p.end))]
                 .filter(p => !told.some(n => n.start <= p.end && p.start <= n.end) && !fresh.some(l => l.seconds >= p.start - 5 && l.seconds <= p.end + 5));
             if (!spots.length) return 0;
             const short = spots.filter(p => p.quiet || p.end - p.start <= PATCH_MAX_SEC).sort((a, b) => b.words - a.words || (b.end - b.start) - (a.end - a.start)).slice(0, Math.max(6, Math.ceil(duration / 60)));

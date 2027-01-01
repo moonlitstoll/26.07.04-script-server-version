@@ -10,6 +10,7 @@ import { splitWords, unanalyzed, withText, withoutSpeechEnd } from './sentenceEd
 export const CLIP_PAD_SEC = 4;      // 앞뒤로 붙이는 소리(맞물릴 낱말이 있어야 자리를 안다)
 export const CLIP_JOIN_SEC = 6;     // 이보다 가까운 갈린 자리는 한 토막으로
 export const CLIP_MAX_SEC = 40;
+export const SILENCE_MIN_SEC = 2;  // 글이 이만큼 비면 말이 있었는지 들어 본다
 export const HOLE_WORDS = 40;
 const WINDOW_WORDS = 14;            // 토막 앞뒤로 더 보는 대본 낱말 수
 const SENT_END = /[.?!…。？！]["'”’)\]]*$/;
@@ -57,6 +58,18 @@ export function disputes(words, { A, B, blocks }) {
 }
 
 /** 갈린 자리들 → 들을 토막 [{ start, end, from, to, size }] (시각 차례). start·end는 말이 있는 자리(앞뒤 여유는 들을 때 붙인다) */
+/**
+ * 대본에 글이 잠깐 빈 곳(둘 다 조용했다면 갈린 자리로 안 잡힌다). 실측(2027-01-02, 17편): 2초 넘게 빈 71곳 중 18곳에 세 낱말 넘는 말이 있었다.
+ * 둘이 함께 놓친 말은 다른 모델이 들어 봐야만 안다.
+ */
+export function silences(words, spots) {
+    return words.slice(1).flatMap((next, n) => {
+        const i = n + 1, w = words[n], start = Math.min(w.e, w.s + 1.5); // 늘어난 단어가 빈 곳을 가리지 않게
+        const sec = next.s - start;
+        if (sec < SILENCE_MIN_SEC || sec > CLIP_MAX_SEC - 2 * CLIP_PAD_SEC || spots.some(d => d.from <= i && d.to >= i)) return [];
+        return [{ from: i, to: i, size: 1, quiet: true }];
+    });
+}
 export function clipsOf(words, spots, { join = CLIP_JOIN_SEC, max = CLIP_MAX_SEC } = {}) {
     const out = [];
     // 한 자리가 너무 길면 대본의 낱말 시각으로 나눈다
@@ -140,7 +153,7 @@ const SILENCE = 0.5;
 export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, blocks }, heard) {
     const out = { edits: [], open: 0, alone: [] };
     // 못 정한 낱말: 비싼 모델에게 물을 까닭이고, 못 물었으면 표시할 까닭이다
-    const unsure = (i) => { out.open++; if (!heard?.best) out.alone.push(i); };
+    const unsure = (i, n = 1) => { out.open += n; if (!heard?.best) out.alone.push(i); };
     const inClip = (i) => i >= clip.from - 1 && i <= clip.to;
     const lo = Math.max(0, clip.from - WINDOW_WORDS), hi = Math.min(words.length, clip.to + WINDOW_WORDS);
     const t0 = all.findIndex(x => x.i >= lo), t1 = all.findLastIndex(x => x.i < hi) + 1;
@@ -187,7 +200,7 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
         if (some.length) {
             const score = count('', before), sum = some.reduce((n, x) => n + VOTE[x.v.id], 0);
             // 안 적은 것끼리 같은 것은 증거가 약하다(잡음 속 말은 여럿이 함께 놓친다) — 누가 두 낱말 넘게 들었으면 물어본다
-            if (inClip(word) && ([...score.values()].every(c => c.who < 2) || (some.length < 2 && some[0].nums.length >= 2))) unsure(word);
+            if (inClip(word) && ([...score.values()].every(c => c.who < 2) || (some.length < 2 && some[0].nums.length >= 2))) unsure(word, Math.max(...some.map(x => x.nums.length)));
             if (sum > score.get('').n) cell.gap = closest(some.map(x => ({ ...x, n: VOTE[x.v.id] })));
         }
         const says = voters.filter(v => v.at[a] !== undefined && v.at[b - 1] !== undefined).map(v => {

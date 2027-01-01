@@ -15,7 +15,7 @@ import { planSpeechEndParts, runSpeechEndParts } from "../utils/speechEndParts";
 import { waitUntilOnline, isOffline } from "../utils/online";
 import { isLeakedFrom, formatStamp, splitWords } from "../utils/sentenceEdit";
 import { extrasIn, settlePlace, heardNear, PATCH_PAD_SEC, PATCH_WIDE_SEC } from "../utils/patchTalk";
-import { CLIP_PAD_SEC, CLIP_MAX_SEC, alignSecond, disputes, clipsOf, settleClip } from "../utils/settleTalk";
+import { CLIP_PAD_SEC, CLIP_MAX_SEC, alignSecond, disputes, silences, clipsOf, settleClip } from "../utils/settleTalk";
 import { pullLateLines } from "../utils/retranscribeTime";
 import { analyzeIntraLineRepetition } from "../utils/languageUtils";
 import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFragments } from "../utils/sentenceSplitter";
@@ -1359,7 +1359,7 @@ export async function hearClips(file, apiKey, clips, { totalDuration = 0, signal
 
 const CLIP_WORDS_PER_SEC = 7;
 const BUNDLE_MAX_SEC = 100; // 묶음이 길면(40초 토막 여럿) 뒤 토막에서 말을 빠뜨렸다
-const BEST_SHARE = 1 / 3; // 영상 길이의 이만큼까지만 비싼 모델에게(10분이면 200초 = 두 번 = 약 26원)
+const BEST_SHARE = 1 / 2; // 영상 길이의 이만큼까지만 비싼 모델에게(10분이면 300초 = 세 번 = 약 39원)
 const CLIPS_PER_ASK = 8; // 8토막씩 묶어도 4편에서 점수가 한 토막씩 물은 것과 같았다
 /**
  * [갈린 말 가리기] 첫 글(words)과 둘째 글이 다르게 적은 토막을 QUICK_MODEL이 듣고, 그래도 편이 안 모인 토막만 RESCUE_MODEL이 한 번 더 듣는다.
@@ -1369,7 +1369,8 @@ const CLIPS_PER_ASK = 8; // 8토막씩 묶어도 4편에서 점수가 한 토막
  */
 export async function settleDisputes(file, apiKey, { words, second, holes = [], only = null, totalDuration = 0, signal = null, audio = shareAudio(file), bestSec = totalDuration * BEST_SHARE, bundle = CLIPS_PER_ASK }) {
     const aligned = alignSecond(words, second);
-    const spots = disputes(words, aligned);
+    const differ = disputes(words, aligned);
+    const spots = [...differ, ...silences(words, differ)].sort((a, b) => a.from - b.from || a.to - b.to);
     const clips = clipsOf(words, spots).filter(c => !holes.some(h => c.start > h.start - 5 && c.start < h.end) && (!only || only(c)));
     const opts = { totalDuration, signal, audio };
     const quick = await hearClips(file, apiKey, clips, { ...opts, modelId: QUICK_MODEL });

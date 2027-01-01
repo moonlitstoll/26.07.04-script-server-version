@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { wordList } from '../patchTalk';
-import { alignSecond, disputes, clipsOf, seat, settleClip, applyEdits, CLIP_MAX_SEC } from '../settleTalk';
+import { alignSecond, disputes, silences, clipsOf, seat, settleClip, applyEdits, CLIP_MAX_SEC } from '../settleTalk';
 
 // 대본(첫 글) 줄 → 단어 목록. 문장마다 4초, 문장은 뜻 없는 낱말로 지었다
 const L = (...texts) => texts.map((text, i) => ({ seconds: i * 4, text, o: text, analysis: '옛 분석', speechEnd: i * 4 + 3 }));
@@ -94,7 +94,7 @@ describe('값싼 모델이 먼저 듣고, 편이 안 모이면 더 잘 듣는 �
     });
     it('둘째만 들은 말이 두 낱말 넘으면, 대본과 값싼 모델이 함께 안 적었어도 더 묻는다', () => {
         const r = run(A, ['The red lamp sits near by the door my old window.', A[1]], { quick: A[0] });
-        expect(r.open).toBe(1);
+        expect(r.open).toBe(3); // 들은 낱말 수만큼 급하다
         expect(r.data.map(d => d.text)).toEqual(A);
         expect(r.alone.map(i => r.words[i].line)).toEqual([0]); // 못 물었으면 표시로 남긴다
         expect(run(A, ['The red lamp sits near by the door my old window.', A[1]], { quick: A[0], best: A[0] }).alone).toEqual([]);
@@ -163,5 +163,29 @@ describe('칸 맞추기', () => {
     it('듣기 전과 끝난 뒤의 칸은 편을 들지 않는다', () => {
         const s = seat('a b c d e f'.split(' '), 'x c d y'.split(' '));
         expect(s.at.map(j => j === undefined)).toEqual([true, true, false, false, true, true]);
+    });
+});
+
+describe('둘 다 조용한 빈 곳', () => {
+    const at = (...xs) => xs.map(([seconds, text]) => ({ seconds, text, o: text }));
+    const spansOf = (lines) => lines.map(l => l.text.split(' ').map((_, i) => [l.seconds + i * 0.3, l.seconds + i * 0.3 + 0.25]));
+    const lines = at([0, A[0]], [8, A[1]]), words = wordList(lines, spansOf(lines), 12);
+    it('2초 넘게 비면 들어 볼 자리로 잡고, 짧거나 이미 갈린 자리면 안 잡는다', () => {
+        expect(silences(words, [])).toEqual([{ from: 8, to: 8, size: 1, quiet: true }]);
+        expect(silences(words, [{ from: 7, to: 9, size: 2 }])).toEqual([]);
+        const near = at([0, A[0]], [4, A[1]]);
+        expect(silences(wordList(near, spansOf(near), 8), [])).toEqual([]);
+    });
+    it('마지막 낱말이 늘어나 빈 곳을 가려도 잡는다', () => {
+        const long = spansOf(lines); long[0][7][1] = 7.9;
+        expect(silences(wordList(lines, long, 12), [])).toHaveLength(1);
+    });
+    it('두 모델이 그 사이에서 같은 말을 들으면 채운다 — 하나만 들었으면 더 묻고, 못 물으면 표시만', () => {
+        const al = alignSecond(words, lines), [c] = clipsOf(words, silences(words, [])), said = `${A[0]} Green birds sing above the tower. ${A[1]}`;
+        const both = settleClip(words, c, al, { quick: said, best: said });
+        expect(applyEdits(lines, lines, words, both.edits).data.map(d => d.text).join(' ')).toBe(said);
+        const one = settleClip(words, c, al, { quick: said });
+        expect([one.edits, one.open, one.alone]).toEqual([[], 6, [8]]);
+        expect(settleClip(words, c, al, { quick: A.join(' ') })).toMatchObject({ edits: [], open: 0, alone: [] });
     });
 });
