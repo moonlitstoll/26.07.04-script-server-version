@@ -92,3 +92,11 @@ describe('두 번 듣기 — 다시 받아쓴 글이 끝까지 오지 않았을 
         expect(listenFlagsCovered(first, [])).toEqual({ flags: [], until: 0, compared: 0 });
     });
 });
+
+describe('머뭇거리는 소리 (2027-01-01)', () => {
+    it('한쪽만 uh·um을 적었어도 다르게 들은 것으로 세지 않는다. 진짜 다른 단어는 센다', () => {
+        const first = ['So, uh, we, um, walked home, and and uh slept.', 'The blue uh kettle sang twice.'];
+        expect(listenFlags(first, ['So, we walked home, and slept.', 'The blue kettle sang twice.'])).toEqual([]);
+        expect(listenFlags(first, ['So, we walked home, and slept.', 'The new cattle sang twice.'])).toEqual([1]);
+    });
+});

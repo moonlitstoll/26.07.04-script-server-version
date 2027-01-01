@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { mediaStore } from '../utils/MediaStore';
 import { getMediaDuration, sanitizeData } from '../utils/mediaUtils';
-import { extractTranscript, resumeGaps, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
+import { extractTranscript, resumeGaps, listenAgain, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
 import { SPEECH_PART_MAX } from '../utils/speechEndParts';
 import { parseCacheEntry, saveCacheEntry, readCacheMeta, clearCacheIncomplete, setCacheGapNotes } from '../utils/cacheUtils';
 import { ANALYSIS_VERSION } from '../services/prompts';
@@ -788,9 +788,9 @@ export const useMediaAnalysis = ({
                 `따로 묻기(요청 ${r.usage.requests}개, 토큰 입력 ${r.usage.in}·출력 ${r.usage.out}, 실패 묶음 ${r.failed})`);
         })();
         const listen = !on.listen || !listensTwice(stage1Model) ? Promise.resolve() : (async () => {
-            const second = await extractTranscript(fileForAnalysis, apiKey, LISTEN_MODEL, {
+            const { lines: second, holes } = await listenAgain(fileForAnalysis, apiKey, LISTEN_MODEL, {
                 totalDuration: duration, temperature, topP, signal,
-                antiRecitation, markerChar, markerInterval, chunkEnabled: false, realignEnabled,
+                antiRecitation, markerChar, markerInterval, realignEnabled,
             });
             const againLines = sanitizeData(second || [], duration);
             if (againLines.length === 0) return;
@@ -798,7 +798,7 @@ export const useMediaAnalysis = ({
             const firstLines = lines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' }));
             const { flags, until, compared } = listenFlagsCovered(firstLines, againLines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' })));
             // 빈 곳에서 다시 들어 넣은 문장은 뺀다 — 같은 모델이 또 빠뜨린 것이라 '다르게 들었다'가 아니다
-            land(flags.filter(at => !filled.has(lines[at])).map(at => ({ at, words: [], by: 'listen' })),
+            land(flags.filter(at => !filled.has(lines[at]) && !holes.some(h => firstLines[at].seconds > h.start - 5 && firstLines[at].seconds < h.end)).map(at => ({ at, words: [], by: 'listen' })),
                 `두 번 듣기(${againLines.length}문장과 견줌, ${Math.round(until)}초까지 ${compared}/${lines.length}문장)`);
             if (isWordsModel(stage1Model)) await lookForMissing(firstLines, againLines);
         })();

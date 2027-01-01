@@ -1,6 +1,7 @@
 // Transcribe 1을 메인으로 쓰기 전 보완(2027-01-01): 둘째 글에만 있는 말 알리기 · 다른 모델에게 한 번 · 마저 듣기. 낱말은 모두 지어낸 것이다.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { listenParts } from '../gemini';
 import { missingTalk } from '../../utils/missingTalk';
 import { rescuePlaces, rescueLines, rescueNote, restForPlace, replaceNote, relistenGaps, gapCost, gapNotesByIndex, visibleGapNotes } from '../gapRelisten';
 
@@ -25,6 +26,18 @@ describe('둘째 글에만 있는 말', () => {
     it('둘째 글이 없거나 같으면 빈 목록', () => {
         expect(missingTalk(A, [])).toEqual([]);
         expect(missingTalk(A, A)).toEqual([]);
+    });
+});
+
+describe('긴 영상은 20분씩 나눠 두 번 듣기', () => {
+    it('짧으면 한 번에, 길면 나누고, 남는 꼬리는 앞 조각에 붙인다', () => {
+        expect(listenParts(660)).toEqual([{ start: 0, end: 660 }]);
+        expect(listenParts(1450)).toEqual([{ start: 0, end: 1450 }]);
+        expect(listenParts(0)).toHaveLength(1);
+        const two = listenParts(7144);
+        expect(two).toHaveLength(6);
+        expect(two[0].end).toBeGreaterThan(two[1].start); // 경계 문장이 잘리지 않게 겹친다
+        expect(two.at(-1).end).toBe(7144);
     });
 });
 

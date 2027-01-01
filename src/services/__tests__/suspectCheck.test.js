@@ -138,8 +138,7 @@ describe('훅 배선 (소스 단정 — 훅은 브라우저 의존이라 실행�
         expect(['gemini-3.1-flash-lite', 'gemini-transcribe-1', 'gemini-4-hydrogen', 'gemini-3.8-flash'].map(listensTwice)).toEqual([true, true, false, false]);
         const body = hook.slice(hook.indexOf('const runSuspectCheck'), hook.indexOf('Stage 1 실행 공통 로직'));
         expect(body).toMatch(/!on\.listen \|\| !listensTwice\(stage1Model\) \? Promise\.resolve\(\)/);
-        expect(body).toMatch(/extractTranscript\(fileForAnalysis, apiKey, LISTEN_MODEL,/);
-        expect(body).toMatch(/chunkEnabled: false/);
+        expect(body).toMatch(/listenAgain\(fileForAnalysis, apiKey, LISTEN_MODEL,/);
         expect(body).toMatch(/listenFlagsCovered\(firstLines, againLines/);
     });
     it('번역을 다시 나누거나 빠진 말을 다시 물어도 앞 답의 [전사의심] 딱지를 지우지 않는다', () => {

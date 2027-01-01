@@ -92,11 +92,14 @@ export function tokens(text) {
         && !(i + 1 < out.length && [...DIG, 'mươi', 'mười', 'linh', 'lẻ'].includes(out[i + 1]))));
 }
 
+// 머뭇거리는 소리는 세지 않는다: Transcribe 1은 들린 대로 적고 3.1 Flash Lite는 빼고 적어, 맞게 받아쓴 문장에 표시가 붙었다(2027-01-01 84초 영상 9문장 중 4)
+const EN_FILLERS = new Set(['uh', 'um', 'uhm', 'er', 'erm', 'mm', 'hmm', 'mhm', 'ah', 'eh', 'oh']);
+
 // 영어 대본은 시험 도구 vote.py#toks(en=True)와 같은 규칙 — 줄임말(gonna·gotta)을 풀고 영문·숫자만 남긴다
 export function enTokens(text) {
     const x = String(text || '').replace(/\([^()]*\)/g, ' ').toLowerCase().replace(/’/g, "'")
         .replace(/gotta/g, 'got to').replace(/gonna/g, 'going to').replace(/everything's/g, 'everything is').replace(/-/g, ' ');
-    return (x.match(/[a-z0-9$%']+/g) || []).map(t => t.replace(/^'+|'+$/g, '')).filter(Boolean);
+    return (x.match(/[a-z0-9$%']+/g) || []).map(t => t.replace(/^'+|'+$/g, '')).filter(t => t && !EN_FILLERS.has(t));
 }
 
 // 베트남어 대본인지(2단계의 gemini.js#looksVietnamese와 같은 기준 — 베트남어 글자가 든 문장이 30% 이상)

@@ -1178,6 +1178,64 @@ export async function resumeGaps(file, lines, apiKey, { rest, signal = null, onP
     return fillGaps(lines, audioBlob, apiKey, { totalDuration: rest.duration, signal, onProgress, onGaps, rest });
 }
 
+// 두 번 듣기에서 한 번에 들려 주는 길이. 3.1 Flash Lite는 한 시간이 넘으면 되풀이에 빠져 끊기고, 이어받을 때마다 남은 소리를 통째로 다시 보냈다
+// (실측 2026-12-30: 2시간 영상 22번 요청 715원에도 끝까지 못 들음). 20분씩이면 끊겨도 그 조각만 다시 받는다. 첫 받아쓰기는 나누지 않는다.
+export const LISTEN_PART_SEC = 1200;
+const LISTEN_PART_OVERLAP_SEC = 4;   // 조각 경계에서 잘린 문장이 다음 조각 머리에 온전히 나오게
+const LISTEN_CONCURRENCY = 3;
+/** 들을 조각들. 마지막 조각이 짧으면(5분 미만) 앞 조각에 붙인다 */
+export function listenParts(duration, partSec = LISTEN_PART_SEC) {
+    const n = Math.max(1, Math.floor(duration / partSec) + (duration % partSec >= 300 ? 1 : 0));
+    return Array.from({ length: n }, (_, i) => ({ start: i * partSec, end: i === n - 1 ? duration : (i + 1) * partSec + LISTEN_PART_OVERLAP_SEC }));
+}
+
+/**
+ * [두 번 듣기] 소리를 한 번 더 받아쓴다(대본에 넣지 않고 견주기만 한다). 긴 영상은 조각으로 나눠 함께 듣는다.
+ * 못 들은 자리는 holes로 돌려준다 — 견줄 글이 없는 문장에 '다르게 들림' 표시가 붙지 않게.
+ * @returns {Promise<{lines: Array, holes: Array<{start:number,end:number}>}>}
+ */
+export async function listenAgain(file, apiKey, modelId, opts = {}) {
+    const { totalDuration = 0, signal = null, antiRecitation = false, markerChar = DEFAULT_RECITATION_MARKER, markerInterval = 2, temperature, topP } = opts;
+    const parts = listenParts(totalDuration);
+    const holes = [];
+    if (parts.length === 1) {
+        const lines = await extractTranscript(file, apiKey, modelId, { ...opts, chunkEnabled: false, onIncomplete: (i) => holes.push({ start: i.at, end: totalDuration || Infinity }) });
+        return { lines: lines || [], holes };
+    }
+    const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
+        model: resolveModel(modelId),
+        generationConfig: { temperature: temperature || 0.5, topP: topP || 0.7, maxOutputTokens: 65536, ...disableThinkingConfig(modelId) },
+        safetySettings,
+    }, { apiVersion: 'v1beta' });
+    const stripMarker = antiRecitation ? makeMarkerStripper(markerChar) : null;
+    const audioBlob = await extractAudioBlob(file);
+    const got = new Array(parts.length).fill(null);
+    let cursor = 0;
+    const worker = async () => {
+        while (cursor < parts.length) {
+            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            const k = cursor++;
+            const { start, end } = parts[k];
+            try {
+                const media = await blobToGeminiPart(await extractSegmentWav(audioBlob, start, end - start), apiKey);
+                got[k] = await transcribeWithResume(model, [media, buildStage1Prompt(end - start, antiRecitation, markerChar, markerInterval)], {
+                    segStart: start, segEnd: end, hardLimit: totalDuration, signal, stripMarker, apiKey, antiRecitation, markerChar, markerInterval,
+                    onIncomplete: (i) => holes.push({ start: i.at, end }),
+                    cutAudio: (from, sec) => extractSegmentWav(audioBlob, from, sec),
+                    label: `두 번 듣기 ${k + 1}/${parts.length}`,
+                });
+            } catch (err) {
+                if (err?.name === 'AbortError') throw err;
+                console.warn(`[두 번 듣기] ${k + 1}/${parts.length} 실패:`, err?.message || err);
+                holes.push({ start, end });
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(LISTEN_CONCURRENCY, parts.length) }, worker));
+    if (got.every(g => !g)) throw new Error('두 번 듣기 답을 하나도 못 받음');
+    return { lines: got.flatMap(g => g || []).sort((a, b) => a.seconds - b.seconds), holes };
+}
+
 /**
  * [다른 모델에게 한 번] Transcribe 1이 다시 들어도 못 적은 곳(gapRelisten#rescuePlaces)을 RESCUE_MODEL에 한 곳당 요청 한 번만 보낸다.
  * 답이 덜 왔거나 실패한 곳은 lines: null — 이어받지 않는다(값이 몇 배로 늘고, 미심쩍은 답은 어차피 안 쓴다).
