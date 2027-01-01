@@ -308,7 +308,7 @@ export function rescuePlaces(lines, heard, notes, duration) {
 
 /** 다른 모델의 답 → 넣을 문장. 하나라도 미심쩍으면 빈 배열(그 답을 통째로 안 쓴다) */
 export function rescueLines(answer, place, existing) {
-    const all = (answer || []).filter(l => wordCount(l.text) > 0).map(l => ({ seconds: l.seconds, text: l.text, wordEnd: l.seconds + wordCount(l.text) * SEC_PER_WORD }));
+    const all = (answer || []).filter(l => wordCount(l.text) > 0);
     const inside = all.filter(l => l.seconds > place.start - 1 && l.seconds < place.end - 1);
     const before = existing.filter(l => l.seconds <= place.start).slice(-3);
     const after = existing.filter(l => l.seconds >= place.end - 1).slice(0, 3);
@@ -323,7 +323,7 @@ export function rescueLines(answer, place, existing) {
     const twice = long.filter((l, i) => long.some((x, j) => j < i && sameSay(x.text, l.text))).length;
     const copied = long.some(l => existing.some(x => wordCount(x.text) >= 4 && sameSay(x.text, l.text)));
     if (twice >= 2 || copied) return [];
-    return inside.map(({ seconds, text }) => ({ seconds, o: text, text }));
+    return inside;
 }
 
 /**

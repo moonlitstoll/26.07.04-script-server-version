@@ -120,6 +120,11 @@ describe('표시 줄과 배선', () => {
         expect(fn).toMatch(/await transcribeStream\(/);
         expect(fn).not.toMatch(/transcribeWithResume/);
     });
+    it('같은 줄을 되풀이한 답은 한 줄로 줄어 멀쩡해 보이므로 안 쓴다', () => {
+        const g = read('src/services/gemini.js');
+        const fn = g.slice(g.indexOf('export async function askOtherModel'), g.indexOf('* [Stage 1 — 받아쓰기 전용 모델]'));
+        expect(fn).toMatch(/if \(lines\.dupDropped >= 2\) \{[^}]*\}[^}]*lines = null; \}/);
+    });
     it('마저 듣기 단추는 over에만, 듣는 중에는 단추 대신 글이 보인다', () => {
         const c = read('src/components/GapNote.jsx');
         expect(c).toMatch(/note\.why === 'over' && \(busy/);

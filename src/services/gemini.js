@@ -413,6 +413,7 @@ async function transcribeStream(model, parts, {
     let prevNorm = null; // 직전 줄 정규화 텍스트 (연속 중복 검사용)
     let prevDupTime = -1; // 직전 줄의 상대 시각
     let dupRun = 0; // 연달아 버려진 '같은 줄' 수 (반복 루프 감지용)
+    let dupDropped = 0; // 버린 '같은 줄'의 합 — 미심쩍은 답인지 가릴 때 쓴다(askOtherModel)
     let lastValidTime = -1; // 상대 시간 기준 역행 방지
     let restarted = false;  // 시각이 크게 거꾸로 감 = 모델이 처음으로 돌아가 다시 쓰기 시작함(TIMELINE_RESTART_BACK_SEC)
     let maxRelTime = 0;
@@ -474,7 +475,7 @@ async function transcribeStream(model, parts, {
         const isConsecutiveDup = prevNorm === normalizedContent && (relTime - prevDupTime) <= DEDUP_WINDOW_SEC;
         prevNorm = normalizedContent;
         prevDupTime = relTime;
-        if (isConsecutiveDup) { dupRun++; return null; }
+        if (isConsecutiveDup) { dupRun++; dupDropped++; return null; }
         dupRun = 0;
 
         const outMm = Math.floor(absTime / 60).toString().padStart(2, '0');
@@ -617,6 +618,7 @@ async function transcribeStream(model, parts, {
         if (fullText.trim() && !fullText.includes('[END_OF_AUDIO]') && !LINE_REGEX.test(fullText)) unmatched++;
         Object.defineProperty(matches, 'emptyInfo', { value: { finishReason, textLen: gotLen, unmatched, head: gotHead.trim().slice(0, 120).replace(/\s+/g, ' ') } });
     }
+    if (dupDropped > 0) Object.defineProperty(matches, 'dupDropped', { value: dupDropped });
     return matches;
 }
 
@@ -1198,6 +1200,8 @@ export async function askOtherModel(file, apiKey, places, { totalDuration = 0, s
         try {
             const part = await blobToGeminiPart(await extractSegmentWav(audioBlob, from, sec), apiKey);
             lines = await transcribeStream(model, [part, buildStage1Prompt(sec, false)], { segDuration: sec, offset: from, hardLimit: totalDuration, signal });
+            // 같은 줄을 되풀이한 답은 받는 쪽이 한 줄로 줄여 멀쩡해 보인다 → 헛말로 보고 안 쓴다
+            if (lines.dupDropped >= 2) { console.warn(`[다른 모델] 같은 말 ${lines.dupDropped + 1}번 되풀이 — 쓰지 않음`); lines = null; }
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
             console.warn(`[다른 모델] ${formatTime(place.start)} 듣기 실패:`, err?.message || err);
