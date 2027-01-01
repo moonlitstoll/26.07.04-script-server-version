@@ -131,7 +131,7 @@ describe('훅 배선 (소스 단정 — 훅은 브라우저 의존이라 실행�
     const item = readFileSync(fileURLToPath(new URL('../../components/TranscriptItem.jsx', import.meta.url)), 'utf8');
     it('받아쓰기가 끝나 번역을 걸 때 검사도 건다', () => {
         const body = hook.slice(hook.indexOf('const runFullAnalysisInner'), hook.indexOf('const processAnalysisQueue'));
-        expect(body).toMatch(/runSuspectCheck\(fileId, sourceFile, fileForAnalysis, data, duration\)/);
+        expect(body).toMatch(/runSuspectCheck\(fileId, sourceFile, fileForAnalysis, data, duration, filled\)/);
     });
     it('두 번 듣기는 1단계가 3.1 Flash Lite일 때만, 3.1 Flash Lite로, 나눠 받아쓰기 없이', () => {
         expect(LISTEN_MODEL).toBe('gemini-3.1-flash-lite');

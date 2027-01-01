@@ -33,6 +33,16 @@ describe('저장값이 없을 때 — 기본값', () => {
         expect(loadFromStorage().showAnalysis).toBe(true);
     });
 
+    it('두 번 듣기·의심 문장 묻기는 켜진 채로 시작한다(예전부터 쓰던 기기에는 저장된 값이 없다)', () => {
+        store.set('miniapp_gemini_key', 'k');
+        expect(loadFromStorage()).toMatchObject({ listenTwiceEnabled: true, askSuspectsEnabled: true });
+        store.set('miniapp_listen_twice', 'false');
+        expect(loadFromStorage()).toMatchObject({ listenTwiceEnabled: false, askSuspectsEnabled: true });
+        store.set('miniapp_ask_suspects', 'false');
+        store.set('miniapp_listen_twice', 'true');
+        expect(loadFromStorage()).toMatchObject({ listenTwiceEnabled: true, askSuspectsEnabled: false });
+    });
+
     it('빈칸 섞기 회차는 0', () => {
         expect(loadFromStorage().drillRound).toBe(0);
     });

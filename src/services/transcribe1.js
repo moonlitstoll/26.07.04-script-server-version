@@ -21,6 +21,7 @@ import {
 } from './stage1Resume';
 
 export const TRANSCRIBE_SENTENCE_GAP_SEC = 0.7; // 단어 사이가 이보다 길게 비면 문장을 끊는다(시험의 words2sent 규칙)
+export const STRETCHED_WORD_SEC = 3; // 한 단어가 이보다 길면 시각을 못 잡고 늘여 찍은 것(소리를 놓친 자리에서 단어마다 9초씩 찍힘)
 const SENTENCE_END = /[.?!…。？！]["'”’)\]]*$/;
 const PUNCT_ONLY = /^[^\p{L}\p{N}]+$/u;
 const RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
@@ -100,23 +101,44 @@ export function linesForWindow(words, w, blockStart, blockEnd, opts = {}) {
     return overlap.length ? overlap : lines;
 }
 
-const stamp = (sec) => {
+export const stamp = (sec) => {
     const t = Math.max(0, sec);
     const mm = Math.floor(t / 60).toString().padStart(2, '0');
     const ss = (t - Math.floor(t / 60) * 60).toFixed(2).padStart(5, '0');
     return `${mm}:${ss}`;
 };
 
+const LEAD_WORD_SEC = 0.3; // 늘어난 첫 단어의 진짜 길이 어림
+
+/**
+ * 말이 실제로 끝난 시각. 마지막 단어가 길게 늘어나 있으면 그 단어 시작 + 1초로 본다(뒤가 조용하거나 소리를 놓친 것).
+ * 시각을 믿을 단어가 하나도 없으면(문장 전체가 늘어남) null — 빈 곳의 경계로 쓰지 않는다.
+ */
+function solidEndOf(ws) {
+    let end = null;
+    for (const w of ws) {
+        const e = Number.isFinite(w.e) ? w.e : w.s;
+        if (e - w.s <= STRETCHED_WORD_SEC) end = e;
+        else if (end !== null || ws.length === 1) end = w.s + 1;
+    }
+    return end;
+}
+
 /**
  * 단어 → 받아쓰기 줄(앱의 1단계 줄과 같은 모양).
  *  ① 단어가 문장 끝 부호로 끝나면 그 뒤에서 끊는다 ② 다음 단어가 0.7초 넘게 늦게 시작하면 끊는다.
  *  부호만 따로 온 단어는 앞 단어에 붙인다. 문장 시작 = 첫 단어 시작.
+ *  fixLead(빈 곳 다시 듣기만 켠다 — 첫 받아쓰기의 시각은 그대로): 첫 단어가 길게 늘어난 문장은 그 단어가 끝나는 때를 시작으로 보고,
+ *    그 단어가 숫자뿐이면 헛것이라 뺀다(영화에서 "1"이 18초로 찍힘). 단어가 전부 늘어난 두 단어 이하 문장도 뺀다(앞말의 잘린 꼬리 "Dạ có." 36초).
  */
-export function wordsToLines(words, { gap = TRANSCRIBE_SENTENCE_GAP_SEC, hardLimit = 0 } = {}) {
+export function wordsToLines(words, { gap = TRANSCRIBE_SENTENCE_GAP_SEC, hardLimit = 0, fixLead = false } = {}) {
     const ws = words.filter(w => w && w.w && Number.isFinite(w.s) && !(hardLimit > 0 && w.s > hardLimit + 5));
     const lines = [];
     let cur = [];
+    const long = (w) => w.e - w.s > STRETCHED_WORD_SEC;
     const flush = () => {
+        if (fixLead && cur.length > 1 && cur.length <= 2 && cur.every(long)) cur = [];
+        if (fixLead && cur.length > 1 && long(cur[0]) && /^\p{N}+$/u.test(cur[0].w.trim())) cur = cur.slice(1);
         if (!cur.length) return;
         let text = '';
         for (const w of cur) {
@@ -125,12 +147,14 @@ export function wordsToLines(words, { gap = TRANSCRIBE_SENTENCE_GAP_SEC, hardLim
         }
         text = text.trim();
         if (text && !PUNCT_ONLY.test(text)) {
-            const sec = cur[0].s;
+            const solidEnd = solidEndOf(cur);
+            const sec = fixLead && cur.length > 1 && solidEnd !== null && long(cur[0]) ? cur[0].e - LEAD_WORD_SEC : cur[0].s;
             const ts = stamp(sec);
             lines.push({
                 s: ts, o: text, timestamp: ts, seconds: sec, startSeconds: sec,
                 text, translation: '', a: '', isAnalyzed: false,
                 wordEnd: cur[cur.length - 1].e, // 마지막 단어 끝(다시 받아쓰기의 겹침 판정용 — 저장 때 sanitizeData가 뗀다)
+                solidEnd, // 믿을 수 있는 말 끝(빈 곳 찾기용 — 저장 때 뗀다)
             });
         }
         cur = [];

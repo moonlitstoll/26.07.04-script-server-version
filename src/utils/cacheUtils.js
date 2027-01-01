@@ -87,12 +87,14 @@ export function analysisVersionOf(data, stored) {
 // 저장 결과를 반환한다: { ok: true } | { ok: false, reason: 'quota'|'error', message }
 // (조용한 실패를 호출부에서 사용자에게 알릴 수 있도록 — util은 UI를 직접 건드리지 않음)
 // extra.incomplete: 전사를 끝까지 못 받은 지점 { at, reason }. 안 넘기면 저장돼 있던 값을 유지, null이면 지운다.
+// extra.gapNotes: 글이 오래 빈 곳 표시(services/gapRelisten). 같은 규칙.
 export function saveCacheEntry(fileInfo, data, status, extra = {}) {
     if (!fileInfo || !fileInfo.name) return { ok: false, reason: 'error', message: '파일 정보 없음' };
     const cacheKey = `gemini_analysis_${fileInfo.name}_${fileInfo.size}`;
     try {
         const prev = readCacheMeta(cacheKey);
         const incomplete = 'incomplete' in extra ? extra.incomplete : prev?.incomplete;
+        const gapNotes = 'gapNotes' in extra ? extra.gapNotes : prev?.gapNotes;
         const staleDismissed = prev?.staleDismissed; // 노란 줄 닫음 표시 — 편집·분석으로 다시 저장해도 유지
         const noiseDismissed = prev?.noiseDismissed; // '말소리 거의 없음' 경고 닫음 표시 — 같은 이유로 유지
         localStorage.setItem(cacheKey, JSON.stringify({
@@ -106,6 +108,7 @@ export function saveCacheEntry(fileInfo, data, status, extra = {}) {
                 status,
                 version: analysisVersionOf(data, prev ? (prev.version ?? 0) : undefined),
                 ...(incomplete ? { incomplete } : {}),
+                ...(gapNotes?.length ? { gapNotes } : {}),
                 ...(staleDismissed ? { staleDismissed } : {}),
                 ...(noiseDismissed ? { noiseDismissed } : {})
             }
@@ -151,6 +154,19 @@ export function clearCacheIncomplete(fileInfo) {
         const p = JSON.parse(localStorage.getItem(cacheKey) || 'null');
         if (!p || Array.isArray(p) || !p.metadata || !p.metadata.incomplete) return false;
         delete p.metadata.incomplete;
+        localStorage.setItem(cacheKey, JSON.stringify(p));
+        return true;
+    } catch { return false; }
+}
+
+// 저장된 대본의 '글이 빈 곳' 표시를 바꾼다(닫은 것을 뺀 나머지. 대본 내용은 그대로).
+export function setCacheGapNotes(fileInfo, notes) {
+    if (!fileInfo || !fileInfo.name) return false;
+    const cacheKey = `gemini_analysis_${fileInfo.name}_${fileInfo.size}`;
+    try {
+        const p = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        if (!p || Array.isArray(p) || !p.metadata) return false;
+        if (notes?.length) p.metadata.gapNotes = notes; else delete p.metadata.gapNotes;
         localStorage.setItem(cacheKey, JSON.stringify(p));
         return true;
     } catch { return false; }

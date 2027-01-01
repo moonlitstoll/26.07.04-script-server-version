@@ -12,7 +12,7 @@ globalThis.localStorage = {
     },
     removeItem: (k) => { store.delete(k); },
 };
-const { saveCacheEntry, readCacheMeta, analysisVersionOf, clearCacheIncomplete, isCacheStale, shouldShowStaleNotice, dismissCacheStale } = await import('../cacheUtils');
+const { saveCacheEntry, readCacheMeta, analysisVersionOf, clearCacheIncomplete, setCacheGapNotes, isCacheStale, shouldShowStaleNotice, dismissCacheStale } = await import('../cacheUtils');
 
 const FILE = { name: 'a.mp4', size: 10, type: 'video/mp4' };
 const KEY = 'gemini_analysis_a.mp4_10';
@@ -81,6 +81,25 @@ describe("'끝까지 못 받음' 표시", () => {
         saveCacheEntry(FILE, [line(1)], 'extracted', { incomplete: info });
         saveCacheEntry(FILE, [line(1)], 'extracted', { incomplete: null });
         expect(readCacheMeta(KEY).incomplete).toBeUndefined();
+    });
+});
+
+describe("'글이 빈 곳' 표시", () => {
+    const notes = [{ start: 562, end: 658, why: 'over', had: 0 }, { start: 900, end: 990, why: 'none', had: 0 }];
+    it('분석·편집으로 다시 저장해도 남고, 새로 받아쓰면(null) 지워진다', () => {
+        saveCacheEntry(FILE, [line(1)], 'extracted', { gapNotes: notes });
+        saveCacheEntry(FILE, [analyzed(1, { av: ANALYSIS_VERSION })], 'completed');
+        expect(readCacheMeta(KEY).gapNotes).toEqual(notes);
+        saveCacheEntry(FILE, [line(1)], 'extracted', { gapNotes: null });
+        expect(readCacheMeta(KEY).gapNotes).toBeUndefined();
+    });
+    it('하나씩 닫고, 다 닫으면 기록도 없어진다(내용은 그대로)', () => {
+        saveCacheEntry(FILE, [line(1)], 'extracted', { gapNotes: notes });
+        setCacheGapNotes(FILE, [notes[1]]);
+        expect(readCacheMeta(KEY).gapNotes).toEqual([notes[1]]);
+        setCacheGapNotes(FILE, null);
+        expect(readCacheMeta(KEY).gapNotes).toBeUndefined();
+        expect(JSON.parse(store.get(KEY)).data).toHaveLength(1);
     });
 });
 

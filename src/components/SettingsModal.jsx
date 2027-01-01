@@ -448,6 +448,45 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         </p>
                     </div>
 
+                    {/* 받아쓴 뒤 저절로 나가는 검사 둘 — 끄면 그 요청을 보내지 않는다(useMediaAnalysis#runSuspectCheck) */}
+                    <div className="space-y-4 pt-4 border-t border-slate-50 dark:border-slate-700/60">
+                        <div className="flex items-center justify-between">
+                            <div className="flex flex-col pr-3">
+                                <label className="text-sm font-bold text-slate-700 dark:text-slate-300">두 번 듣기</label>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">소리를 한 번 더 들어 보고, 다르게 들린 문장에 표시를 붙여요. 11분 영상에 약 23원. 1단계 모델이 3.1 Flash Lite일 때만 해요.</span>
+                            </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-label="두 번 듣기"
+                                aria-checked={config.listenTwiceEnabled}
+                                onClick={() => updateField('listenTwiceEnabled', !config.listenTwiceEnabled)}
+                                className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${config.listenTwiceEnabled ? 'bg-indigo-600' : 'bg-slate-200 dark:bg-slate-600'}`}
+                            >
+                                <span className={`inline-block h-5 w-5 transform rounded-full bg-white dark:bg-slate-800 shadow transition-transform ${config.listenTwiceEnabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="space-y-4 pt-4 border-t border-slate-50 dark:border-slate-700/60">
+                        <div className="flex items-center justify-between">
+                            <div className="flex flex-col pr-3">
+                                <label className="text-sm font-bold text-slate-700 dark:text-slate-300">의심 문장 묻기</label>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">받아쓴 글에서 말이 이상한 문장을 찾아 표시를 붙여요. 11분 영상에 약 20원.</span>
+                            </div>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-label="의심 문장 묻기"
+                                aria-checked={config.askSuspectsEnabled}
+                                onClick={() => updateField('askSuspectsEnabled', !config.askSuspectsEnabled)}
+                                className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${config.askSuspectsEnabled ? 'bg-indigo-600' : 'bg-slate-200 dark:bg-slate-600'}`}
+                            >
+                                <span className={`inline-block h-5 w-5 transform rounded-full bg-white dark:bg-slate-800 shadow transition-transform ${config.askSuspectsEnabled ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                            </button>
+                        </div>
+                    </div>
+
                     {/* 대사 구간 자동 감지 ('대사만 재생'용 데이터를 전사 직후 자동 확보) */}
                     <div className="space-y-4 pt-4 border-t border-slate-50 dark:border-slate-700/60">
                         <div className="flex items-center justify-between">

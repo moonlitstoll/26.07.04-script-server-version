@@ -1,0 +1,216 @@
+// [빈 곳 다시 듣기 — 2027-01-01 사용자 결정] 받아쓰기가 끝난 뒤 1분 넘게 글이 빈 곳만 잘라 Transcribe 1에 한 번 더 보내고,
+// 나온 문장을 그 자리에 끼운다. 이미 있던 문장은 지우지도 바꾸지도 않는다.
+//
+// 왜: 받아쓰기 모델이 긴 영상 가운데 대사를 아무 표시 없이 빠뜨렸다(61분 영화 약 100초 50문장, 95분 여행 영상 91초 24문장,
+// 2026-12-30 시험). '끝까지 받았는지' 검사(stage1Resume)는 끝만 봐서 이런 구멍을 못 잡는다. 같은 자리만 잘라 보내니 제대로 받았다.
+//
+// 끼울 때 맞추는 것(그때 그대로 끼우면 안 맞던 세 가지)
+//  - 자리: 단어가 몇 초씩 늘어난 문장은 시각이 엉터리다(여행 영상 "Nó lạnh…"은 2208초 말이 2222~2310초에 걸쳐 찍힘).
+//    그런 문장은 빈 곳의 경계로 쓰지 않고, 새 문장이 그 문장보다 앞 시각이면 같은 시각으로 맞춘다(앞 문장보다 이르지 않게).
+//  - 겹침: 빈 곳 앞뒤 문장과 같은 말은 또 넣지 않는다(여행 영상 끝의 "Wow.").
+//  - 시각: 문장 첫 단어가 길게 늘어나 있으면 첫 단어가 끝나는 때로 본다(영화 856초로 찍힌 문장이 실제로는 874초).
+// 못 들은 곳(한도를 넘음 'over', 실패 'fail')과 들었는데 말이 없는 곳('none')은 notes로 돌려준다 — 말없이 넘기지 않는다.
+
+import { wordsInRange, wordsToLines, loopStart, stamp } from './transcribe1';
+import { isLeakedFrom } from '../utils/sentenceEdit';
+import { sentenceSim, trimBoundaryOverlap } from '../utils/textOverlap';
+
+// ── 바꿀 수 있는 기준은 여기 두 줄뿐 ──
+export const GAP_MIN_SEC = 60;      // 이보다 길게 글이 비면 다시 듣는다
+export const GAP_BUDGET_SEC = 600;  // 영상 하나에 다시 듣는 소리의 합(초). 10분 = 약 45원
+
+export const GAP_MODEL = 'gemini-transcribe-1';
+const EDGE_PAD_SEC = 0.5;    // 자를 때 앞뒤 여유(첫·끝 단어 잘림 방지)
+const EDGE_NEAR_SEC = 3;     // 경계에서 이 안의 줄만 '이웃 문장이 또 적힘'인지 본다
+const DRIFT_SEC = 90;        // 첫 받아쓰기의 시각이 밀려 있을 때(3.1 Flash Lite 실측 최대 약 60초) 같은 긴 문장을 찾는 폭
+const SEC_PER_WORD = 0.3;    // 끝 시각을 모르는 문장(지시문 모델)의 길이 어림
+
+const LOOP_LINES = 12;       // 빈 곳 하나 안에서 같은 말이 연달아 이만큼이면 헛말 되풀이(전체 받아쓰기의 기준 50보다 짧게 — 듣는 소리가 짧다)
+
+const wordCount = (t) => (t || '').split(/\s+/).filter(Boolean).length;
+const normText = (t) => (t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const bySec = (a, b) => a.seconds - b.seconds;
+const sameSay = (a, b) => {
+    if (normText(a) === normText(b)) return true;
+    return wordCount(a) >= 4 && wordCount(b) >= 4 && Math.min(sentenceSim(a, b), sentenceSim(b, a)) >= 0.75;
+};
+
+/**
+ * 글이 minSec보다 길게 빈 곳(맨 앞·가운데·맨 끝). 시간순.
+ * 문장 끝은 solidEnd(transcribe1#wordsToLines)를 쓰고, 없으면 단어 수로 어림한다. solidEnd가 null이면 시각을 믿을 수 없는 문장이라 건너뛴다.
+ * @returns {Array<{start:number, end:number, from:number}>} from = 소리를 자를 시작(끝을 어림한 문장이면 그 문장부터 다시 듣는다)
+ */
+export function findGaps(lines, duration, minSec = GAP_MIN_SEC) {
+    const gaps = [];
+    let end = 0;      // 여기까지는 글이 있다
+    let from = 0;
+    let lastSec = null;
+    for (const l of [...(lines || [])].sort(bySec)) {
+        if (l.solidEnd === null) continue;
+        if (l.seconds - end > minSec) gaps.push({ start: end, end: l.seconds, from });
+        const known = Number.isFinite(l.solidEnd);
+        // 같은 시각을 나눠 가진 문장들(뭉친 블록)은 길이를 이어 더한다
+        const e = known ? l.solidEnd : (l.seconds === lastSec ? end : l.seconds) + wordCount(l.text) * SEC_PER_WORD;
+        if (e >= end) { end = e; from = known ? Math.max(0, e - EDGE_PAD_SEC) : Math.max(0, l.seconds - EDGE_PAD_SEC); }
+        lastSec = l.seconds;
+    }
+    if (duration - end > minSec) gaps.push({ start: end, end: duration, from });
+    return gaps;
+}
+
+/**
+ * 한도 안에서 들을 곳과 못 들을 곳을 앞에서부터 정한다. 남은 한도에 안 들어가는 곳은 통째로 건너뛰고 뒤의 짧은 곳을 본다.
+ * 한 곳이 한도 전체보다 길면(무엇을 해도 안 들어감) 남은 한도만큼 앞부분만 듣는다.
+ * @returns {{ listen: Array<{gap, from:number, to:number, cut:boolean}>, over: Array<{start,end}> }}
+ */
+export function planGaps(gaps, duration, budget = GAP_BUDGET_SEC, minSec = GAP_MIN_SEC) {
+    const listen = [];
+    const over = [];
+    let left = budget;
+    for (const gap of gaps) {
+        const to = duration > 0 ? Math.min(duration, gap.end + EDGE_PAD_SEC) : gap.end;
+        const len = to - gap.from;
+        if (len <= left) { listen.push({ gap, from: gap.from, to, cut: false }); left -= len; }
+        else if (len > budget && left > minSec) { listen.push({ gap, from: gap.from, to: gap.from + left, cut: true }); left = 0; }
+        else over.push({ start: gap.start, end: gap.end });
+    }
+    return { listen, over };
+}
+
+// 글자 종류(라틴·한글·한자·가나·그 밖). 음악만 있는 곳에서 모델이 엉뚱한 언어의 헛말을 적는다
+// (베트남어 영화 첫머리 음악에서 "レ…が。", "謝…個。" — 2026-12-30 실측) → 대본에 한 번도 없는 글자 종류만으로 된 문장은 넣지 않는다.
+const SCRIPTS = [/\p{Script=Latin}/u, /\p{Script=Hangul}/u, /\p{Script=Han}/u, /[\p{Script=Hiragana}\p{Script=Katakana}]/u, /\p{Script=Thai}/u, /\p{Script=Cyrillic}/u, /\p{Script=Arabic}/u, /\p{Script=Devanagari}/u];
+const scriptsOf = (t) => SCRIPTS.map((re, i) => (re.test(t || '') ? i : -1)).filter(i => i >= 0);
+
+/**
+ * 다시 들은 단어 → 끼울 문장. existing = 지금 대본(시간순). until = 여기까지만 믿는다(중간에 끊긴 답·앞부분만 들은 곳).
+ */
+export function gapLines(words, gap, existing, until = gap.end) {
+    const before = existing.filter(l => l.seconds <= gap.start).slice(-3);
+    const inner = existing.filter(l => l.seconds > gap.start && l.seconds < gap.end);
+    const after = existing.filter(l => l.seconds >= gap.end).slice(0, 3);
+    let lines = wordsToLines(wordsInRange(words, -Infinity, until), { fixLead: true });
+    const prev = before[before.length - 1];
+    // 끝 시각을 모르는 문장(지시문 모델)은 그 문장부터 다시 들었으므로, 그 문장이 차지한 동안의 말은 새 말이 아니다
+    if (prev && prev.solidEnd === undefined) lines = lines.filter(l => (l.seconds + l.wordEnd) / 2 > gap.start);
+
+    // 앞 이웃이 또 적힌 것(통째로·꼬리만)
+    while (lines.length && lines[0].seconds < gap.start + EDGE_NEAR_SEC
+        && before.some(b => sameSay(lines[0].text, b.text) || isLeakedFrom(lines[0].text, b.text, 2))) lines = lines.slice(1);
+    if (prev && lines.length && lines[0].seconds < gap.start + EDGE_NEAR_SEC) {
+        const t = trimBoundaryOverlap(lines[0].text, prev.text, 'lead');
+        if (t !== lines[0].text) lines = [{ ...lines[0], o: t, text: t }, ...lines.slice(1)];
+    }
+    // 뒤 이웃이 또 적힌 것
+    while (lines.length && lines[lines.length - 1].seconds > gap.end - EDGE_NEAR_SEC
+        && after.some(a => sameSay(lines[lines.length - 1].text, a.text) || isLeakedFrom(lines[lines.length - 1].text, a.text, 2))) lines = lines.slice(0, -1);
+
+    const known = new Set(existing.flatMap(l => scriptsOf(l.text)));
+    lines = lines.filter(l => { const s = scriptsOf(l.text); return s.length === 0 || s.some(i => known.has(i)); });
+
+    // 시각이 밀린 채 이미 적혀 있는 긴 문장
+    const near = existing.filter(l => l.seconds > gap.start - DRIFT_SEC && l.seconds < gap.end + DRIFT_SEC && wordCount(l.text) >= 4);
+    let floor = prev ? prev.seconds : 0;
+    const out = [];
+    for (const l of lines) {
+        const twin = inner.find(x => sameSay(l.text, x.text));
+        if (twin) { floor = Math.max(floor, twin.seconds); continue; } // 이 뒤 문장은 그 문장보다 앞에 놓이지 않는다
+        if (wordCount(l.text) >= 4 && near.some(x => sameSay(l.text, x.text))) continue;
+        if (l.seconds >= floor) out.push(l);
+        else { const ts = stamp(floor); out.push({ ...l, seconds: floor, startSeconds: floor, s: ts, timestamp: ts }); }
+    }
+    return out;
+}
+
+/** 새 문장을 시각 자리에 끼운다. 같은 시각이면 있던 문장이 앞. 있던 문장 객체는 그대로 쓴다 */
+export const insertLines = (existing, added) => (added.length ? [...existing, ...added].sort(bySec) : existing);
+
+const overlaps = (a, b) => a.start < b.end - 1 && b.start < a.end - 1;
+const countInside = (data, n) => (data || []).filter(d => d.seconds > n.start + 1 && d.seconds < n.end - 1).length;
+
+/**
+ * 빈 곳을 찾아 다시 듣고 끼운다.
+ * @param {(from:number, sec:number)=>Promise<object>} cut   소리를 잘라 보낼 파트로
+ * @param {(part:object, offset:number)=>Promise<{words, finishReason, restarted}>} send  Transcribe 1 한 번
+ * @param {boolean} tailHeard  끝의 빈 곳은 이미 같은 모델로 다시 들었다(끝이 음악인 영상) — 같은 소리에는 같은 답이 오므로 또 보내지 않는다
+ * @returns {{ lines, notes: Array<{start,end,why:'none'|'over'|'fail',had:number}>, listenedSec:number, added:number, addedLines:Array, tailOk:boolean }}
+ *   tailOk = 맨 끝 빈 곳을 끝까지 다시 들었다('끝까지 못 받음' 표시를 거둬도 된다)
+ */
+export async function relistenGaps(lines, { duration = 0, cut, send, signal = null, tailHeard = false, onPartial = null, minSec = GAP_MIN_SEC, budgetSec = GAP_BUDGET_SEC }) {
+    const quiet = { lines, notes: [], listenedSec: 0, added: 0, addedLines: [], tailOk: false };
+    if (!(duration > 0) || !Array.isArray(lines) || lines.length === 0) return quiet;
+    const gaps = findGaps(lines, duration, minSec).filter(g => !(tailHeard && g.end === duration));
+    const { listen, over } = planGaps(gaps, duration, budgetSec, minSec);
+    const missed = over.map(g => ({ ...g, why: 'over' }));
+    let out = lines;
+    let listenedSec = 0;
+    let added = 0;
+    const addedLines = [];
+    let tailOk = false;
+    let failsInRow = 0;
+    for (const { gap, from, to, cut: cutShort } of listen) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        if (failsInRow >= 2) { missed.push({ start: gap.start, end: gap.end, why: 'fail' }); continue; } // 키·인터넷 문제 — 나머지도 같다
+        let r;
+        try {
+            r = await send(await cut(from, to - from), from);
+            failsInRow = 0;
+        } catch (err) {
+            if (err?.name === 'AbortError') throw err;
+            failsInRow++;
+            console.warn(`[빈 곳] ${stamp(gap.start)}~${stamp(gap.end)} 다시 듣기 실패:`, err?.message || err);
+            missed.push({ start: gap.start, end: gap.end, why: 'fail' });
+            continue;
+        }
+        listenedSec += to - from;
+        // 답이 덜 왔으면(끝 사유 이상·처음으로 되돌아감·같은 말 되풀이) 마지막 줄 앞까지만 믿고 나머지는 '확인 못 함'
+        const all = wordsToLines(r.words);
+        const loop = loopStart(all, { minLines: LOOP_LINES });
+        const broken = r.finishReason !== 'STOP' || r.restarted || loop >= 0;
+        let until = gap.end;
+        if (broken || cutShort) {
+            const last = loop >= 0 ? all[loop] : all[all.length - 1];
+            until = Math.min(gap.end, last ? last.seconds - 0.01 : gap.start);
+            if (!broken && !(last?.wordEnd > to - 1)) until = to; // 앞부분만 들었어도 문장이 안 잘렸으면 들은 데까지
+        }
+        const fresh = gapLines(r.words, gap, out, until);
+        console.log(`[빈 곳] ${stamp(gap.start)}~${stamp(gap.end)} 다시 들음 → ${fresh.length}문장 (끝 사유 ${r.finishReason || '없음'})`);
+        out = insertLines(out, fresh);
+        added += fresh.length;
+        addedLines.push(...fresh);
+        if (until < gap.end) missed.push({ start: Math.max(gap.start, until), end: gap.end, why: broken ? 'fail' : 'over' });
+        else if (gap.end === duration) tailOk = true;
+        if (fresh.length && onPartial) onPartial([...out]);
+    }
+    // 들었는데 아직 빈 곳 = 말이 없는 곳. 억지로 채우지 않고 비어 있다고만 적는다
+    const none = findGaps(out, duration, minSec).map(({ start, end }) => ({ start, end, why: 'none' })).filter(n => !missed.some(m => overlaps(m, n)));
+    const notes = [...missed, ...none].sort((a, b) => a.start - b.start).map(n => ({ ...n, had: countInside(out, n) }));
+    return { lines: out, notes, listenedSec, added, addedLines, tailOk };
+}
+
+// ── 화면 ──
+/** 1:02:03이 아니라 대본의 시각처럼 62:03 */
+export const gapClock = (sec) => stamp(Math.floor(sec)).slice(0, -3).replace(/^0(?=\d:)/, '');
+export const gapRangeText = (n) => `${gapClock(n.start)}~${gapClock(n.end)}`;
+
+/** 지금 대본에 보일 표시만: 그사이 그 자리에 문장이 생겼으면(복구·다시 전사) 뺀다 */
+export const visibleGapNotes = (notes, data) => (Array.isArray(notes) ? notes : []).filter(n => countInside(data, n) <= (n.had || 0));
+
+/** 표시를 어느 문장 앞에 그릴지: 번호 → [표시]. 맨 끝이면 번호 = 문장 수 */
+export function gapNotesByIndex(notes, data) {
+    const map = new Map();
+    for (const n of visibleGapNotes(notes, data)) {
+        let i = data.findIndex(d => d.seconds >= n.end - 1);
+        if (i < 0) i = data.length;
+        map.set(i, [...(map.get(i) || []), n]);
+    }
+    return map;
+}
+
+/** 받아쓰기 직후 한 번 띄우는 안내. 확인 못 한 곳이 없으면 null */
+export function gapToast(notes) {
+    const miss = (notes || []).filter(n => n.why !== 'none');
+    if (miss.length === 0) return null;
+    const head = miss.slice(0, 2).map(gapRangeText).join(', ');
+    return `글이 빈 곳 ${miss.length}곳은 확인 못 했어요 (${head}${miss.length > 2 ? ' 등' : ''}). 대본의 그 자리에 표시해 뒀어요.`;
+}

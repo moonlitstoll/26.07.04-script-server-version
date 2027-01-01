@@ -221,6 +221,6 @@ describe('배선 (extractTranscript → 이어받기 루프)', () => {
         expect(fn).toMatch(/receive: wordsReceiver\(/);
         expect(fn).toMatch(/segEnd: totalDuration/);
         expect(fn).toMatch(/cutAudio:/);
-        expect(src).toMatch(/return extractTranscriptWords\([^;]*onIncomplete \}\);/);
+        expect(src).toMatch(/return extractTranscriptWords\([^;]*onIncomplete, onGaps \}\);/);
     });
 });

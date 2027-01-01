@@ -3,7 +3,7 @@ import { mediaStore } from '../utils/MediaStore';
 import { getMediaDuration, sanitizeData } from '../utils/mediaUtils';
 import { extractTranscript, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
 import { SPEECH_PART_MAX } from '../utils/speechEndParts';
-import { parseCacheEntry, saveCacheEntry, clearCacheIncomplete } from '../utils/cacheUtils';
+import { parseCacheEntry, saveCacheEntry, clearCacheIncomplete, setCacheGapNotes } from '../utils/cacheUtils';
 import { ANALYSIS_VERSION } from '../services/prompts';
 import { saveStatusOf } from '../utils/cacheStatus';
 import { touchRecent } from '../utils/recentOpen';
@@ -14,6 +14,7 @@ import { addToTrash, removeFromTrash, sentenceKey, getTrash, withTieHints, merge
 import { validSpeechEnd } from '../utils/speechSegments';
 import { selectSpeechEndTargets, withNextStarts, mergeSpeechEnds, applyManualSpeechEnd, unresolvedSpeechEnds, freshSpeechEndTargets, alignSpeechEnds, speechEndMissingSet } from '../utils/speechEndMerge';
 import { incompleteNotice } from '../services/stage1Resume';
+import { gapToast } from '../services/gapRelisten';
 import { rememberAudio, reusableAudio, forgetAudio } from '../utils/audioReuse';
 import { applySplit, replaceRange, rangeNeighbors, indicesInRange, formatStamp } from '../utils/sentenceEdit';
 import { lineKey, locateLines, replaceLines, revertEdit, restoreSpeechEnds, syncBusyFlags, mergeAnalysis, restorePrev, settlePrev, adoptSavedAnalysis } from '../utils/liveMerge';
@@ -58,6 +59,8 @@ export const useMediaAnalysis = ({
     chunkEnabled,
     chunkMinutes,
     realignEnabled,
+    listenTwiceEnabled = true,  // 두 번 듣기(설정, 기본 켜짐) — 끄면 그 요청을 아예 보내지 않는다
+    askSuspectsEnabled = true,  // 의심 문장 묻기(설정, 기본 켜짐) — 같은 규칙
     speechAutoDetect, // 전사+분석 완료 후 대사 구간 감지 자동 실행 (설정, 기본 꺼짐)
     stage2AbortRef,
     stage2ActiveRef, // Map<fileId, 실행중 개수> — loadCache의 Stage 2 재시작 방지용
@@ -698,8 +701,13 @@ export const useMediaAnalysis = ({
     // 결과는 문장의 suspectMark로 '지금 대본'에 넣는다(그사이 지우거나 고친 문장은 건너뜀). 실패해도 대본은 그대로다 — 딱지만 덜 붙는다.
     // 두 번 듣기는 1단계가 3.1 Flash Lite일 때만 한다: 시험한 짝이 이것뿐이고, 다른 모델끼리 견주면 말투 차이로 딱지가 더 붙는다.
     // 4 Hydrogen이면 값도 네 배쯤이라 '11분 약 131원' 안에 들지 않는다.
+    // 둘 다 설정에서 끌 수 있다(2027-01-01). 받아쓰기는 몇 분 걸리므로 검사를 시작하는 그 순간의 설정을 본다.
+    const checkOnRef = useRef({});
+    useLayoutEffect(() => { checkOnRef.current = { ask: askSuspectsEnabled, listen: listenTwiceEnabled }; });
     const suspectCtrlRef = useRef(new Map()); // `이름_크기` → 도는 검사의 중단 스위치(같은 파일을 새로 받아쓰거나 대본을 지우면 멈춘다)
-    const runSuspectCheck = async (fileId, sourceFile, fileForAnalysis, lines, duration) => {
+    const runSuspectCheck = async (fileId, sourceFile, fileForAnalysis, lines, duration, filled = new Set()) => {
+        const on = checkOnRef.current;
+        if (!on.ask && !on.listen) return;
         if (!apiKey || isOffline() || !Array.isArray(lines) || lines.length === 0) return;
         const fileKey = `${sourceFile.name}_${sourceFile.size}`;
         suspectCtrlRef.current.get(fileKey)?.abort();
@@ -726,12 +734,12 @@ export const useMediaAnalysis = ({
             const next = applySuspectMarks(base, lines, found);
             if (next !== base) persistCache(sourceFile, next, saveStatusOf(next));
         };
-        const ask = (async () => {
+        const ask = !on.ask ? Promise.resolve() : (async () => {
             const r = await askSuspects(texts, apiKey, { signal });
             land([...r.flags].map(([at, words]) => ({ at, words, by: 'ask' })),
                 `따로 묻기(요청 ${r.usage.requests}개, 토큰 입력 ${r.usage.in}·출력 ${r.usage.out}, 실패 묶음 ${r.failed})`);
         })();
-        const listen = stage1Model !== LISTEN_MODEL ? Promise.resolve() : (async () => {
+        const listen = !on.listen || stage1Model !== LISTEN_MODEL ? Promise.resolve() : (async () => {
             const second = await extractTranscript(fileForAnalysis, apiKey, LISTEN_MODEL, {
                 totalDuration: duration, temperature, topP, signal,
                 antiRecitation, markerChar, markerInterval, chunkEnabled: false, realignEnabled,
@@ -741,7 +749,8 @@ export const useMediaAnalysis = ({
             // 다시 받아쓴 글이 끝까지 오지 않았으면 그 뒤 문장은 견주지 않는다(견줄 글이 없어 전부 딱지가 붙던 문제)
             const firstLines = lines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' }));
             const { flags, until, compared } = listenFlagsCovered(firstLines, againLines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' })));
-            land(flags.map(at => ({ at, words: [], by: 'listen' })),
+            // 빈 곳에서 다시 들어 넣은 문장은 뺀다 — 같은 모델이 또 빠뜨린 것이라 '다르게 들었다'가 아니다
+            land(flags.filter(at => !filled.has(lines[at])).map(at => ({ at, words: [], by: 'listen' })),
                 `두 번 듣기(${againLines.length}문장과 견줌, ${Math.round(until)}초까지 ${compared}/${lines.length}문장)`);
         })();
         const settled = await Promise.allSettled([ask, listen]);
@@ -783,8 +792,10 @@ export const useMediaAnalysis = ({
         // 전사가 끝난 뒤 한 번 알린다 — 예전엔 이 경우가 '정상 완료'로 조용히 저장돼,
         // 노래 뒷부분이 빠진 걸 사용자가 직접 발견해야 했다.
         let incomplete = null;
+        let gaps = null; // 글이 1분 넘게 빈 곳을 다시 들은 결과(services/gapRelisten)
         const rawData = await extractTranscript(file, apiKey, stage1Model, {
             onIncomplete: (info) => { if (!incomplete || info.at < incomplete.at) incomplete = info; },
+            onGaps: (r) => { gaps = r; },
             onAudioUploaded: (part) => rememberAudio(stage1AudioRef.current, identity, part, fileDuration),
             totalDuration: fileDuration,
             onProgress: (incrementalData) => {
@@ -806,12 +817,19 @@ export const useMediaAnalysis = ({
         const data = sanitizeData(rawData, fileDuration);
         if (data.length === 0) throw new Error("Stage 1 extraction returned no valid text data.");
 
+        if (gaps?.tailOk) incomplete = null; // 못 받은 뒷부분을 다시 들어 끝까지 확인했다
+        const gapMessage = gapToast(gaps?.notes);
         if (incomplete && showToast) {
             showToast({ message: incompleteNotice(incomplete), type: 'error', duration: 12000 });
+        } else if (gapMessage && showToast) {
+            showToast({ message: gapMessage, type: 'error', duration: 12000 });
         }
+        const keyOf = (d) => `${Math.round(d.seconds * 10)}|${d.text}`;
+        const filledKeys = new Set(sanitizeData(gaps?.addedLines || [], fileDuration).map(keyOf));
+        const filled = new Set(data.filter(d => filledKeys.has(keyOf(d))));
 
         // incomplete = 끝까지 못 받은 지점 { at, reason }(없으면 null). 안내는 12초 뒤 사라지므로 호출부가 대본에 표시를 남긴다.
-        return { data, incomplete };
+        return { data, incomplete, gapNotes: gaps?.notes?.length ? gaps.notes : null, filled };
     };
 
     // Stage1 전사 → 캐시/클라우드 저장 → Stage2 분석까지, 한 파일의 전체 파이프라인.
@@ -877,12 +895,12 @@ export const useMediaAnalysis = ({
         try { duration = await getMediaDuration(fileForAnalysis); } catch (e) { console.warn("Failed to get media duration:", e); }
 
         stopIfCancelled(); // 바로 아래 runStage1이 중단 채널을 만든다 — 그 뒤로는 '전사 중단'이 채널을 끊는다
-        const { data, incomplete } = await runStage1(fileId, fileForAnalysis, duration, sourceFile);
+        const { data, incomplete, gapNotes, filled } = await runStage1(fileId, fileForAnalysis, duration, sourceFile);
 
         // 끝까지 못 받았으면 그 지점을 대본에 남긴다(화면 띠 + 저장) — 예전엔 12초 안내가 지나가면 '완료된 대본'과 구별이 안 됐다
-        setFiles(prev => prev.map(p => p.id === fileId ? { ...p, data, isAnalyzing: false, incomplete: incomplete || null } : p));
+        setFiles(prev => prev.map(p => p.id === fileId ? { ...p, data, isAnalyzing: false, incomplete: incomplete || null, gapNotes } : p));
 
-        persistCache(sourceFile, data, 'extracted', { incomplete: incomplete || null });
+        persistCache(sourceFile, data, 'extracted', { incomplete: incomplete || null, gapNotes });
         release(); // 저장됐다 — 이제 같은 파일을 올리면 저장된 대본을 연다
         if (refreshCacheKeys) refreshCacheKeys();
 
@@ -894,7 +912,7 @@ export const useMediaAnalysis = ({
         // 이 분석이 다시 시도·홈 → 다시 열기·편집으로 끊기면 아무 표시 없이 영영 안 찾았다.
         const stage2Promise = runStage2(fileId, sourceFile, data, apiKey, stage2Model);
         // 딱지 늘리기 검사(번역과 함께 뒤에서). 실패·중단은 안에서 삼킨다
-        const checkPromise = runSuspectCheck(fileId, sourceFile, fileForAnalysis, data, duration).catch(() => {});
+        const checkPromise = runSuspectCheck(fileId, sourceFile, fileForAnalysis, data, duration, filled).catch(() => {});
 
         if (saveMedia) {
             try {
@@ -1021,7 +1039,7 @@ export const useMediaAnalysis = ({
                     try { cacheDuration = await getMediaDuration(fItem.file); } catch (e) { console.warn("Failed to get cached media duration:", e); }
                     // settlePrev: 재분석이 끝나기 전에 닫혀 비어 있는 문장은 옛 분석으로 되돌린다
                     const data = settlePrev(sanitizeData(cacheEntry.rawData, cacheDuration));
-                    setFiles(prev => prev.map(p => p.id === fItem.id ? { ...p, data, isAnalyzing: false, isFromCache: true, incomplete: cacheEntry.metadata?.incomplete || null } : p));
+                    setFiles(prev => prev.map(p => p.id === fItem.id ? { ...p, data, isAnalyzing: false, isFromCache: true, incomplete: cacheEntry.metadata?.incomplete || null, gapNotes: cacheEntry.metadata?.gapNotes || null } : p));
                     // 분석이 덜 끝난 대본이면 남은 문장을 이어서 분석한다 — 목록에서 열 때(loadCache)와 같은 동작.
                     // 예전엔 여기서 끝나 '파일을 다시 올리면' 남은 분석이 영영 안 돌았다(2026-10-11 점검 #19).
                     // 같은 영상이 다른 항목으로 열려 전사·분석 중이면 건너뛴다 — runStage2 첫 줄의 abort가 그쪽 배치를
@@ -2193,6 +2211,20 @@ export const useMediaAnalysis = ({
         if (stash) stash.extra = { ...(stash.extra || {}), incomplete: null };
     };
 
+    // '글이 빈 곳' 표시 하나를 닫는다(화면 + 저장본). 빈 대본 자리의 표시일 뿐이라 문장은 그대로다.
+    const dismissGapNote = (fileId, note) => {
+        const entry = liveEntry(fileId);
+        const left = (entry?.gapNotes || []).filter(n => !(n.start === note.start && n.end === note.end));
+        const next = left.length ? left : null;
+        // 이어서 또 닫아도 앞서 닫은 것이 되살아나지 않게 사본도 바로 바꾼다
+        if (filesRef?.current) filesRef.current = filesRef.current.map(p => (p.id === fileId ? { ...p, gapNotes: next } : p));
+        setFiles(prev => prev.map(p => (p.id === fileId ? { ...p, gapNotes: next } : p)));
+        if (!entry?.file) return;
+        setCacheGapNotes(entry.file, next);
+        const stash = unsavedRef.current.get(`${entry.file.name}_${entry.file.size}`);
+        if (stash) stash.extra = { ...(stash.extra || {}), gapNotes: next };
+    };
+
     // 저장에 실패했던 대본을 다시 저장한다. 띠의 [다시 저장]과, 다른 대본을 지워 공간이 생겼을 때(silent) 부른다.
     // 대본이 열려 있으면 지금 대본을, 닫혀 있으면 마지막으로 저장하려던 내용을 쓴다.
     const retryUnsaved = ({ silent = false } = {}) => {
@@ -2257,5 +2289,5 @@ export const useMediaAnalysis = ({
         processFiles(e.dataTransfer.files);
     };
 
-    return { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, isDragging, onDragOver, onDragLeave, onDrop, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy };
+    return { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, dismissGapNote, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, isDragging, onDragOver, onDragLeave, onDrop, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy };
 };

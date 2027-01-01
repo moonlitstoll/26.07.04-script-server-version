@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import {
   AlertCircle, Pause, RotateCcw, X, EyeOff, Repeat, FastForward, Loader2, ChevronDown, Wand2, Settings as SettingsIcon
 } from 'lucide-react';
@@ -57,9 +57,11 @@ import { useFavorites } from './hooks/useFavorites';
 import { useAppUpdate } from './hooks/useAppUpdate';
 import { useBackButton } from './hooks/useBackButton';
 import { formatClock } from './utils/timeUtils';
+import { gapNotesByIndex } from './services/gapRelisten';
 import { ANALYSIS_VERSION } from './services/prompts';
 
 // Components
+import GapNote from './components/GapNote';
 import ErrorBoundary from './components/ErrorBoundary';
 import TranscriptItem from './components/TranscriptItem';
 import SettingsModal from './components/SettingsModal';
@@ -295,6 +297,9 @@ const App = () => {
     if (activeFile?.file) dismissCacheNoise(activeFile.file);
     setNoiseDismissTick(t => t + 1);
   };
+
+  // 글이 오래 빈 곳 표시: 그 자리(다음 문장 바로 앞)에 얇은 줄. 그사이 문장이 채워지면 저절로 사라진다(services/gapRelisten)
+  const gapNotesAt = useMemo(() => gapNotesByIndex(activeFile?.gapNotes, transcriptData), [activeFile?.gapNotes, transcriptData]);
 
   // [자동 업데이트] 배포된 새 번들 감지 → 새로고침 안내 배너
   const updateReady = useAppUpdate();
@@ -573,10 +578,10 @@ const App = () => {
   // 문장 다시 전사 뒤 '어느 글로 할까요?' 창(2026-12-13). 훅이 고른 결과를 기다린다 — 닫으면 전부 지금 글.
   const [retxChoice, setRetxChoice] = useState(null); // { fileId, items, resolve }
   const chooseRetranscribe = useCallback((payload) => new Promise(resolve => setRetxChoice({ ...payload, resolve })), []);
-  const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
+  const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, dismissGapNote, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
     setFiles, setActiveFileId, setIsSwitchingFile, resetPlayerState,
     refreshCacheKeys: () => refreshCacheKeysRef.current && refreshCacheKeysRef.current(),
-    apiKey, claudeApiKey: config.claudeApiKey, stage1Model, stage2Model, stage3Model, temperature, topP, antiRecitation, markerChar, markerInterval, chunkEnabled, chunkMinutes, realignEnabled, speechAutoDetect: config.speechAutoDetect, stage2AbortRef, stage2ActiveRef, filesRef,
+    apiKey, claudeApiKey: config.claudeApiKey, stage1Model, stage2Model, stage3Model, temperature, topP, antiRecitation, markerChar, markerInterval, chunkEnabled, chunkMinutes, realignEnabled, speechAutoDetect: config.speechAutoDetect, listenTwiceEnabled: config.listenTwiceEnabled, askSuspectsEnabled: config.askSuspectsEnabled, stage2AbortRef, stage2ActiveRef, filesRef,
     showToast,
     onTrashChange: () => setTrashNonce(n => n + 1),
     onRevealSentence: (fileId, idx, item) => revealSentenceRef.current && revealSentenceRef.current(fileId, idx, item),
@@ -1634,8 +1639,9 @@ const App = () => {
                         const isActive = idx === activeSentenceIdx;
                         const compositeKey = `${activeFileId}-${idx}-${item.seconds}`;
                         return (
+                          <Fragment key={compositeKey}>
+                          {gapNotesAt.get(idx)?.map(n => <GapNote key={n.start} note={n} onClose={() => dismissGapNote(activeFileId, n)} />)}
                           <TranscriptItem
-                            key={compositeKey}
                             item={item}
                             idx={idx}
                             isActive={isActive}
@@ -1663,8 +1669,10 @@ const App = () => {
                             onCopyFail={handleCopyFail}
                             analysisPaused={stage2Paused.has(activeFileId)}
                           />
+                          </Fragment>
                         );
                       })}
+                      {gapNotesAt.get(transcriptData.length)?.map(n => <GapNote key={n.start} note={n} onClose={() => dismissGapNote(activeFileId, n)} />)}
                     </ErrorBoundary>
                   </div>
                 )}

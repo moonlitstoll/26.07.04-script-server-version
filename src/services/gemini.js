@@ -20,6 +20,8 @@ import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFrag
 import Anthropic from "@anthropic-ai/sdk";
 import { GEMINI_MODEL_IDS as VALID_MODELS, DEFAULT_MODEL_ID, getThinkingLevel, isClaudeModel, isWordsModel, promptModelFor } from "../constants/models";
 import { transcribeWords, wordsToLines, linesForWindow, wordsReceiver } from "./transcribe1";
+import { relistenGaps, GAP_MODEL } from "./gapRelisten";
+import { sentenceSim, trimBoundaryOverlap } from "../utils/textOverlap";
 
 // 소리를 보내는 경로(전사·재전사·감지)의 모델 확정. Claude ID는 목록에 없어 기본 Gemini로 폴백된다.
 const resolveModel = (modelId) =>
@@ -51,54 +53,8 @@ const DEDUP_WINDOW_SEC = 8;
 // 정규식 특수문자 이스케이프
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// 문장 유사도(0~1): a의 단어 중 b에 들어있는 비율(포함도). 딸려온 이웃 문장 판별에 사용.
-const sentenceSim = (a, b) => {
-    if (!a || !b) return 0;
-    const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
-    const wa = norm(a);
-    const wb = new Set(norm(b));
-    if (wa.length === 0 || wb.size === 0) return 0;
-    let inter = 0;
-    for (const x of wa) if (wb.has(x)) inter++;
-    return inter / wa.length;
-};
-
 // 문장 객체에서 표시 텍스트 추출 (text 우선, 없으면 o, 둘 다 없으면 빈 문자열)
 const textOf = (s) => s.text ?? s.o ?? '';
-
-const normWordForTrim = (w) => (w || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-// [구간 재전사 경계 정리] 이웃 문장과 겹치는 경계 단어열을 잘라낸다.
-//  - mode 'lead' : text의 '앞'과 neighbor의 '뒤'가 겹치면(=앞 문장 꼬리) 앞을 제거
-//  - mode 'trail': text의 '뒤'와 neighbor의 '앞'이 겹치면(=다음 문장 머리) 뒤를 제거
-// 흔한 한 단어 오제거를 막기 위해 '겹친 글자 수 4 이상'일 때만 자른다.
-function trimBoundaryOverlap(text, neighbor, mode) {
-    if (!text || !neighbor) return text;
-    const words = text.split(/\s+/).filter(Boolean);
-    const nWords = neighbor.split(/\s+/).filter(Boolean);
-    if (words.length < 2 || nWords.length === 0) return text;
-    const w = words.map(normWordForTrim);
-    const n = nWords.map(normWordForTrim);
-    const maxK = Math.min(words.length - 1, n.length, 10); // 문장을 통째로 지우진 않게 상한
-    let best = 0;
-    let bestChars = 0;
-    for (let k = 1; k <= maxK; k++) {
-        let ok = true;
-        let chars = 0;
-        for (let i = 0; i < k; i++) {
-            const a = mode === 'lead' ? w[i] : w[words.length - k + i];
-            const b = mode === 'lead' ? n[n.length - k + i] : n[i];
-            if (!a || a !== b) { ok = false; break; }
-            chars += a.length;
-        }
-        if (ok) { best = k; bestChars = chars; }
-    }
-    if (best > 0 && bestChars >= 4) {
-        return mode === 'lead'
-            ? words.slice(best).join(' ')
-            : words.slice(0, words.length - best).join(' ');
-    }
-    return text;
-}
 
 // 경계 파편 판정: 짧은 조각(≤3단어)이 이웃 문장 단어와 크게 겹치면(≥60%) 새어나온 파편으로 본다.
 // 프롬프트 문맥 지침이 놓친 잔여 파편을 2차로 제거하기 위한 보수적 안전망.
@@ -1190,12 +1146,31 @@ export async function retranscribeSegments(file, apiKey, modelId = DEFAULT_MODEL
     return results;
 }
 
+// [빈 곳 다시 듣기] 받아쓰기가 끝난 줄들에서 오래 빈 곳만 잘라 한 번 더 듣고 끼운다(규칙·한도는 gapRelisten.js).
+// 여기서 무엇이 잘못돼도 받아쓴 대본은 그대로 돌려준다 — 중단(AbortError)만 위로 던진다.
+async function fillGaps(lines, audioBlob, apiKey, { totalDuration, signal, onProgress, tailHeard = false, onGaps }) {
+    if (!onGaps) return lines;
+    try {
+        const r = await relistenGaps(lines, {
+            duration: totalDuration, signal, tailHeard, onPartial: onProgress,
+            cut: async (from, sec) => blobToGeminiPart(await extractSegmentWav(audioBlob, from, sec), apiKey),
+            send: (part, offset) => transcribeWords(part, apiKey, { modelId: GAP_MODEL, offset, signal }),
+        });
+        onGaps(r);
+        return r.lines;
+    } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+        console.warn('[빈 곳] 다시 듣기 실패(대본은 그대로):', err?.message || err);
+        return lines;
+    }
+}
+
 /**
  * [Stage 1 — 받아쓰기 전용 모델] 소리를 한 번에(긴 영상 나눠 받기를 켰으면 조각마다) 보내 단어 시각을 받고 문장 줄로 묶는다.
  * 응답이 한 번에 오고 문장을 뭉치지 않아 스트리밍·재청취 정렬은 쓰지 않는다. 끝까지 받았는지 검사와 이어받기는
  * 지시문 모델과 같은 루프(transcribeWithResume)를 쓴다 — 덜 온 답을 말없이 저장하지 않는다(2026-12-30).
  */
-async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded, onIncomplete }) {
+async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded, onIncomplete, onGaps }) {
     console.log(`[Stage 1] model: ${modelName} (단어 시각)${shouldChunk ? ` [Chunked]` : ''}`);
     try {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -1212,17 +1187,19 @@ async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, 
             }
             const merged = deduplicateOverlap(lines);
             if (merged.length === 0) throw new Error('API Error (Stage 1): No valid data found. Video might just be music/noise.');
-            return merged;
+            return await fillGaps(merged, audioBlob, apiKey, { totalDuration, signal, onProgress, onGaps });
         }
         const part = await blobToGeminiPart(audioBlob, apiKey);
         if (part.fileData && onAudioUploaded) onAudioUploaded(part);
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        let cutOff = false;
         const lines = await transcribeWithResume(null, [part], {
             segStart: 0,
             segEnd: totalDuration,
             hardLimit: totalDuration,
             onPartial: onProgress,
-            signal, apiKey, onIncomplete,
+            signal, apiKey,
+            onIncomplete: (info) => { cutOff = true; if (onIncomplete) onIncomplete(info); },
             receive: wordsReceiver(apiKey, { modelId: modelName }),
             reuploadMinSec: 0,
             cutAudio: (start, dur) => extractSegmentWav(audioBlob, start, dur),
@@ -1231,7 +1208,9 @@ async function extractTranscriptWords(file, apiKey, modelName, { totalDuration, 
             throw new Error('API Error (Stage 1): No valid data found. Video might just be music/noise. (받은 문장 0개, 끝 사유 STOP)');
         }
         if (onProgress) onProgress([...lines]);
-        return lines;
+        // 끝이 1분 넘게 빈 채로 정상 완료했으면 위 루프가 그 소리를 이미 한 번 더 들려 준 것이다(endedEarly) — 또 보내지 않는다
+        const tailHeard = !cutOff && lines[lines.length - 1].solidEnd !== null;
+        return await fillGaps(lines, audioBlob, apiKey, { totalDuration, signal, onProgress, tailHeard, onGaps });
     } catch (err) {
         if (err.name === 'AbortError') throw err;
         console.error('Stage 1 Error (words): ', err);
@@ -1262,6 +1241,7 @@ export async function extractTranscript(file, apiKey, modelId = DEFAULT_MODEL_ID
     chunkMinutes = 10,
     realignEnabled = true,
     onIncomplete = null, // ({at, reason}) — 스트림이 끊겨 이어받기로도 끝까지 못 받았을 때
+    onGaps = null, // (결과) — 넘기면 받아쓴 뒤 1분 넘게 글이 빈 곳만 다시 듣는다(첫 받아쓰기만. '두 번 듣기'는 넘기지 않는다)
     onAudioUploaded = null, // (part) — 전체 오디오를 구글 파일 저장소에 올렸을 때(단일 패스만). '대사만' 감지가 다시 올리지 않고 재사용
 } = {}) {
     if (!apiKey) throw new Error("API Key is required");
@@ -1272,7 +1252,7 @@ export async function extractTranscript(file, apiKey, modelId = DEFAULT_MODEL_ID
     const shouldChunk = chunkEnabled && totalDuration > chunkDurationSec;
 
     if (isWordsModel(modelName)) {
-        return extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded, onIncomplete });
+        return extractTranscriptWords(file, apiKey, modelName, { totalDuration, onProgress, signal, shouldChunk, chunkDurationSec, onAudioUploaded, onIncomplete, onGaps });
     }
 
     console.log(`[Stage 1] model: ${modelName}${shouldChunk ? ` [Chunked: ${chunkMinutes}min]` : ''}${antiRecitation ? ` [AntiRecitation]` : ''}`);
@@ -1388,7 +1368,7 @@ export async function extractTranscript(file, apiKey, modelId = DEFAULT_MODEL_ID
 
         // 재정렬로 처리 못 한 뭉친 블록은 '블록 시각 공유'로 최소 분리 보장(시각 추정 없음)
         // 이어서, 흩어진 초단문 파편("À." 등)을 인접끼리 병합해 자잘한 줄 난립을 정리
-        return mergeTinyFragments(splitMergedSentences(sorted));
+        return await fillGaps(mergeTinyFragments(splitMergedSentences(sorted)), audioBlob, apiKey, { totalDuration, signal, onProgress, onGaps });
     } catch (err) {
         if (err.name === 'AbortError') throw err;
         console.error(`Stage 1 Error: `, err);

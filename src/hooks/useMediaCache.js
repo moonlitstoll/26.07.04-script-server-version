@@ -396,6 +396,7 @@ export const useMediaCache = ({
                 // 멀쩡한 대본 위에 "말소리를 찾지 못했어요" 카드가 덮였다(휴대폰 2026-11-22 01:17 화면)
                 error: null,
                 isFromCache: true,
+                gapNotes: metadata.gapNotes || null, // 글이 오래 빈 곳 표시(services/gapRelisten)
                 incomplete: metadata.incomplete || null // 전사를 끝까지 못 받은 지점(있으면 화면에 띠)
             };
 

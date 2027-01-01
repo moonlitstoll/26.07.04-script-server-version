@@ -30,6 +30,9 @@ const DEFAULTS = {
     // 예전 '반복 켜짐/꺼짐'(miniapp_loop_active)은 처음 읽을 때 옮긴다(꺼짐 → 이 대본).
     repeatMode: DEFAULT_REPEAT_MODE,
     speechOnlyEnabled: false, // 대사만 재생: 재생·반복 중 대사 끝~다음 대사 사이 긴 배경음악/무음 건너뛰기
+    // 받아쓴 뒤 저절로 나가는 검사 둘(services/suspectCheck). 처음엔 켜짐, 끄면 그 요청을 아예 보내지 않는다(2027-01-01 사용자 결정)
+    listenTwiceEnabled: true,
+    askSuspectsEnabled: true,
     speechAutoDetect: false,  // 전사+분석 완료 후 대사 구간 감지 자동 실행 (감지 1회 비용 추가)
     // 대사만 재생에서 대사 끝 뒤에 더 듣는 여유(초). 기본값 출처는 speechSegments 하나뿐이다.
     speechTailPad: SPEECH_TAIL_PAD,
@@ -71,6 +74,8 @@ const STORAGE_KEYS = {
     loopGroupSize: 'miniapp_loop_group_size',
     repeatMode: 'miniapp_repeat_mode',
     speechOnlyEnabled: 'miniapp_speech_only',
+    listenTwiceEnabled: 'miniapp_listen_twice',
+    askSuspectsEnabled: 'miniapp_ask_suspects',
     speechAutoDetect: 'miniapp_speech_auto_detect',
     speechTailPad: 'miniapp_speech_tail_pad',
     difficulty: 'miniapp_drill_difficulty',
@@ -146,6 +151,9 @@ export function loadFromStorage() {
             localStorage.getItem(STORAGE_KEYS.loopGroupSize) !== null ? clampLoopGroupSize(localStorage.getItem(STORAGE_KEYS.loopGroupSize)) : DEFAULTS.loopGroupSize,
         ),
         speechOnlyEnabled: localStorage.getItem(STORAGE_KEYS.speechOnlyEnabled) === 'true',
+        // 저장된 값이 없으면(예전부터 쓰던 기기 포함) 켜짐. 끈 것만 꺼짐으로 읽는다
+        listenTwiceEnabled: localStorage.getItem(STORAGE_KEYS.listenTwiceEnabled) !== 'false',
+        askSuspectsEnabled: localStorage.getItem(STORAGE_KEYS.askSuspectsEnabled) !== 'false',
         speechAutoDetect: localStorage.getItem(STORAGE_KEYS.speechAutoDetect) === 'true',
         // bufferTime의 Number.isFinite 패턴을 그대로 쓰면 안 된다 — 그건 '유효한 0 존중'이 목적이라
         // 범위 검사가 없다. 여기선 0이나 5 같은 값이 통과하면 재생 엔진이 조용히 망가지므로
