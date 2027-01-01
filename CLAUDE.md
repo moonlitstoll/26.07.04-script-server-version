@@ -81,7 +81,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 - Transcribe 1도 같은 루프(`transcribeWithResume`의 `receive` = `transcribe1.js#wordsReceiver`)로 끝까지 받았는지 본다 — **끝 사유를 기록만 하고 저장하는 길을 새로 만들지 말 것.**
 - 재정렬·구간 재전사/복구는 끊김을 **감지만** 한다(조용히 문장이 빠지지 않게 실패로 알림).
 - 받아쓴 뒤 1분 넘게 빈 곳은 다시 듣는다(`gapRelisten.js`, 기준·한도 상수 두 줄). **있던 문장은 바꾸지 않고, 못 들은 곳은 `gapNotes`로 꼭 알린다.** 3.1 Flash Lite는 시각이 대목째 몇 분씩 어긋나기도 하니 시각만 보고 '없는 말'이라 하지 말 것(`shiftedText.js`). `onGaps`는 첫 받아쓰기만 넘긴다(두 번 듣기에 넘기면 돈이 두 번).
-- 「Transcribe 1을 메인으로 쓰기 전 보완」·「통째로 빠지는 말 줄이기」: 두 번 듣기는 1단계가 3.1 Flash Lite든 Transcribe 1이든 돈다(견주기용 둘째 글만 20분씩 나눔 — 첫 받아쓰기는 나누지 말 것). 첫 대본은 빈 곳을 다시 듣기 전에 저장하고 남은 일은 `gapRest`. 빠진 말(`patchTalk.js`)은 **서로 다른 모델 둘이 같은 말이라고 할 때만 넣고, 못 채우면 꼭 알린다.** 그 노란 줄은 글을 누르면 소리만, [복구] 단추를 눌러야만 요청이 나간다(줄 전체를 단추로 만들지 말 것). 듣는 모델은 `LISTEN_MODEL`·`RESCUE_MODEL` 상수.
+- 「Transcribe 1을 메인으로 쓰기 전 보완」·「통째로 빠지는 말 줄이기」: 두 번 듣기는 1단계가 3.1 Flash Lite든 Transcribe 1이든 돈다(견주기용 둘째 글만 20분씩 나눔 — 첫 받아쓰기는 나누지 말 것). 첫 대본은 빈 곳을 다시 듣기 전에 저장하고 남은 일은 `gapRest`. 빠진 말(`patchTalk.js`)은 **서로 다른 모델 둘이 같은 말이라고 할 때만 넣고, 못 채우면 꼭 알린다.** 그 노란 줄은 [복구] 단추를 눌러야만 요청이 나가고, 사용자가 고르기 전에는 대본을 안 바꾼다. 듣는 모델은 `LISTEN_MODEL`·`RESCUE_MODEL` 상수.
 
 ### 대용량 파일 — 「대용량 파일 지원 (File API + 청크 분할)」
 

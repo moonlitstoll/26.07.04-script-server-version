@@ -1168,7 +1168,8 @@ const App = () => {
           onCancel={() => setConfirmState(null)}
         />
       )}
-      {toastState && (
+      {/* 고르는 창이 떠 있는 동안은 숨긴다 — 앞 줄의 '실행취소' 안내가 들은 글의 끝을 가렸다. 닫으면 다시 보인다 */}
+      {toastState && !gapPick && (
         <Toast
           key={toastState._k}
           message={toastState.message}
