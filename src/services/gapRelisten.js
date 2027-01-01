@@ -17,6 +17,7 @@ import { wordsInRange, wordsToLines, loopStart, stamp } from './transcribe1';
 import { isLeakedFrom } from '../utils/sentenceEdit';
 import { sentenceSim, trimBoundaryOverlap } from '../utils/textOverlap';
 import { shiftedLines } from '../utils/shiftedText';
+import { tokens } from '../utils/transcriptDiff';
 
 // ── 바꿀 수 있는 기준은 여기 두 줄뿐 ──
 export const GAP_MIN_SEC = 60;      // 이보다 길게 글이 비면 다시 듣는다
@@ -288,6 +289,9 @@ export const RESCUE_MIN_SEC = 30;      // 이보다 길게 빈 곳만
 export const RESCUE_MAX_SEC = 120;     // 한 곳이 이보다 길면 묻지 않는다(표시는 그대로 남는다)
 export const RESCUE_BUDGET_SEC = 240;  // 영상 하나에 묻는 소리의 합. 80초에 12~35원
 
+/** 다른 모델에게 물을 만한 크기의 빈 곳이 있나 — 글자를 견줄 수 없는 대본(한국어 등)은 이런 곳이 있을 때만 두 번 듣는다 */
+export const hasRescueGap = (lines, duration) => findGaps(lines, duration, RESCUE_MIN_SEC).some(g => g.end - g.start <= RESCUE_MAX_SEC);
+
 /** 다른 모델에게 물을 곳. lines = 지금 대본, heard = '두 번 듣기'의 둘째 글, notes = 지금 빈 곳 표시 */
 export function rescuePlaces(lines, heard, notes, duration) {
     const fails = (notes || []).filter(n => n.why === 'fail');
@@ -313,6 +317,14 @@ const mostlyIn = (a, b) => {
     return w.length >= 3 && w.filter(x => set.has(x)).length >= w.length * 0.7;
 };
 
+// 앞 문장의 끝(뒤 문장의 머리)을 철자만 달리 또 적은 것: "…kí mẩp, 2 kí." 뒤의 "Ký mấp, hai(2) ký."
+// 숫자 병기를 떼고 성조·부호와 i/y를 같게 본 세 단어 이상이 그대로 이어질 때만
+const loose = (t) => tokens(t).map(w => bare(w).replace(/y/g, 'i'));
+const respelt = (a, b, atEnd) => {
+    const x = loose(a), y = loose(b);
+    return x.length >= 3 && x.join(' ') === (atEnd ? y.slice(-x.length) : y.slice(0, x.length)).join(' ');
+};
+
 /**
  * 다른 모델의 답 → 넣을 문장. null = 답을 못 받았거나 미심쩍어 통째로 안 쓴다, [] = 새로 들린 말이 없다
  */
@@ -322,7 +334,8 @@ export function rescueLines(answer, place, existing) {
     const inside = all.filter(l => l.seconds > place.start - 1 && l.seconds < place.end - 1);
     const before = existing.filter(l => l.seconds <= place.start).slice(-3);
     const after = existing.filter(l => l.seconds >= place.end - 1).slice(0, 3);
-    const edge = (l) => [...before, ...after].some(x => sameSay(l.text, x.text) || isLeakedFrom(l.text, x.text, 2) || mostlyIn(l.text, x.text));
+    const edge = (l) => [...before, ...after].some(x => sameSay(l.text, x.text) || isLeakedFrom(l.text, x.text, 2) || mostlyIn(l.text, x.text))
+        || before.some(x => respelt(l.text, x.text, true)) || after.some(x => respelt(l.text, x.text, false));
     // 앞뒤 문장이 또 적힌 것은 떼고 본다(자른 소리의 양 끝)
     while (inside.length && edge(inside[0])) inside.shift();
     while (inside.length && edge(inside[inside.length - 1])) inside.pop();

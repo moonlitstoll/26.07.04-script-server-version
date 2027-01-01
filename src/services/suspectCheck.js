@@ -12,6 +12,7 @@
 // 글자(t)를 같이 적어 두는 이유: 문장을 고치거나 다시 전사하면 글자가 바뀌어 딱지가 저절로 사라져야 한다.
 
 import { isWordsModel } from '../constants/models';
+import { gapRangeText, GAP_MIN_SEC } from './gapRelisten';
 
 export const ASK_MODEL = 'gemini-3.8-flash';
 // 두 번째로 듣는 모델. 2027-05-07에 없어지므로 그 전에 여기 한 줄만 바꾼다(새 모델로 표시 수를 다시 재고 바꿀 것)
@@ -146,6 +147,20 @@ export async function askSuspects(texts, apiKey, { signal = null } = {}) {
     };
     await Promise.all(Array.from({ length: Math.min(ASK_CONCURRENCY, batches.length) }, worker));
     return { flags, usage, failed };
+}
+
+/**
+ * 두 번 듣기·빠진 말 찾기를 못 했을 때 한 번 띄우는 안내. 다 했으면 null.
+ * @param {{ failed: 'listen'|'patch'|null, holes: {start,end}[], unheard: number, words: boolean, duration: number }} r
+ *   failed = 통째로 실패한 단계, holes = 둘째 글이 안 온 구간(1분 넘는 것만 알린다), unheard = 다시 듣지 못한 빈 곳 수, words = 빠진 말까지 찾는 모델
+ */
+export function checkFailNotice({ failed = null, holes = [], unheard = 0, words = false, duration = 0 }) {
+    const what = words ? '빠진 말이 있는지' : '잘못 받아쓴 문장이 있는지';
+    if (failed === 'listen') return `두 번 듣기를 하지 못해서 ${what} 확인하지 못했어요. 대본은 그대로예요.`;
+    if (failed === 'patch') return '빠진 말 찾기를 끝내지 못했어요. 대본은 그대로예요.';
+    const miss = holes.map(h => ({ start: h.start, end: Math.min(h.end, duration || h.end) })).filter(h => h.end - h.start > GAP_MIN_SEC && Number.isFinite(h.end)).sort((a, b) => a.start - b.start);
+    if (miss.length) return `두 번 듣기가 일부만 됐어요. ${miss.slice(0, 2).map(gapRangeText).join(', ')}${miss.length > 2 ? ' 등' : ''}은 ${what} 확인하지 못했어요.`;
+    return unheard ? `글이 잠깐 빈 곳 ${unheard}곳을 다시 듣지 못했어요. 대본은 그대로예요.` : null;
 }
 
 const lineKeyOf = (d) => `${d?.seconds}|${d?.text ?? ''}`;

@@ -65,6 +65,13 @@ describe('다른 모델의 답 거르기 — 지어낸 말이 들어가지 않�
         expect(rescueLines([L(241, 'Ồw nèg, kĩm wûg ĭl ziwớ jûz, qaw wẵrub pốjy.')], { start: 240, end: 280 }, song)).toEqual([]);
         expect(rescueLines([L(241, 'Kĩm rũn tởv sẳm lốx, bặq quĩp pốjy.')], { start: 240, end: 280 }, song)).toHaveLength(1);
     });
+    it('앞 문장의 끝·뒤 문장의 머리를 철자(성조, i/y, 숫자 쓰기)만 달리 또 적은 줄도 뗀다', () => {
+        const D2 = [L(70, 'Qaw wẵrub dộj pốjy xafaw, kí mẩp, 2 kí.'), L(100, 'Hẹz quĩp nụv ky lốx sẳm.')];
+        const p = { start: 75, end: 100 };
+        const got = rescueLines([L(76, 'Ký mấp, hai(2) ký.'), L(80, 'Rũn tởv bặq đãk mỗf.'), L(98, 'Hẹz quíp nụv kỳ.')], p, D2);
+        expect(got.map(l => l.text)).toEqual(['Rũn tởv bặq đãk mỗf.']);
+        expect(rescueLines([L(76, 'Ký mấp, yựt ký.')], p, D2)).toHaveLength(1); // 한 단어라도 다르면 새 말
+    });
     it('표시: 넣으면 지우고, 못 받거나 버렸으면 확인 못 함, 두 모델 다 말이 없다면 글 없음', () => {
         const none = [{ start: 0, end: 90, why: 'none', had: 0 }];
         const p = { start: 0, end: 90 };

@@ -111,6 +111,17 @@ export function isVietnameseScript(texts) {
 }
 
 /**
+ * 단어로 견줄 수 있는 대본인가. 한국어·일본어처럼 로마자가 아닌 글은 enTokens가 거의 다 버려, 두 번 들어도 표시 0·채움 0·알림 0이고
+ * 값만 나갔다(2027-01-01). 남는 글자가 셋에 하나도 안 되면 견주는 요청을 보내지 않는다.
+ */
+export function canCompare(texts) {
+    const size = (t) => (t.match(/[\p{L}\p{N}]/gu) || []).length;
+    const all = (texts || []).join(' ');
+    const kept = (isVietnameseScript(texts) ? tokens : enTokens)(all).join('');
+    return size(all) > 0 && size(kept) >= size(all) / 3;
+}
+
+/**
  * difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks() 를 옮긴 것.
  * 반환: [[i, j, size], ...] (마지막 [len(a), len(b), 0] 포함)
  */

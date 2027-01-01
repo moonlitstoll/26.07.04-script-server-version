@@ -9,6 +9,7 @@
 // 못 채웠으면 '이 근처에 빠진 말이 있을 수 있어요'로 남긴다.
 // 기준 근거는 docs/작업기록.md 「통째로 빠지는 말 줄이기」.
 import { tokens, enTokens, canon, isVietnameseScript, matchingBlocks } from './transcriptDiff';
+import { STRETCHED_WORD_SEC } from '../services/transcribe1';
 import { splitWords, unanalyzed, withStart, withText, withoutSpeechEnd } from './sentenceEdit';
 
 export const PATCH_MIN_WORDS = 3;
@@ -121,7 +122,7 @@ function quietExtras(words, place, heard, pad) {
 
 /**
  * 다시 들은 글(heard = [{ raw, s? }], 단어마다 시각이 있으면 heard.timed)에서, 그 자리 대본보다 더 있는 말. 앞뒤가 대본과 맞물린 것만.
- * @returns {{ at, lost, words:[{raw,w,s}] }[]} at = 대본의 몇 번째 단어 뒤에 들어가나, lost = 그 자리에서 대본과 다르게 적힌 단어 수
+ * @returns {{ at, lost, gone, words:[{raw,w,s}] }[]} at = 대본의 몇 번째 단어 뒤에 들어가나, lost = 그 자리에서 대본과 다르게 적힌 단어 수, gone = 그 단어들
  */
 export function extrasIn(words, place, heard, pad = PATCH_PAD_SEC) {
     if (!heard?.length) return [];
@@ -136,7 +137,7 @@ export function extrasIn(words, place, heard, pad = PATCH_PAD_SEC) {
         const at = words[A[d.a0 - 1].i].s; // 넓게 들었어도 그 자리의 말만
         return at >= place.start - 3 && at <= place.end + 1 && (d.b1 - d.b0) - (d.a1 - d.a0) >= PATCH_MIN_WORDS && !numberOnly(lost, B.slice(d.b0, d.b1).map(b => b.w));
     }).map(d => ({
-        at: d.a1 > d.a0 ? A[d.a1 - 1].i : A[d.a0 - 1].i, lost: d.a1 - d.a0,
+        at: d.a1 > d.a0 ? A[d.a1 - 1].i : A[d.a0 - 1].i, lost: d.a1 - d.a0, gone: A.slice(d.a0, d.a1).map(a => a.w),
         words: B.slice(d.b0, d.b1).map(b => ({ w: b.w, raw: heard[b.i].raw, s: heard[b.i].s, i: b.i })),
     }));
 }
@@ -161,6 +162,13 @@ export function agreedRun(x, y) {
     return best;
 }
 
+// 대본이 잘못 적은 단어를 바르게 적은 것인가(wander ↔ wonder). 성조를 떼고 글자가 차례대로 절반 넘게 같으면 그렇다고 본다
+const bareWord = (w) => w.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
+const soundsLike = (a, b) => {
+    const x = [...bareWord(a)], y = [...bareWord(b)];
+    return matchingBlocks(x, y).reduce((n, [, , k]) => n + k, 0) * 4 >= x.length + y.length;
+};
+
 /**
  * 한 자리의 결론. listens = [{ model, extras, fresh }] — 앞쪽일수록 글자·시각을 더 믿는다. fresh = 그 자리만 다시 들은 글(긴 둘째 글은 아님).
  * 빈 곳(place.quiet)에서는 둘째 모델이 지어내기도 해서(말 없는 24곳 중 4곳) Transcribe 1이 적은 말만 남은 말로 친다.
@@ -175,6 +183,8 @@ export function settlePlace(listens, place = {}) {
             const run = agreedRun(x, y);
             if (run && (!fill || run.same > fill.same)) {
                 const ws = x.words.slice(run.from, run.to).filter((w, k, all) => !k || all[k - 1].i !== w.i);
+                // 있던 단어는 안 바꾸므로, 그 단어를 바르게 적은 말이 들어 있으면 나란히 남는다("a wander wonder how…") → 넣지 않고 알린다
+                if ((x.gone || []).some(g => ws.some(w => soundsLike(g, w.w)))) continue;
                 fill = { at: x.at, words: ws, s: ws[0].s, same: run.same, rest: Math.min(x.words.length, y.words.length) - run.same };
             }
         }
@@ -190,15 +200,29 @@ export function settlePlace(listens, place = {}) {
  */
 export const needsNote = (place, result) => result.left || (!result.fill && !place.known && !place.quiet);
 
+// 넣으려는 말이 둘레 90초 안의 '늘어나 찍힌 문장'에 이미 있나. Transcribe 1이 한 문장을 몇십 초로 늘여 찍으면 그 문장의 뒤 단어가 '둘레' 밖으로
+// 밀려나 새 말처럼 보인다(10초에 한 말이 20~65초에 찍힘). 세 낱말씩 견줘 절반 넘게 있거나 다섯 낱말이 이어서 같으면 이미 있는 말로 본다.
+// 시각이 멀쩡한 문장과는 견주지 않는다 — 정말 또 한 말이다(옛 영화에서 같은 말이 17초 뒤에 또 나왔다).
+const COPY_SEC = 90;
+function alreadySaid(words, sec, raws, tok) {
+    const slow = new Set(words.filter(w => w.e - w.s > STRETCHED_WORD_SEC).map(w => w.line));
+    const near = words.filter(w => slow.has(w.line) && Math.abs(w.s - sec) < COPY_SEC).flatMap(w => tok(w.raw).map(canon));
+    const have = new Set(near.slice(2).map((_, i) => near.slice(i, i + 3).join(' ')));
+    const w = raws.flatMap(r => tok(r).map(canon));
+    const hit = w.slice(2).map((_, i) => have.has(w.slice(i, i + 3).join(' ')));
+    return hit.filter(Boolean).length * 2 > hit.length || hit.some((_, i) => hit[i] && hit[i + 1] && hit[i + 2]);
+}
+
 const fresh = (l) => { const d = withoutSpeechEnd(unanalyzed(l)); delete d.suspectMark; return d; };
 const at2 = (sec) => Math.round(sec * 100) / 100; // 시각 글자(초 둘째 자리)와 같은 값으로
 
 /**
  * 채울 말을 대본에 넣는다. 문장 가운데면 그 자리에 끼우고, 뒤에 새 문장이 붙어 있었으면(다음 단어가 대문자) 거기서 나눈다.
- * live에서 그 문장이 그사이 바뀌었으면 넣지 않고 missed로 돌려준다. fills = [{ at, words, s, place }] (at = words 목록 번호)
+ * live에서 그 문장이 그사이 바뀌었거나 가까이 늘어나 찍힌 문장에 이미 있는 말이면 넣지 않고 missed로 돌려준다. fills = [{ at, words, s, place }] (at = words 목록 번호)
  */
 export function applyFills(live, lines, words, fills) {
     const next = [...live];
+    const tok = pickTok([words.map(w => w.raw).join(' ')]);
     const missed = [], keys = new Set();
     let added = 0;
     // 뒤에서부터 넣어야 앞의 번호가 안 밀린다
@@ -207,6 +231,7 @@ export function applyFills(live, lines, words, fills) {
         const k = next.findIndex(d => d.seconds === src.seconds && d.text === src.text);
         const raws = splitWords(src.text);
         if (k < 0 || raws[w.at] !== w.raw || keys.has(w.line)) { missed.push(f); continue; }
+        if (alreadySaid(words, f.s ?? w.s, f.words.map(x => x.raw), tok)) { missed.push(f); continue; }
         keys.add(w.line);
         const after = words[f.at + 1];
         const room = after ? after.s : w.e;

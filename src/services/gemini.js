@@ -1292,7 +1292,8 @@ export async function listenPlaces(file, apiKey, places, { words, second, modelI
                 got.push(await hear(place, PATCH_PAD_SEC, true));
                 r = settlePlace([got[2], got[0], got[1], known].filter(Boolean), place);
             }
-            out[k] = { place, ...r, failed: got.every(g => !g) };
+            // 빈 곳은 Transcribe 1이 들어야 말이 있는지 안다 — 둘째 모델만 답했으면 못 들은 것이다
+            out[k] = { place, ...r, failed: !got.some(g => g && (!place.quiet || g.model === 'words')) };
         }
     };
     await Promise.all(Array.from({ length: Math.min(4, places.length) }, worker));

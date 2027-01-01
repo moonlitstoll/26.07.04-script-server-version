@@ -14,16 +14,16 @@ import { addToTrash, removeFromTrash, sentenceKey, getTrash, withTieHints, merge
 import { validSpeechEnd } from '../utils/speechSegments';
 import { selectSpeechEndTargets, withNextStarts, mergeSpeechEnds, applyManualSpeechEnd, unresolvedSpeechEnds, freshSpeechEndTargets, alignSpeechEnds, speechEndMissingSet } from '../utils/speechEndMerge';
 import { incompleteNotice } from '../services/stage1Resume';
-import { gapToast, settleIncomplete, dropFromRest, restForPlace, replaceNote, insertLines, visibleGapNotes, rescuePlaces, rescueLines, rescueNote } from '../services/gapRelisten';
+import { gapToast, settleIncomplete, dropFromRest, restForPlace, replaceNote, insertLines, visibleGapNotes, rescuePlaces, rescueLines, rescueNote, hasRescueGap } from '../services/gapRelisten';
 import { rememberAudio, reusableAudio, forgetAudio } from '../utils/audioReuse';
 import { applySplit, replaceRange, rangeNeighbors, indicesInRange, formatStamp } from '../utils/sentenceEdit';
 import { lineKey, locateLines, replaceLines, revertEdit, restoreSpeechEnds, syncBusyFlags, mergeAnalysis, restorePrev, settlePrev, adoptSavedAnalysis } from '../utils/liveMerge';
 import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
-import { askSuspects, applySuspectMarks, listensTwice, LISTEN_MODEL } from '../services/suspectCheck';
+import { askSuspects, applySuspectMarks, checkFailNotice, listensTwice, LISTEN_MODEL } from '../services/suspectCheck';
 import { wordList, patchPlaces, quietPlaces, needsNote, applyFills, dropForeign, PATCH_MAX_SEC } from '../utils/patchTalk';
-import { listenFlagsCovered } from '../utils/transcriptDiff';
+import { listenFlagsCovered, canCompare } from '../utils/transcriptDiff';
 import { choiceItems, pickedBlocks } from '../utils/retranscribeChoice';
 
 // 저장 안내의 용량 글자. 예전 toFixed(0)은 1MB 미만이 "(0MB)"로 나와 고장처럼 읽혔다.
@@ -720,13 +720,23 @@ export const useMediaAnalysis = ({
         const on = checkOnRef.current;
         let rescued = 0;
         if (!on.ask && !on.listen) return rescued;
-        if (!apiKey || isOffline() || !Array.isArray(lines) || lines.length === 0) return rescued;
+        if (!apiKey || !Array.isArray(lines) || lines.length === 0) return rescued;
+        const texts = lines.map(d => d.text || '');
+        // 글자를 견줄 수 없는 대본(한국어 등)은 두 번 들어도 쓸 데가 없다. Transcribe 1은 다른 모델에게 물을 빈 곳이 있을 때만 듣는다
+        const comparable = canCompare(texts);
+        const listens = on.listen && listensTwice(stage1Model) && (comparable || (isWordsModel(stage1Model) && hasRescueGap(lines, duration)));
+        // 두 번 듣기·빠진 말 찾기를 못 했으면 말없이 넘기지 않는다
+        const report = { failed: null, holes: [], unheard: 0, words: isWordsModel(stage1Model), duration };
+        const tellFail = () => {
+            const message = checkFailNotice(report);
+            if (message && showToast) showToast({ message, type: 'error', duration: 12000 });
+        };
+        if (isOffline()) { if (listens) { report.failed = 'listen'; tellFail(); } return rescued; }
         const fileKey = `${sourceFile.name}_${sourceFile.size}`;
         suspectCtrlRef.current.get(fileKey)?.abort();
         const ctrl = new AbortController();
         suspectCtrlRef.current.set(fileKey, ctrl);
         const { signal } = ctrl;
-        const texts = lines.map(d => d.text || '');
         const land = (found, label) => {
             if (signal.aborted) return;
             console.log(`[딱지] ${label}: ${found.length}문장`);
@@ -796,6 +806,7 @@ export const useMediaAnalysis = ({
             if (!spots.length) return 0;
             const short = spots.filter(p => p.quiet || p.end - p.start <= PATCH_MAX_SEC).sort((a, b) => b.words - a.words || (b.end - b.start) - (a.end - a.start)).slice(0, Math.max(6, Math.ceil(duration / 60)));
             const settled = await listenPlaces(fileForAnalysis, apiKey, short, { words, second: heard, modelId: LISTEN_MODEL, totalDuration: duration, signal, audio });
+            report.unheard = settled.filter(r => r.failed && r.place.quiet).length;
             const live = nowLines();
             if (signal.aborted || !live) return 0;
             const { data, missed, added } = applyFills(live, lines, words, settled.filter(r => r.fill).map(r => ({ ...r.fill, place: r.place })));
@@ -814,7 +825,8 @@ export const useMediaAnalysis = ({
             land([...r.flags].map(([at, words]) => ({ at, words, by: 'ask' })),
                 `따로 묻기(요청 ${r.usage.requests}개, 토큰 입력 ${r.usage.in}·출력 ${r.usage.out}, 실패 묶음 ${r.failed})`);
         })();
-        const listen = !on.listen || !listensTwice(stage1Model) ? Promise.resolve() : (async () => {
+        const listen = !listens ? Promise.resolve() : (async () => {
+            report.failed = 'listen'; // 끝까지 가면 지운다
             const { lines: second, holes } = await listenAgain(fileForAnalysis, apiKey, LISTEN_MODEL, {
                 totalDuration: duration, temperature, topP, signal, audio,
                 antiRecitation, markerChar, markerInterval, realignEnabled,
@@ -822,22 +834,27 @@ export const useMediaAnalysis = ({
             const { kept: againLines, holes: odd } = dropForeign(lines, sanitizeData(second || [], duration));
             holes.push(...odd);
             if (againLines.length === 0) return;
+            report.holes = holes;
+            report.failed = null;
             // 다시 받아쓴 글이 끝까지 오지 않았으면 그 뒤 문장은 견주지 않는다(견줄 글이 없어 전부 딱지가 붙던 문제)
             const firstLines = lines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' }));
             const { flags, until, compared } = listenFlagsCovered(firstLines, againLines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' })));
             // 빈 곳에서 다시 들어 넣은 문장은 뺀다 — 같은 모델이 또 빠뜨린 것이라 '다르게 들었다'가 아니다
             land(flags.filter(at => !filled.has(lines[at]) && !holes.some(h => firstLines[at].seconds > h.start - 5 && firstLines[at].seconds < h.end)).map(at => ({ at, words: [], by: 'listen' })),
                 `두 번 듣기(${againLines.length}문장과 견줌, ${Math.round(until)}초까지 ${compared}/${lines.length}문장)`);
+            report.failed = 'patch';
             if (isWordsModel(stage1Model)) {
                 const fresh = await askPlaces(againLines);
                 rescued += fresh.length;
-                rescued += await patchMissing(firstLines, againLines, fresh);
+                if (comparable) rescued += await patchMissing(firstLines, againLines, fresh);
             }
+            report.failed = null;
         })();
         const settled = await Promise.allSettled([ask, listen]);
         for (const r of settled) {
             if (r.status === 'rejected' && r.reason?.name !== 'AbortError') console.warn('[딱지] 검사 실패(대본은 그대로):', r.reason?.message || r.reason);
         }
+        if (!signal.aborted) tellFail();
         if (suspectCtrlRef.current.get(fileKey) === ctrl) suspectCtrlRef.current.delete(fileKey);
         return rescued;
     };

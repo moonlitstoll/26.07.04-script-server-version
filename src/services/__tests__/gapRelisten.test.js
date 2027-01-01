@@ -323,6 +323,7 @@ describe('배선 (소스 단정)', () => {
     it('설정에서 끄면 검사 요청을 만들지 않는다', () => {
         const hook = read('../../hooks/useMediaAnalysis.js');
         expect(hook).toMatch(/const ask = !on\.ask \? Promise\.resolve\(\)/);
-        expect(hook).toMatch(/const listen = !on\.listen \|\| !listensTwice\(stage1Model\) \? Promise\.resolve\(\)/);
+        expect(hook).toMatch(/const listens = on\.listen && listensTwice\(stage1Model\) && /);
+        expect(hook).toMatch(/const listen = !listens \? Promise\.resolve\(\)/);
     });
 });

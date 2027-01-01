@@ -188,49 +188,52 @@ export async function splitAudio(audioBlob, totalDuration, chunkDurationSec, ove
     return chunks;
 }
 
+const WAV_HEAD_BYTES = 4096;
 /**
- * 표준 PCM WAV 헤더를 파싱해 data 청크 위치와 포맷을 찾는다. (WAV가 아니면 null)
+ * 표준 PCM WAV 머리글을 읽어 data 청크 위치와 포맷을 찾는다. (WAV가 아니면 null)
+ * 소리 전체를 메모리에 올리지 않는다: 앞 4KB만 읽고, 머리글이 더 길면(사진·제목이 든 WAV) 다음 청크 자리로 건너가 거기서만 더 읽는다.
  */
-function parseWavHeader(buf) {
-    if (buf.byteLength < 44) return null;
-    const view = new DataView(buf);
+async function readWavHeader(blob) {
+    if (blob.size < 44) return null;
+    let base = 0;
+    let view = null;
+    const load = async (at) => { base = at; view = new DataView(await blob.slice(at, at + WAV_HEAD_BYTES).arrayBuffer()); };
+    await load(0);
     if (view.getUint32(0, false) !== 0x52494646) return null; // 'RIFF'
     if (view.getUint32(8, false) !== 0x57415645) return null; // 'WAVE'
     let offset = 12;
     let fmt = null;
-    let dataOffset = -1;
-    let dataLen = 0;
-    while (offset + 8 <= buf.byteLength) {
-        const id = view.getUint32(offset, false);
-        const size = view.getUint32(offset + 4, true);
+    while (offset + 8 <= blob.size) {
+        // 청크 머리 8바이트 + fmt 본문 16바이트가 읽어 둔 조각 밖이면 그 자리부터 다시 읽는다
+        if (offset + 24 > base + view.byteLength && base + view.byteLength < blob.size) await load(offset);
+        const id = view.getUint32(offset - base, false);
+        const size = view.getUint32(offset - base + 4, true);
         const body = offset + 8;
         if (id === 0x666d7420) { // 'fmt '
+            if (body + 16 > blob.size) return null;
             fmt = {
-                audioFormat: view.getUint16(body, true),
-                channels: view.getUint16(body + 2, true) || 1,
-                sampleRate: view.getUint32(body + 4, true),
-                bitsPerSample: view.getUint16(body + 14, true) || 16,
+                audioFormat: view.getUint16(body - base, true),
+                channels: view.getUint16(body - base + 2, true) || 1,
+                sampleRate: view.getUint32(body - base + 4, true),
+                bitsPerSample: view.getUint16(body - base + 14, true) || 16,
             };
         } else if (id === 0x64617461) { // 'data'
-            dataOffset = body;
-            dataLen = size;
-            break;
+            if (!fmt || fmt.audioFormat !== 1) return null; // 표준 PCM만 지원 (그 외는 FFmpeg로)
+            return { ...fmt, dataOffset: body, dataLen: Math.min(size, blob.size - body) }; // 헤더가 실제보다 크면 클램프
         }
         offset = body + size + (size % 2); // 청크는 짝수 바이트 정렬
     }
-    if (!fmt || dataOffset < 0) return null;
-    if (fmt.audioFormat !== 1) return null; // 표준 PCM만 지원 (그 외는 FFmpeg로)
-    dataLen = Math.min(dataLen, buf.byteLength - dataOffset); // 헤더가 실제보다 크면 클램프
-    return { ...fmt, dataOffset, dataLen };
+    return null;
 }
 
 /**
  * 이미 PCM WAV인 오디오에서 한 구간을 FFmpeg 없이 바이트 슬라이스로 적출한다.
  * (모바일 등 FFmpeg.wasm 로드가 불가능한 환경에서도 동작)
+ * 머리글만 읽고 소리는 원본의 그 부분을 가리키게만 한다 — 예전엔 5초를 자를 때도 소리 전체(2시간 253MB)를 메모리에 올렸고,
+ * 그것을 3~8곳이 동시에 불러 2GB까지 갔다(2027-01-01). 여기에 blob.arrayBuffer()를 다시 넣지 말 것.
  */
 async function sliceWavBlob(wavBlob, startSec, durationSec) {
-    const buf = await wavBlob.arrayBuffer();
-    const h = parseWavHeader(buf);
+    const h = await readWavHeader(wavBlob);
     if (!h) throw new Error('표준 PCM WAV가 아님');
     const bytesPerFrame = Math.max(1, (h.bitsPerSample / 8) * h.channels);
     const totalFrames = Math.floor(h.dataLen / bytesPerFrame);
@@ -239,19 +242,18 @@ async function sliceWavBlob(wavBlob, startSec, durationSec) {
     const endFrame = Math.min(totalFrames, startFrame + durFrames);
     const sliceBytes = Math.max(0, (endFrame - startFrame) * bytesPerFrame);
     if (sliceBytes === 0) throw new Error('빈 구간');
-    const pcm = new Uint8Array(buf, h.dataOffset + startFrame * bytesPerFrame, sliceBytes);
+    const from = h.dataOffset + startFrame * bytesPerFrame;
 
-    const out = new ArrayBuffer(44 + pcm.length);
-    const v = new DataView(out);
+    const head = new ArrayBuffer(44);
+    const v = new DataView(head);
     const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-    ws(0, 'RIFF'); v.setUint32(4, 36 + pcm.length, true); ws(8, 'WAVE');
+    ws(0, 'RIFF'); v.setUint32(4, 36 + sliceBytes, true); ws(8, 'WAVE');
     ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
     v.setUint16(22, h.channels, true); v.setUint32(24, h.sampleRate, true);
     v.setUint32(28, h.sampleRate * bytesPerFrame, true);
     v.setUint16(32, bytesPerFrame, true); v.setUint16(34, h.bitsPerSample, true);
-    ws(36, 'data'); v.setUint32(40, pcm.length, true);
-    new Uint8Array(out, 44).set(pcm);
-    return new Blob([out], { type: 'audio/wav' });
+    ws(36, 'data'); v.setUint32(40, sliceBytes, true);
+    return new Blob([head, wavBlob.slice(from, from + sliceBytes)], { type: 'audio/wav' });
 }
 
 /**
@@ -271,10 +273,19 @@ export async function extractSegmentWav(audioBlob, startSec, durationSec) {
         console.warn('[Segment] WAV 직접 슬라이스 불가, FFmpeg로 시도:', e && e.message);
     }
 
-    // 2순위: FFmpeg 재인코딩 (WAV가 아니거나 파싱 실패 시)
+    // 2순위: FFmpeg 재인코딩 (WAV가 아니거나 파싱 실패 시). 한 번에 하나씩 — 저마다 소리 전체를 FFmpeg 메모리에 쓰기 때문이다.
+    const run = ffmpegCutting.then(() => cutWithFFmpeg(audioBlob, startSec, durationSec));
+    ffmpegCutting = run.catch(() => {});
+    return run;
+}
+
+let ffmpegCutting = Promise.resolve();
+let cutNo = 0; // 임시 파일 이름. 시각(Date.now())만 쓰면 동시에 자를 때 겹쳐 서로의 소리를 지우거나 덮어썼다
+async function cutWithFFmpeg(audioBlob, startSec, durationSec) {
     const ffmpeg = await getFFmpeg();
-    const inputName = `seg_in_${Date.now()}.dat`;
-    const outputName = `seg_out_${Date.now()}.wav`;
+    const id = `${Date.now()}_${++cutNo}`;
+    const inputName = `seg_in_${id}.dat`;
+    const outputName = `seg_out_${id}.wav`;
     try {
         await ffmpeg.writeFile(inputName, await fetchFile(audioBlob));
         // -ss(입력 전): 빠른 탐색, -t: 길이, PCM 16kHz 모노 재인코딩
@@ -311,9 +322,8 @@ export async function snapSegmentToSilence(wavBlob, {
     silenceRms = 0.02,      // 이 이하 RMS만 무음으로 인정(초과면 붙여 말하는 것 → 스냅 포기)
 } = {}) {
     const noop = { blob: wavBlob, headTrimSec: 0, durationSec: 0 };
-    let buf;
-    try { buf = await wavBlob.arrayBuffer(); } catch { return noop; }
-    const h = parseWavHeader(buf);
+    let buf, h;
+    try { h = await readWavHeader(wavBlob); buf = await wavBlob.arrayBuffer(); } catch { return noop; }
     if (!h || h.bitsPerSample !== 16) return noop;
     const sr = h.sampleRate;
     const ch = Math.max(1, h.channels);

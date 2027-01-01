@@ -139,6 +139,49 @@ describe('대본에 넣기 — 있던 단어는 그대로', () => {
         const live = A.map((l, i) => (i === 2 ? { ...l, text: 'Qaw pốjy.' } : l));
         expect(applyFills(live, A, words, [f])).toMatchObject({ added: 0, missed: [f], data: live });
     });
+    it('가까이 이미 적힌 말은 또 넣지 않고 missed로 돌려준다 — 한 문장이 몇십 초로 늘어나 찍힌 자리', () => {
+        // 10초에 한 말이 20초부터 단어마다 9초씩 찍혀 있다. 10초를 다시 들으면 두 모델이 다 '새 말'이라고 한다
+        const say = (t, text) => text.split(' ').map((raw, i) => ({ raw, s: t + i * 0.3 }));
+        const lines = wordsToLines([
+            ...say(0, 'Zoka mivu talen ropi.').map(w => ({ w: w.raw, s: w.s, e: w.s + 0.25 })),
+            ...'Bexa luno fidar wopel girat.'.split(' ').map((w, i) => ({ w, s: 20 + i * 9, e: 29 + i * 9 })),
+            ...say(70, 'Hanu keto velim dosa.').map(w => ({ w: w.raw, s: w.s, e: w.s + 0.25 })),
+        ]);
+        const words = wordList(lines, lines.map(l => l.spans), 75), [q] = quietPlaces(words);
+        const h = say(10, 'Bexa luno fidar wopel girat.');
+        const r = settlePlace([lis('words', extrasIn(words, q, Object.assign(h, { timed: true }), 9)), lis('text', extrasIn(words, q, h.map(x => ({ raw: x.raw })), 5))], q);
+        expect(r.fill).not.toBe(null);
+        const put = applyFills(lines, lines, words, [{ ...r.fill, place: q }]);
+        expect(put.data.map(d => d.text).join(' ').match(/wopel/g)).toHaveLength(1);
+        expect([put.added, put.missed.length]).toEqual([0, 1]); // 넣지는 않아도 알림은 남는다
+        expect(applyFills(lines, lines, words, [fill(words, 3, 'Bexa luno rolan feku.', 10)]).added).toBe(1); // 두 낱말만 겹치는 새 말
+    });
+    it('시각이 멀쩡한 가까운 문장과 같은 말은 넣는다 — 정말로 또 한 말이다(옛 영화에서 17초 뒤에 또 나왔다)', () => {
+        const near = [L(0, 'Zoka mivu talen ropi.'), L(17, 'Hanu keto velim dosa.'), L(30, 'Bexa luno fidar.')], words = W(near);
+        expect(applyFills(near, near, words, [fill(words, 7, 'Zoka mivu talen ropi.', 20)]).added).toBe(1);
+    });
+});
+
+describe('대본이 잘못 적은 단어 옆에 바른 단어를 나란히 넣지 않는다', () => {
+    const settle = (said, lines) => {
+        const words = W(lines), second = [L(0, said), lines[1]], [p] = patchPlaces(words, second);
+        const h = said.split(' ').map((raw, i) => ({ raw, s: i * 0.3 }));
+        return [p, settlePlace([lis('words', extrasIn(words, p, Object.assign(h, { timed: true }), 9)), lis('text', extrasIn(words, p, h.map(x => ({ raw: x.raw })), 5))], p)];
+    };
+    const EN = [L(0, 'That was a wander to all of us here.'), L(10, 'Next we go back home now.')];
+    it('다르게 적힌 단어와 닮은 말이 앞이나 뒤에 있으면 채우지 않고 알린다', () => {
+        for (const said of ['That was a wonder how could it be done to all of us here.', 'That was a how could it be done wonder to all of us here.']) {
+            const [p, r] = settle(said, EN);
+            expect(r.fill).toBe(null);
+            expect(needsNote(p, r)).toBe(true);
+        }
+        const [, vi] = settle('Âd zụru jix gerãz bặq rũn tởv wotỳ xafaw kĩm.', [L(0, 'Âd zụru jix gerẩz wotỳ xafaw kĩm.'), L(20, 'Qaw wẵrub dộj pốjy.')]); // 성조만 다름
+        expect(vi.fill).toBe(null);
+    });
+    it('닮지 않은 단어면 지금처럼 채운다', () => {
+        const [, r] = settle('That was a zoka mivu talen ropi to all of us here.', [L(0, 'That was a gubb to all of us here.'), EN[1]]);
+        expect(r.fill.words.map(w => w.raw).join(' ')).toBe('zoka mivu talen ropi');
+    });
 });
 
 it('단어 시각은 글의 단어와 수가 맞는다(부호만 따로 온 단어는 앞 단어에 붙는다)', () => {

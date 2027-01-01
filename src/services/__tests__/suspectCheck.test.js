@@ -137,7 +137,8 @@ describe('훅 배선 (소스 단정 — 훅은 브라우저 의존이라 실행�
         expect(LISTEN_MODEL).toBe('gemini-3.1-flash-lite');
         expect(['gemini-3.1-flash-lite', 'gemini-transcribe-1', 'gemini-4-hydrogen', 'gemini-3.8-flash'].map(listensTwice)).toEqual([true, true, false, false]);
         const body = hook.slice(hook.indexOf('const runSuspectCheck'), hook.indexOf('Stage 1 실행 공통 로직'));
-        expect(body).toMatch(/!on\.listen \|\| !listensTwice\(stage1Model\) \? Promise\.resolve\(\)/);
+        expect(body).toMatch(/const listens = on\.listen && listensTwice\(stage1Model\) && /);
+        expect(body).toMatch(/const listen = !listens \? Promise\.resolve\(\)/);
         expect(body).toMatch(/listenAgain\(fileForAnalysis, apiKey, LISTEN_MODEL,/);
         expect(body).toMatch(/listenFlagsCovered\(firstLines, againLines/);
     });
