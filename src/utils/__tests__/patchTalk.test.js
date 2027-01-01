@@ -239,4 +239,10 @@ describe("'복구'를 누른 자리: 저장본에는 단어 시각이 없다", (
         expect(lineOfFill(lines, lines, w, f)).toMatchObject({ seconds: 12.9, text: 'Sibu rolan feku.', o: 'Sibu rolan feku.', isAnalyzed: false, translation: '', suspectMark: { by: ['rescue'] } });
         expect(lineOfFill([{ ...lines[0], text: 'Zoka.' }, lines[1]], lines, w, f)).toBe(null);
     });
+    it('뒤가 오래 빈 문장과 같은 말이면 만들지 않는다(늘어나 찍힌 그 문장을 또 들은 것일 수 있다)', () => {
+        const lines = [S(10, 'Zoka mivu talen ropi.'), S(40, 'Hanu keto.')], w = savedWords(lines);
+        const f = (text) => ({ at: 3, s: 25, words: text.split(' ').map(raw => ({ raw })) });
+        expect(lineOfFill(lines, lines, w, f('Zoka mivu talen ropi.'))).toBe(null);
+        expect(lineOfFill(lines, lines, w, f('Sibu rolan feku mida.'))?.text).toBe('Sibu rolan feku mida.');
+    });
 });
