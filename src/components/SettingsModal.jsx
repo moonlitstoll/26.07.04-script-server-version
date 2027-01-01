@@ -453,7 +453,11 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                         <div className="flex items-center justify-between">
                             <div className="flex flex-col pr-3">
                                 <label className="text-sm font-bold text-slate-700 dark:text-slate-300">두 번 듣기</label>
-                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">소리를 한 번 더 들어 보고, 다르게 들린 문장에 표시를 붙여요. 11분 영상에 약 23원. 1단계 모델이 3.1 Flash Lite나 Transcribe 1일 때 해요. 다른 모델이면 한 번만 들어요. 두 번째는 항상 3.1 Flash Lite가 들어요. Transcribe 1이면 빠진 말이 있을 만한 곳도 찾아 주고, 못 들은 곳이 있으면 값이 조금 더 들어요.</span>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                    받아쓴 뒤 3.1 Flash Lite가 소리를 한 번 더 듣고, 다르게 들린 문장에 표시를 붙여요. 11분 영상에 약 23원.
+                                    <span className="block">• 1단계가 3.1 Flash Lite나 Transcribe 1일 때만 해요.</span>
+                                    <span className="block">• 1단계가 Transcribe 1이면 빠진 말도 찾아 줘요. 못 들은 곳이 있으면 값이 조금 더 들어요.</span>
+                                </span>
                             </div>
                             <button
                                 type="button"
