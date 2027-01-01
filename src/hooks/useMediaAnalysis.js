@@ -77,12 +77,13 @@ export const useMediaAnalysis = ({
     const [stage2Progress, setStage2Progress] = useState(null);
     // [인터넷이 끊겨 멈춘 분석] 남은 문장이 있는 채 멈춘 파일들. 화면 띠('멈춤 · 이어서 하기')와 저절로 잇기(resumePaused)가 본다.
     // 예전엔 8초 안내 한 번뿐이라, 인터넷이 돌아와도 '분석 중'으로 보이며 영영 멈춰 있었다(휴대폰 점검 2026-12-12, 2번 중 2번).
-    const pausedRef = useRef(new Set());
-    const [stage2Paused, setStage2Paused] = useState(() => new Set());
-    const markPaused = (fileId, on) => {
+    // fileId → 멈춘 까닭: 'net'(인터넷이 끊김 — 연결되면 저절로 잇는다) | 'user'(빈 곳을 다시 듣는 중에 중단을 누름 — 누를 때만 잇는다)
+    const pausedRef = useRef(new Map());
+    const [stage2Paused, setStage2Paused] = useState(() => new Map());
+    const markPaused = (fileId, on, why = 'net') => {
         if (pausedRef.current.has(fileId) === on) return;
-        if (on) pausedRef.current.add(fileId); else pausedRef.current.delete(fileId);
-        setStage2Paused(new Set(pausedRef.current));
+        if (on) pausedRef.current.set(fileId, why); else pausedRef.current.delete(fileId);
+        setStage2Paused(new Map(pausedRef.current));
     };
     const clearStage2Progress = (fileId) => setStage2Progress(p => {
         if (!p || !p[fileId]) return p;
@@ -1151,7 +1152,7 @@ export const useMediaAnalysis = ({
             return;
         }
         const keyOf = (p) => (p.file ? `${p.file.name}_${p.file.size}` : '');
-        for (const id of onlyId ? [onlyId] : [...pausedRef.current]) {
+        for (const id of onlyId ? [onlyId] : [...pausedRef.current].filter(([, why]) => why === 'net').map(([id]) => id)) {
             const entry = liveEntry(id);
             if (!entry || !Array.isArray(entry.data)) { markPaused(id, false); continue; }
             const busy = (filesRef?.current || []).some(p => keyOf(p) === keyOf(entry) && (p.isAnalyzing || stage2ActiveRef?.current?.get(p.id)));
@@ -2280,16 +2281,17 @@ export const useMediaAnalysis = ({
         stage1LiveRef.current.delete(fileId);
         setStage1Busy(stage1LiveRef.current.size > 0);
         // 첫 대본은 이미 다 왔고 빈 곳만 다시 듣던 중이면 그 대본을 남긴다 — 예전엔 다 받은 대본이 사라져 값을 또 냈다.
-        // 번역은 시작하지 않는다(멈추라고 눌렀다). 대본을 다시 열면 이어진다
+        // 번역은 시작하지 않는다(멈추라고 눌렀다). 띠의 [이어서 하기]나 대본을 다시 열면 이어진다
         const first = firstDoneRef.current.get(fileId);
         firstDoneRef.current.delete(fileId);
         if (first?.data.length) {
             const { file, data, incomplete, gapNotes } = first;
             setFiles(prev => prev.map(p => p.id === fileId ? { ...p, data, isAnalyzing: false, error: null, incomplete, gapNotes } : p));
+            markPaused(fileId, true, 'user'); // '번역 만드는 중'이 아니라 '멈춤 · 이어서 하기' 띠
             const res = persistCache(file, data, 'extracted', { incomplete, gapNotes });
             if (refreshCacheKeys) refreshCacheKeys();
             if (file instanceof Blob) mediaStore.saveFile(file, { name: file.name, size: file.size }).catch(e => console.warn('Failed to save media file to store', e));
-            if (res?.ok && showToast) showToast({ message: '다시 듣기를 멈추고 이미 받은 대본을 남겼어요. 번역은 대본을 다시 열면 이어서 해요.', type: 'success' });
+            if (res?.ok && showToast) showToast({ message: '다시 듣기를 멈추고 이미 받은 대본을 남겼어요.', type: 'success' });
             return;
         }
         setFiles(prev => prev.map(p => p.id === fileId

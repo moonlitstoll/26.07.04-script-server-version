@@ -310,6 +310,14 @@ describe('배선 (소스 단정)', () => {
         expect(hook.slice(hook.indexOf('const runStage1Inner'), hook.indexOf('const runFullAnalysis ='))).toMatch(/onGaps: \(r\)/);
         expect(read('../gemini.js').match(/return await fillGaps\(/g)).toHaveLength(3);
     });
+    it('다시 듣는 중에 중단하면 받은 대본을 저장하고, 번역은 저절로 시작하지 않는다', () => {
+        const hook = readFileSync('src/hooks/useMediaAnalysis.js', 'utf8').replace(/\r\n/g, '\n');
+        const cancel = hook.slice(hook.indexOf('const cancelStage1 = '), hook.indexOf('const onDragOver = '));
+        expect(cancel).toContain("persistCache(file, data, 'extracted', { incomplete, gapNotes })");
+        expect(cancel).toContain("markPaused(fileId, true, 'user')");
+        expect(cancel).not.toMatch(/runStage2\(|resumeAnalysis\(/);
+        expect(hook).toContain("filter(([, why]) => why === 'net')");
+    });
     it('설정에서 끄면 검사 요청을 만들지 않는다', () => {
         const hook = read('../../hooks/useMediaAnalysis.js');
         expect(hook).toMatch(/const ask = !on\.ask \? Promise\.resolve\(\)/);

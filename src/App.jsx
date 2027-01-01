@@ -1351,7 +1351,7 @@ const App = () => {
       {stage2Paused.has(activeFileId) && contentReady && (
         <div data-banner="paused" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
           <Pause size={14} className="shrink-0" />
-          <span className="flex-1 min-w-0 font-medium leading-tight">인터넷이 끊겨 멈춤 ({transcriptData.filter(d => d.isAnalyzed).length}/{transcriptData.length})</span>
+          <span className="flex-1 min-w-0 font-medium leading-tight">{stage2Paused.get(activeFileId) === 'user' ? '번역 멈춤' : '인터넷이 끊겨 멈춤'} ({transcriptData.filter(d => d.isAnalyzed).length}/{transcriptData.length})</span>
           <button
             onClick={() => resumePaused(activeFileId)}
             className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white dark:bg-amber-500/25 dark:hover:bg-amber-500/40 dark:text-amber-100 dark:border dark:border-amber-600 font-bold transition-colors"
