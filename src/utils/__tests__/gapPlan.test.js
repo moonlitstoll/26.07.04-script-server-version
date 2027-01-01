@@ -80,7 +80,11 @@ describe('지어낸 예', () => {
         expect(run(data, said('Zoka mivu talen ropi sibu feku.'), note).fresh).toEqual(['Zoka mivu talen ropi sibu feku.', 'Hanu keto velim dosa.']);
     });
     it("붙임표만 다른 말('24-hour' = '24 hour')은 새로 찾은 말이 아니다", () => {
-        expect(run([L(10, 'Landed in 24-hour period.'), L(20, 'It is phenomenal.')], [L(10, 'Landed in 24 hour period.'), L(20, 'It is phenomenal.')], { start: 10, end: 20.4 })).toMatchObject({ old: null, stuck: false });
+        expect(run([L(10, 'Landed in 24-hour period, mivu.'), L(20, 'It is phenomenal.')], [L(10, 'Landed in 24 hour period.'), L(20, 'It is phenomenal.')], { start: 10, end: 20.4 })).toMatchObject({ old: null, stuck: false });
+    });
+    it('앞 문장이 늦게 찍혀 새 말과 한 문장으로 들리면 앞 문장까지 함께 바꾼다(들은 글만 통째로 넣으면 두 번 적힌다)', () => {
+        const r = run([L(90, 'Zoka mivu talen.'), L(100, 'Hanu keto velim dosa.')], [L(93, 'Zoka mivu talen sibu rolan.'), L(100, 'Hanu keto velim dosa.')], { start: 94, end: 100.3 });
+        expect(r.after).toEqual(['Zoka mivu talen sibu rolan.', 'Hanu keto velim dosa.']);
     });
     it('앞뒤가 안 맞고 말이 쉬지 않고 이어지면 바꾸지 않는다', () => {
         const data = [L(90, 'Zoka mivu talen ropi.'), L(92, 'Hanu keto velim dosa.'), L(94, 'Gabu nolde tirsa wemik.'), L(96, 'Pari luno bexa wopel girat.')];
