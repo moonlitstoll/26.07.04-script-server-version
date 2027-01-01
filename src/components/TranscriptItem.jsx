@@ -9,7 +9,7 @@ import { splitBreakdown, tidyGlosses } from '../utils/analysisParser';
 import { buildCloze, marksForLines } from '../utils/clozeUtils';
 import { focusedByKeyboard } from '../utils/inputModality';
 import { sentenceCopyText, copyToClipboard } from '../utils/copyText';
-import { hasSuspectBadge, suspectWordsOf } from '../services/suspectCheck';
+import { hasSuspectBadge, onlyHeardDifferently, suspectWordsOf } from '../services/suspectCheck';
 
 // **굵게** 표시 → 초록 청크
 // 베트남어는 굵기를 낮게 둔다(문장 medium, 초록 청크 semibold — 2026-11-17). bold·extrabold에서는 획이 두꺼워
@@ -53,6 +53,8 @@ const onKeyActivate = (fn) => (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && focusedByKeyboard()) { e.preventDefault(); fn(); }
 };
 const HIT_BADGE = "relative before:content-[''] before:absolute before:-inset-x-0.5 before:-inset-y-2.5";
+// 흐린 점: 보이는 6px, 누르는 자리 44×32px. 옆은 진짜 폭(w-11)이라 옆 배지를 덮지 않고, 위로만 넓혀 아래 문장 글자를 덮지 않는다.
+const HIT_DOT = "relative before:content-[''] before:absolute before:inset-x-0 before:-top-3.5 before:-bottom-0.5";
 // 복사 아이콘: 보이는 16px, 누르는 자리 40px(좌우·위아래 12px씩). 카드 높이는 그대로.
 const HIT_COPY = "relative before:content-[''] before:absolute before:-inset-3";
 
@@ -327,8 +329,8 @@ const TranscriptItem = memo(({
                         )}
                         {/* [B3] '다시 전사' 배지 — 분석 AI가 문맥상 잘못 받아쓴 것 같다고 신고한 문장. 탭하면 이 구간만 다시 전사.
                             신고에 딸려 오는 추천 원문은 틀린 것이 실측돼 보여 주지 않는다(사용자 결정 2026-12-12).
-                            2026-12-13부터 따로 묻기·두 번 듣기 검사가 붙인 딱지(suspectMark)도 같은 배지로 보인다 */}
-                        {!drillMode && hasSuspectBadge(item) && (
+                            2026-12-13부터 따로 묻기 검사가 붙인 딱지(suspectMark)도 같은 배지로 보인다. 두 번 듣기에서만 다른 문장은 아래 흐린 점 */}
+                        {!drillMode && hasSuspectBadge(item) && !onlyHeardDifferently(item) && (
                             <button
                                 onClick={(e) => { e.stopPropagation(); onRetranscribe && onRetranscribe(idx); }}
                                 title="잘못 받아쓴 것 같은 문장 — 탭하면 이 구간만 다시 전사"
@@ -345,6 +347,20 @@ const TranscriptItem = memo(({
                                 className={`${HIT_BADGE} inline-flex items-center gap-1 px-1.5 py-0 leading-4 rounded-md text-[11px] font-bold border bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 transition-colors`}
                             >
                                 <FastForward size={11} /> 대사 끝 없음
+                            </button>
+                        )}
+                        {/* 두 번 듣기에서만 글이 달랐던 문장 — 흐린 점(2027-01-01 사용자 결정). 누르면 위 '다시 전사' 배지와 같은 길.
+                            맨 끝에 둔다: 누르는 자리가 넓어 배지 사이에 끼면 간격이 벌어진다 */}
+                        {!drillMode && onlyHeardDifferently(item) && (
+                            <button
+                                type="button"
+                                data-suspect-dot
+                                onClick={(e) => { e.stopPropagation(); onRetranscribe && onRetranscribe(idx); }}
+                                aria-label="다시 전사 — 두 번 들었을 때 글이 달랐던 문장"
+                                title="두 번 들었을 때 글이 달랐던 문장 — 탭하면 이 구간만 다시 전사"
+                                className={`${HIT_DOT} group/dot inline-flex items-center justify-center w-11 h-4`}
+                            >
+                                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 group-hover/dot:bg-rose-500 dark:group-hover/dot:bg-rose-400 transition-colors" />
                             </button>
                         )}
                     </div>

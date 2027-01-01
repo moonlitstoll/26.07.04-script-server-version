@@ -133,7 +133,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 
 - 커버리지 배지(누락/뭉침/과분할)는 `analysisCoverage.js`. 뭉침 기준은 `chunkLimits`(재분할·배지·누락 재시도 거부가 같은 기준, 배지만 `badgeMax`). 길이는 의미 단위(`countMeaningUnits`).
 - **새 문장 필드는 `sanitizeData`(mediaUtils)의 반환 객체에 명시적으로 넣어야 캐시 재로드에서 살아남는다**(화이트리스트).
-- 딱지 늘리기(`suspectCheck.js`·`transcriptDiff.js`): 번역 지시로 늘리기·자동 다시 전사·3/5분 나눠 듣기는 시험에서 탈락 — **다시 제안하지 말 것.** 의심 단어 뜻 가리기는 화면만, 저장본 그대로.
+- 딱지 늘리기(`suspectCheck.js`·`transcriptDiff.js`): 번역 지시로 늘리기·자동 다시 전사·3/5분 나눠 듣기는 시험에서 탈락 — **다시 제안하지 말 것.** 의심 단어 뜻 가리기는 화면만, 저장본 그대로. 까닭이 두 번 듣기뿐인 문장은 단추 대신 흐린 점(`onlyHeardDifferently`) — 누르면 같은 길. **까닭(`by`)을 새로 더하면 단추로 둘지 점으로 둘지 정할 것.**
 - Stage 2 파서는 `services/stage2Parser.js#parseStage2Response`: 블록 끝은 `min(자기 END, 다음 START, 길이)`. END 없는 블록은 다음 START가 있거나 마지막 블록 + `STOP` + [번역] 줄이 있을 때만 받는다. `[번역]` 줄이 없거나 비면 실패 → 그 문장만 재요청(`formatRetry`). 관대한 정규식은 일부러 안 넣었다. 이미 오염된 캐시는 그 문장만 재분석해야 한다.
 - Claude + 베트남어가 아닌 묶음엔 언어 안내 한 줄(`looksVietnamese`) — **베트남어 묶음과 Gemini 요청은 지시문이 한 글자도 안 바뀐다.**
 - 규칙 13 = 뜻 단위 청크('자르면 안 되는 곳' 6가지). **분석·재분석은 전부 2단계 모델(`stage2Model`)**, 3단계는 다시 받아쓰기(소리) 전용.

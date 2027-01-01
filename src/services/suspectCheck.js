@@ -203,6 +203,17 @@ export function hasSuspectBadge(item) {
     return !!(item.suspectMark && item.suspectMark.t === item.text);
 }
 
+/**
+ * 표시의 까닭이 '두 번 듣기에서 글이 달랐다' 하나뿐인가 — 그러면 단추 대신 흐린 점만 찍는다(2027-01-01 사용자 결정).
+ * 1시간 영화 757문장 중 130문장에 단추가 붙었고 그중 96개가 이 까닭뿐이었다. 글의 뜻까지 이상한 문장(규칙 15·따로 묻기)과
+ * 다른 모델이 들어 넣은 문장('rescue'), 까닭이 안 적힌 표시는 단추 그대로다.
+ */
+export function onlyHeardDifferently(item) {
+    if (!hasSuspectBadge(item) || item.transcriptSuspect) return false;
+    const by = item.suspectMark.by;
+    return Array.isArray(by) && by.length > 0 && by.every(b => b === 'listen');
+}
+
 /** 2번 기능이 풀이를 가릴 단어(지금 글자와 같은 글자에 붙은 것만) */
 export function suspectWordsOf(item) {
     const m = item?.suspectMark;
