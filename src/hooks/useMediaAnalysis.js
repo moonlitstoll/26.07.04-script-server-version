@@ -16,7 +16,7 @@ import { selectSpeechEndTargets, withNextStarts, mergeSpeechEnds, applyManualSpe
 import { incompleteNotice } from '../services/stage1Resume';
 import { gapToast, settleIncomplete, dropFromRest, restForPlace, replaceNote, insertLines, visibleGapNotes, rescuePlaces, rescueLines, rescueNote, hasRescueGap } from '../services/gapRelisten';
 import { rememberAudio, reusableAudio, forgetAudio } from '../utils/audioReuse';
-import { applySplit, replaceRange, rangeNeighbors, indicesInRange, formatStamp } from '../utils/sentenceEdit';
+import { applySplit, replaceRange, rangeNeighbors, indicesInRange, formatStamp, withStart, withoutSpeechEnd } from '../utils/sentenceEdit';
 import { lineKey, locateLines, replaceLines, revertEdit, restoreSpeechEnds, syncBusyFlags, mergeAnalysis, restorePrev, settlePrev, adoptSavedAnalysis } from '../utils/liveMerge';
 import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
@@ -2393,7 +2393,7 @@ export const useMediaAnalysis = ({
      */
     const heardGapRef = useRef(new Map()); // 고르지 않고 닫았거나 되돌린 자리의 들은 글 — 다시 눌러도 값이 두 번 나가지 않게(앱을 닫으면 없어진다)
     const restoreMaybe = async (fileId, shown, { targetFile, fileForAnalysis, duration, signal, fail, live, land }) => {
-        const tell = (message, type = 'success', undo = null) => { if (showToast) showToast({ message, type, ...(undo ? { action: { label: '실행취소', onClick: undo }, duration: 10000 } : {}) }); };
+        const tell = (message, type = 'success', undo = null) => { if (showToast) showToast({ message, type, answer: true, ...(undo ? { action: { label: '실행취소', onClick: undo }, duration: 10000 } : {}) }); }; // answer: 앞 줄의 실행취소 안내에 가려지지 않게
         const fileKey = `${targetFile.name}_${targetFile.size}`;
         const heardKey = `${fileKey}|${shown.start}|${shown.end}`;
         if (!heardGapRef.current.has(heardKey)) {
@@ -2441,11 +2441,16 @@ export const useMediaAnalysis = ({
             tell('그 부분이 그사이 바뀌어 넣지 않았어요. [복구]를 다시 눌러 주세요.', 'error');
             return;
         }
-        // 글이 똑같은 문장은 있던 것을 그대로 쓴다 — 번역을 또 만들지 않는다
-        const left = indicesInRange(before, from, to).map(i => before[i]);
+        // 글이 똑같은 문장은 번역을 이어 쓴다(또 만들지 않는다). 시각은 다시 들은 것으로 — 옛 시각을 두면 창에서 본 순서와 달라질 수 있다
+        const left = indicesInRange(before, from, to).map(i => before[i]); // 글이 없어지는 문장
+        const moved = [];
         const fresh = choice.fresh.map(l => {
-            const same = left.findIndex(d => d.text === l.text && Math.abs(d.seconds - l.seconds) < 2);
-            return same < 0 ? l : left.splice(same, 1)[0];
+            const at = left.findIndex(d => d.text === l.text && Math.abs(d.seconds - l.seconds) < 2);
+            if (at < 0) return l;
+            const [same] = left.splice(at, 1);
+            if (Math.abs(same.seconds - l.seconds) < 0.3) return same; // 들을 때마다 생기는 흔들림
+            moved.push(same);
+            return withStart(withoutSpeechEnd(same), l.seconds);
         });
         const added = sanitizeData(fresh.filter(l => !before.includes(l)), duration);
         const clean = land(replaceRange(before, from, to, fresh).data);
@@ -2455,7 +2460,7 @@ export const useMediaAnalysis = ({
         }
         dismissGapNote(fileId, note);
         persistEdit(targetFile, clean);
-        const undo = makeEditUndo(fileId, targetFile, { removed: left, added, before }, left, '바꾸기를 취소했어요.');
+        const undo = makeEditUndo(fileId, targetFile, { removed: [...left, ...moved], added, before }, left, '바꾸기를 취소했어요.');
         tell('다시 들은 글로 바꿨어요.', 'success', () => { undo(); noteBack(); });
         queueFreshSpeechEnds(fileId, targetFile, before, clean, added, duration);
         runStage2(fileId, targetFile, clean, apiKey, stage2Model);

@@ -143,13 +143,13 @@ const App = () => {
 
   const showConfirm = useCallback((opts) => setConfirmState(opts), []);
   // 토스트 자리는 하나. '실행취소' 버튼이 달린 토스트가 떠 있는 동안 뒤따르는 보통 안내(재분석 시작 등)가
-  // 그걸 덮어 실행취소 기회가 사라졌다 → 버튼 달린 토스트는 오류 안내에만 밀린다.
+  // 그걸 덮어 실행취소 기회가 사라졌다 → 버튼 달린 토스트는 오류 안내와, 방금 누른 단추의 답(answer)에만 밀린다.
   // _k: 안내마다 다른 번호 → <Toast key>. 없으면 같은 길이의 안내가 이어 뜰 때 앞 안내의 남은 시간을 물려받아
   // 새 '실행취소' 안내가 2~3초 만에 사라졌다(2026-11-19 점검, 화면 재현).
   const toastSeqRef = useRef(0);
   const showToast = useCallback((opts) => {
     const next = opts ? { ...opts, _k: ++toastSeqRef.current } : opts;
-    setToastState(prev => ((prev?.action && !next?.action && next?.type !== 'error') ? prev : next));
+    setToastState(prev => ((prev?.action && !next?.action && next?.type !== 'error' && !next?.answer) ? prev : next));
   }, []);
   // 문장 복사가 안 됐을 때만 안내한다(성공은 카드 아이콘의 체크로 — 2026-12-08 사용자 결정)
   const handleCopyFail = useCallback(() => {
@@ -801,7 +801,9 @@ const App = () => {
   // '빠진 말이 있을 수 있어요' 줄을 누르면 그 자리의 소리만 낸다(요청 없음). 반복·대사만이 자리를 옮기지 않게 미리 듣기 재생기를 쓴다
   const gapPreview = usePreviewPlayer(mediaUrl, { onStart: pauseMainPlayer, rate: playbackRate });
   const stopGapPreview = gapPreview.stop;
-  useEffect(() => { stopGapPreview(); }, [isPlaying, activeFileId, stopGapPreview]); // 본 영상을 틀거나 다른 대본으로 가면 멈춘다
+  // 본 영상을 틀거나 다른 대본으로 가면 멈춘다. 본 영상이 멈출 때는 끄지 않는다 — 줄을 누르면 본 영상부터 멈추므로, 그때 막 튼 소리까지 꺼졌다
+  useEffect(() => { if (isPlaying) stopGapPreview(); }, [isPlaying, stopGapPreview]);
+  useEffect(() => stopGapPreview, [activeFileId, stopGapPreview]);
   const gapSound = (n) => ({ start: n.start - GAP_HEAR_PAD_SEC, end: n.end + GAP_HEAR_PAD_SEC, name: n.start });
   const playGap = (n) => {
     if (!gapPreview.available) { showToast({ message: '소리를 읽을 수 없어요. 하단 "연결하기"로 원본 파일을 연결해 주세요.', type: 'error' }); return; }

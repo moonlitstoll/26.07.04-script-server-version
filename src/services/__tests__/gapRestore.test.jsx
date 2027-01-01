@@ -143,6 +143,19 @@ describe('복구', () => {
         expect(notes()).toEqual([[MAYBE, OTHER], [MAYBE, OTHER]]);
         expect(getTrash('v.mp4', 4)).toEqual([]);
     });
+    it('글이 같은 문장의 시각이 밀려 있었으면 번역만 이어 쓰고 시각은 다시 들은 것으로 — 창에서 본 순서대로 들어간다', async () => {
+        answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), L(102.4, 'Gabu nolde tirsa wemik.'), L(103.6, 'Sibu gabu rolan.'));
+        pick = () => 'new';
+        const before = app.files[0].data;
+        await press();
+        const got = app.files[0].data.slice(2, 4);
+        expect(got.map(d => d.text)).toEqual(['Gabu nolde tirsa wemik.', 'Sibu gabu rolan.']);
+        expect(got[0].translation).toBe('번역 104');
+        expect(Math.abs(got[0].seconds - 102.4)).toBeLessThan(0.5);
+        expect(getTrash('v.mp4', 4)).toEqual([]);
+        toasts[0].action.onClick();
+        expect(app.files[0].data.map(d => [d.seconds, d.text, d.translation])).toEqual(before.map(d => [d.seconds, d.text, d.translation]));
+    });
     it('그대로 두면 대본은 같고 그 표시만 없어진다(저장본도). 실행취소하면 표시가 돌아온다', async () => {
         answer = () => SAID;
         pick = () => 'old';
@@ -176,7 +189,7 @@ describe('복구', () => {
             untouched(before);
             expect(shownChoices).toHaveLength(0);
             expect(notes()[0]).toEqual([MAYBE, OTHER]);
-            expect(toasts.map(t => [t.message, t.type])).toEqual([['새로 찾은 말이 없어요.', 'success']]);
+            expect(toasts).toEqual([{ message: '새로 찾은 말이 없어요.', type: 'success', answer: true }]); // answer: 앞 줄의 '실행취소' 안내에 가려지지 않는다
         }
         expect(sent).toHaveLength(4); // 새 말이 없던 답은 기억하지 않는다 — 누르면 다시 듣는다
     });
@@ -189,7 +202,7 @@ describe('복구', () => {
             untouched(before);
             expect(shownChoices).toHaveLength(0);
             expect(notes()[0]).toEqual([MAYBE, OTHER]);
-            expect(toasts).toEqual([{ message: '못 들었어요. 잠시 뒤 다시 눌러 주세요.', type: 'error' }]);
+            expect(toasts).toMatchObject([{ message: '못 들었어요. 잠시 뒤 다시 눌러 주세요.', type: 'error' }]);
         }
     });
     it('듣는 중에도, 창이 떠 있는 동안에도 또 누르면 아무 일 없다(요청 한 번)', async () => {
@@ -319,5 +332,14 @@ describe('표시 줄', () => {
         const play = a.slice(a.indexOf('const playGap ='), a.indexOf('const gapNoteLine ='));
         expect(play).toContain('gapPreview.play(');
         expect(play).not.toMatch(/listenGap|recoverGap|retranscribe/);
+    });
+    it('App 배선: 그 대본을 보고 있을 때만 창을 띄우고, 떠 있는 사이 대본이 바뀌면 고르지 않은 것으로 닫는다. 본 영상이 멈추는 것으로는 줄의 소리를 끄지 않는다', () => {
+        const a = readFileSync('src/App.jsx', 'utf8').replace(/\r\n/g, '\n');
+        expect(a).toMatch(/activeFileRef\.current\?\.id === payload\.fileId\s*\? new Promise\(resolve => setGapPick\(\{ \.\.\.payload, resolve \}\)\) : Promise\.resolve\('away'\)/);
+        expect(a).toMatch(/gapPick\.fileId === activeFileId\) return;\n\s*gapPick\.resolve\(null\)/);
+        expect(a).toMatch(/\{gapPick && activeFile\?\.id === gapPick\.fileId && \(\s*<GapChoiceDialog/);
+        expect(a).toMatch(/prev\?\.action && !next\?\.action && next\?\.type !== 'error' && !next\?\.answer\) \? prev : next/);
+        expect(a).toMatch(/if \(isPlaying\) stopGapPreview\(\);/);
+        expect(a).not.toMatch(/stopGapPreview\(\); \}, \[isPlaying, activeFileId/);
     });
 });
