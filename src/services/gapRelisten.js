@@ -306,41 +306,51 @@ export function rescuePlaces(lines, heard, notes, duration) {
     });
 }
 
-/** 다른 모델의 답 → 넣을 문장. 하나라도 미심쩍으면 빈 배열(그 답을 통째로 안 쓴다) */
+// 단어의 70% 이상이 이웃 문장에도 있다 = 이웃 문장이 조금 다르게 또 적힌 것(노래에서 앞 줄 끝을 "○○ 님, …"을 붙여 다시 적었다)
+const mostlyIn = (a, b) => {
+    const set = new Set((b || '').toLowerCase().split(/\s+/).map(normText));
+    const w = (a || '').toLowerCase().split(/\s+/).map(normText).filter(Boolean);
+    return w.length >= 3 && w.filter(x => set.has(x)).length >= w.length * 0.7;
+};
+
+/**
+ * 다른 모델의 답 → 넣을 문장. null = 답을 못 받았거나 미심쩍어 통째로 안 쓴다, [] = 새로 들린 말이 없다
+ */
 export function rescueLines(answer, place, existing) {
-    const all = (answer || []).filter(l => wordCount(l.text) > 0);
+    if (!answer) return null;
+    const all = answer.filter(l => wordCount(l.text) > 0);
     const inside = all.filter(l => l.seconds > place.start - 1 && l.seconds < place.end - 1);
     const before = existing.filter(l => l.seconds <= place.start).slice(-3);
     const after = existing.filter(l => l.seconds >= place.end - 1).slice(0, 3);
-    const edge = (l) => [...before, ...after].some(x => sameSay(l.text, x.text) || isLeakedFrom(l.text, x.text, 2));
+    const edge = (l) => [...before, ...after].some(x => sameSay(l.text, x.text) || isLeakedFrom(l.text, x.text, 2) || mostlyIn(l.text, x.text));
     // 앞뒤 문장이 또 적힌 것은 떼고 본다(자른 소리의 양 끝)
     while (inside.length && edge(inside[0])) inside.shift();
     while (inside.length && edge(inside[inside.length - 1])) inside.pop();
     if (!inside.some(l => wordCount(l.text) >= 3)) return []; // 감탄사뿐
     const known = new Set(existing.flatMap(l => scriptsOf(l.text)));
-    if (inside.some(l => { const s = scriptsOf(l.text); return s.length > 0 && !s.some(i => known.has(i)); })) return [];
+    if (inside.some(l => { const s = scriptsOf(l.text); return s.length > 0 && !s.some(i => known.has(i)); })) return null;
     const long = inside.filter(l => wordCount(l.text) >= 4);
     const twice = long.filter((l, i) => long.some((x, j) => j < i && sameSay(x.text, l.text))).length;
     const copied = long.some(l => existing.some(x => wordCount(x.text) >= 4 && sameSay(x.text, l.text)));
-    if (twice >= 2 || copied) return [];
+    if (twice >= 2 || copied) return null;
     return inside;
 }
 
 /**
- * 다른 모델에게 물은 뒤 그 자리의 표시. answer = 받은 답(null = 못 받음), added = 거기 넣은 문장
+ * 다른 모델에게 물은 뒤 그 자리의 표시. added = rescueLines의 결과(거기 넣은 문장)
  *  - 넣었으면 옛 표시를 지우고, 그래도 1분 넘게 빈 데만 '글 없음'
  *  - 답을 못 받았거나 미심쩍어 버렸으면 '확인 못 함'
  *  - 두 모델 다 말이 없다고 하면 있던 표시 그대로(없었으면 '글 없음') — 말없이 넘기지 않는다
  */
-export function rescueNote(notes, place, answer, added, duration) {
+export function rescueNote(notes, place, added, duration) {
     const was = (notes || []).filter(n => n.why !== 'maybe' && overlaps(n, place));
     const rest = (notes || []).filter(n => !was.includes(n));
     const put = (list) => [...rest, ...list].sort((a, b) => a.start - b.start);
-    if (added.length) {
+    if (added?.length) {
         const inside = added.map(l => ({ seconds: l.seconds - place.start, text: l.text }));
         return put(findGaps(inside, place.end - place.start).map(g => ({ start: place.start + g.start, end: Math.min(duration || Infinity, place.start + g.end), why: 'none', had: 0 })));
     }
-    if (!answer || answer.length) return put(was.length ? was.map(n => ({ ...n, why: 'fail' })) : [{ ...place, why: 'fail', had: 0 }]);
+    if (!added) return put(was.length ? was.map(n => ({ ...n, why: 'fail' })) : [{ ...place, why: 'fail', had: 0 }]);
     return was.length ? notes : put([{ ...place, why: 'none', had: 0 }]);
 }
 

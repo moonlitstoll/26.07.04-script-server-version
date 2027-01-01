@@ -764,10 +764,11 @@ export const useMediaAnalysis = ({
             let notes = gapNotesNow(id(), sourceFile);
             const fresh = [];
             for (const { place, lines: answer } of answers) {
-                const add = sanitizeData(rescueLines(answer, place, [...live, ...fresh]), duration);
+                const heardNew = rescueLines(answer, place, [...live, ...fresh]);
+                const add = sanitizeData(heardNew || [], duration);
                 // 다른 모델이 들은 문장이라 '다시 전사' 배지를 붙여 둔다. Transcribe 1은 두 번 다 못 들은 곳이다
                 fresh.push(...add.map(l => ({ ...l, suspectMark: { t: l.text, w: [], by: ['rescue'] } })));
-                notes = rescueNote(notes, place, answer, add, duration);
+                notes = rescueNote(notes, place, heardNew && add, duration);
             }
             const maybe = missingTalk(firstLines, heard)
                 .filter(m => !notes.some(n => n.start <= m.end && m.start <= n.end) && !fresh.some(l => l.seconds >= m.start - 5 && l.seconds <= m.end + 5))

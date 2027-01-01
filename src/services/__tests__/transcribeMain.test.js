@@ -66,21 +66,25 @@ describe('다른 모델의 답 거르기 — 지어낸 말이 들어가지 않�
     it('새 말만 넣고, 끝에 또 적힌 다음 문장은 뗀다', () => {
         expect(rescueLines([L(12, 'Kẻb lốx quĩp hẹz.'), L(44, 'Âd zụru jix gerẩz.')], place, D).map(l => [l.seconds, l.text])).toEqual([[12, 'Kẻb lốx quĩp hẹz.']]);
     });
-    it('감탄사뿐·되풀이·이미 있는 말·대본에 없는 글자가 섞이면 통째로 버린다', () => {
+    it('되풀이·이미 있는 말·대본에 없는 글자가 섞이면 통째로 버리고(null), 감탄사뿐이면 새 말 없음([])', () => {
         expect(rescueLines([L(12, 'Ồ!'), L(20, 'Ồ!')], place, D)).toEqual([]);
-        expect(rescueLines([1, 5, 9].map(t => L(t, 'Kẻb lốx quĩp hẹz.')), place, D)).toEqual([]);
-        expect(rescueLines([L(5, 'Kẻb lốx quĩp hẹz.'), L(9, 'Fĩx zứzi wỵv jose.'), L(12, 'Rũn tởv sẳm mỗf.')], place, [D[0], L(400, 'Fĩx zứzi wỵv jose.')])).toEqual([]);
-        expect(rescueLines([L(5, 'Kẻb lốx quĩp hẹz.'), L(9, '다음 영상에서 만나요.')], place, D)).toEqual([]);
-        expect(rescueLines(null, place, D)).toEqual([]);
+        expect(rescueLines([1, 5, 9].map(t => L(t, 'Kẻb lốx quĩp hẹz.')), place, D)).toBe(null);
+        expect(rescueLines([L(5, 'Kẻb lốx quĩp hẹz.'), L(9, 'Fĩx zứzi wỵv jose.'), L(12, 'Rũn tởv sẳm mỗf.')], place, [D[0], L(400, 'Fĩx zứzi wỵv jose.')])).toBe(null);
+        expect(rescueLines([L(5, 'Kẻb lốx quĩp hẹz.'), L(9, '다음 영상에서 만나요.')], place, D)).toBe(null);
+        expect(rescueLines(null, place, D)).toBe(null);
+    });
+    it('앞 문장의 뒷부분을 말 한두 개 붙여 또 적은 것은 새 말이 아니다', () => {
+        const song = [L(233, 'Xafaw zứq ặk jẹb dộj jóg, kĩm wûg ĭl ziwớ jûz, qaw wẵrub pốjy.'), L(280, 'Syw.')];
+        expect(rescueLines([L(241, 'Ồw nèg, kĩm wûg ĭl ziwớ jûz, qaw wẵrub pốjy.')], { start: 240, end: 280 }, song)).toEqual([]);
+        expect(rescueLines([L(241, 'Kĩm rũn tởv sẳm lốx, bặq quĩp pốjy.')], { start: 240, end: 280 }, song)).toHaveLength(1);
     });
     it('표시: 넣으면 지우고, 못 받거나 버렸으면 확인 못 함, 두 모델 다 말이 없다면 글 없음', () => {
         const none = [{ start: 0, end: 90, why: 'none', had: 0 }];
         const p = { start: 0, end: 90 };
-        expect(rescueNote(none, p, [L(12, 'x')], [L(12, 'Kẻb lốx.'), L(70, 'Hẹz.')], 200)).toEqual([]);
-        expect(rescueNote(none, p, null, [], 200)).toMatchObject([{ why: 'fail' }]);
-        expect(rescueNote(none, p, [L(3, 'x')], [], 200)).toMatchObject([{ why: 'fail' }]);
-        expect(rescueNote(none, p, [], [], 200)).toBe(none);
-        expect(rescueNote([], place, [], [], 200)).toEqual([{ start: 0, end: 45, why: 'none', had: 0 }]);
+        expect(rescueNote(none, p, [L(12, 'Kẻb lốx.'), L(70, 'Hẹz.')], 200)).toEqual([]);
+        expect(rescueNote(none, p, null, 200)).toMatchObject([{ why: 'fail' }]);
+        expect(rescueNote(none, p, [], 200)).toBe(none);
+        expect(rescueNote([], place, [], 200)).toEqual([{ start: 0, end: 45, why: 'none', had: 0 }]);
     });
 });
 
