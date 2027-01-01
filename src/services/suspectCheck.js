@@ -151,15 +151,16 @@ export async function askSuspects(texts, apiKey, { signal = null } = {}) {
 
 /**
  * 두 번 듣기·빠진 말 찾기를 못 했을 때 한 번 띄우는 안내. 다 했으면 null.
- * @param {{ failed: 'listen'|'patch'|null, holes: {start,end}[], unheard: number, words: boolean, duration: number }} r
- *   failed = 통째로 실패한 단계, holes = 둘째 글이 안 온 구간(1분 넘는 것만 알린다), unheard = 다시 듣지 못한 빈 곳 수, words = 빠진 말까지 찾는 모델
+ * @param {{ failed: 'listen'|'patch'|null, holes: {start,end}[], unheard: number, unsettled: number, words: boolean, duration: number }} r
+ *   failed = 통째로 실패한 단계, holes = 둘째 글이 안 온 구간(1분 넘는 것만 알린다), unheard = 다시 듣지 못한 빈 곳 수, unsettled = 글이 갈렸는데 절반 넘게 못 들었을 때의 토막 수, words = 빠진 말까지 찾는 모델
  */
-export function checkFailNotice({ failed = null, holes = [], unheard = 0, words = false, duration = 0 }) {
+export function checkFailNotice({ failed = null, holes = [], unheard = 0, unsettled = 0, words = false, duration = 0 }) {
     const what = words ? '빠진 말이 있는지' : '잘못 받아쓴 문장이 있는지';
     if (failed === 'listen') return `두 번 듣기를 하지 못해서 ${what} 확인하지 못했어요. 대본은 그대로예요.`;
     if (failed === 'patch') return '빠진 말 찾기를 끝내지 못했어요. 대본은 그대로예요.';
     const miss = holes.map(h => ({ start: h.start, end: Math.min(h.end, duration || h.end) })).filter(h => h.end - h.start > GAP_MIN_SEC && Number.isFinite(h.end)).sort((a, b) => a.start - b.start);
     if (miss.length) return `두 번 듣기가 일부만 됐어요. ${miss.slice(0, 2).map(gapRangeText).join(', ')}${miss.length > 2 ? ' 등' : ''}은 ${what} 확인하지 못했어요.`;
+    if (unsettled) return `두 번 들은 글이 서로 다른 ${unsettled}곳을 다시 듣지 못했어요. 고치지 않고 표시만 남겼어요.`;
     return unheard ? `글이 잠깐 빈 곳 ${unheard}곳을 다시 듣지 못했어요. 대본은 그대로예요.` : null;
 }
 

@@ -1,6 +1,8 @@
 // 갈린 말 가리기(gemini.js#settleDisputes)를 실제로 돌린다. 구글만 가짜다. 낱말은 뜻 없이 지어낸 것이다.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Buffer } from 'node:buffer';
+import { readFileSync } from 'node:fs';
+import { checkFailNotice } from '../suspectCheck';
 import { settleDisputes } from '../gemini';
 import { wordList } from '../../utils/patchTalk';
 import { applyEdits } from '../../utils/settleTalk';
@@ -99,5 +101,15 @@ describe('갈린 말 가리기 요청', () => {
         const ctrl = new AbortController();
         answer = (_, from) => { ctrl.abort(); return RIGHT(from); };
         await expect(run({ signal: ctrl.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    });
+});
+
+describe('못 들었을 때의 안내', () => {
+    it('글이 갈린 곳을 절반 넘게 못 들었으면 말없이 넘기지 않는다', () => {
+        expect(checkFailNotice({ unsettled: 7, words: true })).toMatch(/7곳을 다시 듣지 못했어요/);
+        expect(checkFailNotice({ unsettled: 0, words: true })).toBeNull();
+        expect(checkFailNotice({ failed: 'patch', unsettled: 7, words: true })).toMatch(/끝내지 못했어요/);
+        const hook = readFileSync('src/hooks/useMediaAnalysis.js', 'utf8');
+        expect(hook).toMatch(/if \(r\.heard \* 2 < clips\.length\) report\.unsettled = clips\.length - r\.heard;/);
     });
 });

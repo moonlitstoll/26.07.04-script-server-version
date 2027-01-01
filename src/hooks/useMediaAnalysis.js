@@ -871,6 +871,7 @@ export const useMediaAnalysis = ({
                 const r = await settle(words, againLines, holes);
                 rescued += r.changed;
                 clips = r.clips;
+                if (r.heard * 2 < clips.length) report.unsettled = clips.length - r.heard; // 말없이 넘기지 않는다
                 left = marksLeft(words, r, flags);
             }
             // 빈 곳에서 다시 들어 넣은 문장은 뺀다 — 같은 모델이 또 빠뜨린 것이라 '다르게 들었다'가 아니다
