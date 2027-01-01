@@ -23,9 +23,9 @@ const FIRST = [L(10, 'The red lamp sits near my window.'), L(60, 'We carry seven
 const SECOND = [L(10, 'The red lamb sits near my window.'), L(60, 'We carry eleven plates into the garden.')];
 const words = wordList(FIRST, null, SEC);
 
-let sent, answer;
+let sent, alone, answer; // alone = 비싼 모델에게 한 토막만 보낸 요청의 소리 길이(초)
 beforeEach(() => {
-    sent = [];
+    sent = []; alone = [];
     vi.stubGlobal('FileReader', class {
         async readAsDataURL(blob) { const b = Buffer.from(await blob.arrayBuffer()); this.result = `data:audio/wav;base64,${b.toString('base64')}`; this.onload?.(); this.onloadend?.(); }
     });
@@ -33,6 +33,8 @@ beforeEach(() => {
         const model = /models\/([^:]+):/.exec(String(url))[1];
         const from = Buffer.from(/"data":"([^"]+)"/.exec(init.body)[1].slice(0, 64), 'base64').readInt16LE(44);
         sent.push(`${model}@${from}`);
+        const sounds = [...init.body.matchAll(/"data":"([^"]+)"/g)].map(m => (m[1].length * 0.75 - 44) / (RATE * 2));
+        if (!model.includes('3.8') && sounds.length === 1) alone.push(Math.floor(sounds[0]));
         const r = answer(model, from);
         if (r instanceof Response) return r;
         return Response.json({ candidates: [{ content: { parts: [{ text: r.text ?? r }], role: 'model' }, finishReason: r.why || 'STOP', index: 0 }] });
@@ -91,6 +93,18 @@ describe('갈린 말 가리기 요청', () => {
         const r = await settleDisputes('영상', 'fake', { words, second: [L(10, many), SECOND[1]], totalDuration: SEC, audio: async () => AUDIO, bestSec: 0 });
         expect(r.asked).toBeGreaterThan(0);
         expect(sent.filter(x => !x.includes('3.8'))[0]).toBe('gemini-4-hydrogen@6');
+    });
+    it('비싼 모델에게는 모두 더해 영상 길이의 절반까지만 들려준다', async () => {
+        const nouns = ['lamp', 'plate', 'tower', 'garden', 'window', 'ladder', 'basket', 'candle'];
+        const lines = (x) => nouns.map((n, i) => L(5 + i * 14, `The red ${n}${x} sits near my ${n} now.`));
+        answer = (model, from) => { const i = Math.round((from - 1) / 14); return model.includes('3.8') ? `The red ${nouns[i]}zo sits near my ${nouns[i]} now.` : new Response('막힘', { status: 400 }); };
+        const r = await settleDisputes('영상', 'fake', { words: wordList(lines(''), null, SEC), second: lines('ka'), totalDuration: SEC, audio: async () => AUDIO });
+        expect(r.clips.length).toBeGreaterThan(1);
+        const all = r.clips.reduce((n, c) => n + Math.min(SEC, c.end + 4) - Math.max(0, c.start - 4), 0);
+        expect(all).toBeGreaterThan(SEC / 2);
+        expect(r.asked).toBeGreaterThan(0);
+        // 하나씩 다시 물은 요청의 소리 길이
+        expect(alone.reduce((n, x) => n + x, 0)).toBeLessThanOrEqual(SEC / 2);
     });
     it('둘째가 못 들은 자리는 묻지 않는다', async () => {
         answer = (_, from) => RIGHT(from);
