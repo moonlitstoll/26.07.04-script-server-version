@@ -5,7 +5,7 @@
 //   ③낱말 칸마다 투표한다(settleClip): 둘이 같은 말이면 그 말, 다 다르면 best의 말로 바꾸되 표시를 남긴다
 // 시각은 믿지 않는다 — 다른 글은 모두 순서로만 맞댄다.
 import { tokens, enTokens, canon, isVietnameseScript, matchingBlocks } from './transcriptDiff';
-import { splitWords, unanalyzed, withText, withoutSpeechEnd } from './sentenceEdit';
+import { splitWords, unanalyzed, withStart, withText, withoutSpeechEnd } from './sentenceEdit';
 
 export const CLIP_PAD_SEC = 4;      // 앞뒤로 붙이는 소리(맞물릴 낱말이 있어야 자리를 안다)
 export const CLIP_JOIN_SEC = 6;     // 이보다 가까운 갈린 자리는 한 토막으로
@@ -293,6 +293,35 @@ function dress(raws, { before, old, after }) {
  * 여러 문장에 걸친 자리는 지운 단어가 있던 문장마다 단어 수대로 나눠 넣는다. 말이 다 없어진 문장은 지운다.
  * @returns {{ data, changed: number, missed: edits }} data의 바뀐 문장은 분석을 비운다. 셋이 다 다르던 자리가 든 문장에는 표시를 남긴다
  */
+// 비어 있는(null) 시각을 앞뒤 단어 사이에 고르게 채운다. 맨 앞은 앞 문장 끝(from)부터, 맨 뒤는 다음 문장 시작(to) 전까지(말 빠르기 0.6초를 넘기지 않게)
+function spread(times, from, to, end, whole) {
+    for (let i = 0; i < times.length; i++) {
+        if (times[i] !== null) continue;
+        let j = i;
+        while (j < times.length && times[j] === null) j++;
+        const n = j - i, b = j < times.length ? times[j] : Math.max(end, to);
+        let a = i ? Math.min(b, j < times.length ? times[i - 1] + 0.3 : Math.max(end, times[i - 1])) : Math.min(from, b);
+        if (i === 0 && !whole(j)) a = Math.max(a, b - n * 0.4); // 뒤 단어와 한 문장이면 그 바로 앞에 붙은 말이다
+        const step = Math.min((b - a) / n, 0.6);
+        for (let q = 0; q < n; q++) times[i + q] = a + step * q;
+        i = j;
+    }
+}
+// 받아쓴 대본은 늘 한 줄에 한 문장이다. 채운 말로 한 줄에 문장이 여럿이 되면 나눈다 — 그 사이에 말할 시간이 있을 때만(겹쳐 말한 것은 그대로)
+function bySentence(raws, times, end) {
+    const fits = (a, b, till) => till - times[a] >= Math.max(0.5, 0.12 * (b - a));
+    const cuts = raws.flatMap((r, i) => (i + 1 < raws.length && SENT_END.test(r) ? [i + 1] : []));
+    const out = [];
+    let a = 0;
+    cuts.forEach((c, n) => {
+        const b = cuts[n + 1] ?? raws.length;
+        if (!fits(a, c, times[c]) || !fits(c, b, b < raws.length ? times[b] : Math.max(end, times[raws.length - 1] + 0.3))) return;
+        out.push([a, c]);
+        a = c;
+    });
+    out.push([a, raws.length]);
+    return out.map(([x, y]) => ({ text: raws.slice(x, y).join(' '), sec: Math.round(times[x] * 100) / 100 }));
+}
 export function applyEdits(live, lines, words, edits, alone = []) {
     const doubt = new Set(alone.map(i => words[Math.min(words.length - 1, Math.max(0, i))]?.line));
     const rows = new Map(); // 문장 번호 → 바꿀 것 [{ a, b, raws, sure }] (문장 안 단어 번호)
@@ -328,9 +357,14 @@ export function applyEdits(live, lines, words, edits, alone = []) {
         const k = next.findIndex(d => d.seconds === src.seconds && d.text === src.text);
         const raws = splitWords(src.text);
         if (k < 0 || raws.length !== count.get(line)) { missed.push(...list); continue; }
+        const head = words.findIndex(w => w.line === line), last = words[head + raws.length - 1];
+        const times = raws.map((_, i) => (i ? words[head + i].s : src.seconds)); // 단어 시작 시각. 새로 넣은 단어는 null → 아래에서 사이를 고르게
         for (const e of list.sort((x, y) => y.a - x.a || y.b - x.b)) {
-            raws.splice(e.a, e.b - e.a, ...dress(e.raws, { before: raws[e.a - 1], old: raws.slice(e.a, e.b), after: raws[e.b] }));
+            const put = dress(e.raws, { before: raws[e.a - 1], old: raws.slice(e.a, e.b), after: raws[e.b] });
+            raws.splice(e.a, e.b - e.a, ...put);
+            times.splice(e.a, e.b - e.a, ...put.map((_, i) => (i < e.b - e.a ? times[e.a + i] : null)));
         }
+        spread(times, head > 0 ? Math.min(words[head - 1].e, words[head - 1].s + 1.5) + 0.1 : 0, words[head + count.get(line)]?.s ?? last.e + 1, last.e, (j) => SENT_END.test(raws[j - 1]));
         if (raws.length && /\p{L}/u.test(raws[0])) raws[0] = raws[0].replace(/\p{L}/u, c => (/^\p{Lu}/u.test(splitWords(src.text)[0]) ? c.toUpperCase() : c));
         const text = raws.join(' ');
         if (text === src.text) continue;
@@ -340,7 +374,12 @@ export function applyEdits(live, lines, words, edits, alone = []) {
         const made = withText(fresh(next[k]), text);
         // 글자가 바뀐 문장은 나중에 붙이는 표시(옛 글자로 찾는다)가 못 찾으므로 여기서 함께 붙인다
         const by = unsure ? ['rescue'] : doubt.has(line) ? ['listen'] : null;
-        next.splice(k, 1, by ? { ...made, suspectMark: { t: text, w: [], by } } : made);
+        const pieces = bySentence(raws, times, last.e);
+        next.splice(k, 1, ...pieces.map(({ text: t, sec }) => {
+            const one = pieces.length === 1 ? made : withText(made, t);
+            const d = Math.abs(sec - src.seconds) < 0.02 ? one : withStart(one, sec);
+            return by ? { ...d, suspectMark: { t, w: [], by } } : d;
+        }));
     }
     return { data: next, changed, missed };
 }
@@ -355,4 +394,28 @@ export function marksLeft(words, { clips, spots, alone }, flags) {
     for (const c of clips) if (c.heard) for (let l = lineAt(c.from - 1); l <= lineAt(c.to); l++) settled.add(l);
     for (const d of spots) if (d.hole) for (let l = lineAt(d.from); l <= lineAt(d.to - 1); l++) blank.add(l);
     return [...new Set([...flags.filter(at => !settled.has(at) && !blank.has(at)), ...alone.map(lineAt)])].sort((a, b) => a - b);
+}
+
+const LEAD_STRETCH_SEC = 3; // 첫 단어가 이보다 길면 시작 시각이 의심스럽다
+/**
+ * 첫 단어가 길게 늘어난 문장의 시작을 바로잡는다. 노래에서 앞 외침 한 마디가 첫 가사에 붙어 문장이 23초 일찍 시작했다.
+ * 늘어난 단어는 제자리에서 시작하고 뒤가 조용한 것일 때도 있어(실측 4곳 중 2곳), 둘째 글의 문장 시작이 '단어가 끝나는 때'와 맞고 지금 시각과는 멀 때만 옮긴다.
+ * words = 첫 글의 단어(patchTalk#wordList), second = 둘째 글 줄
+ */
+export function fixLeads(live, lines, words, second) {
+    let next = live, moved = 0;
+    words.forEach((w, n) => {
+        const follow = words[n + 1];
+        if (w.at !== 0 || w.e - w.s <= LEAD_STRETCH_SEC || follow?.line !== w.line) return;
+        const at = w.e - 0.3, src = lines[w.line];
+        const near = second.some(l => Math.abs(l.seconds - at) <= 1.5 && tokens(l.text).slice(0, 2).some(t => t === tokens(follow.raw)[0]));
+        if (!near || at - src.seconds <= LEAD_STRETCH_SEC || second.some(l => Math.abs(l.seconds - src.seconds) <= 1.5)) return;
+        const k = next.findIndex(d => d.seconds === src.seconds);
+        // 그사이 앞에 말이 더 들어갔거나 사용자가 고쳤으면 그대로 둔다
+        if (k < 0 || next.filter(d => d.seconds === src.seconds).length > 1 || !splitWords(next[k].text).slice(0, 2).includes(follow.raw)) return;
+        if (next === live) next = [...live];
+        next[k] = withStart(next[k], Math.round(at * 100) / 100);
+        moved++;
+    });
+    return { data: next, moved };
 }

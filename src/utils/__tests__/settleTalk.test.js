@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { wordList } from '../patchTalk';
-import { alignSecond, disputes, silences, clipsOf, seat, settleClip, applyEdits, CLIP_MAX_SEC } from '../settleTalk';
+import { alignSecond, disputes, silences, clipsOf, seat, settleClip, applyEdits, fixLeads, CLIP_MAX_SEC } from '../settleTalk';
 
 // 대본(첫 글) 줄 → 단어 목록. 문장마다 4초, 문장은 뜻 없는 낱말로 지었다
 const L = (...texts) => texts.map((text, i) => ({ seconds: i * 4, text, o: text, analysis: '옛 분석', speechEnd: i * 4 + 3 }));
@@ -187,5 +187,55 @@ describe('둘 다 조용한 빈 곳', () => {
         const one = settleClip(words, c, al, { quick: said });
         expect([one.edits, one.open, one.alone]).toEqual([[], 6, [8]]);
         expect(settleClip(words, c, al, { quick: A.join(' ') })).toMatchObject({ edits: [], open: 0, alone: [] });
+    });
+});
+
+describe('늘어난 첫 단어의 시작 시각', () => {
+    // 첫 단어가 6.8초부터 29.9초까지 늘어난 노래 첫 줄
+    const line = { seconds: 6.8, startSeconds: 6.8, s: '00:06.80', timestamp: '00:06.80', text: 'Zok red lamp sits near', o: 'Zok red lamp sits near' };
+    const words = wordList([line], [[[6.8, 29.9], [29.9, 30.2], [30.2, 30.5], [30.5, 30.8], [30.8, 31.1]]], 40);
+    const at = (seconds, text) => [{ seconds, text }];
+    it('둘째 글이 단어 끝에서 시작하면 그때로 옮기고, 시각 칸을 모두 맞춘다', () => {
+        const { data, moved } = fixLeads([line], [line], words, at(30, 'Red lamp sits near.'));
+        expect(moved).toBe(1);
+        expect(data[0]).toMatchObject({ seconds: 29.6, startSeconds: 29.6, text: line.text });
+        expect(data[0].s).toBe(data[0].timestamp);
+        expect(data[0].s).not.toBe(line.s);
+    });
+    it('둘째 글도 처음 시각에 말이 있거나, 끝 시각에 그 문장이 없으면 그대로', () => {
+        for (const second of [[...at(7, 'Zok.'), ...at(30, 'Red lamp sits near.')], at(30, 'Seven plates.'), at(20, 'Red lamp sits near.'), []]) {
+            expect(fixLeads([line], [line], words, second)).toEqual({ data: [line], moved: 0 });
+        }
+    });
+    it('그사이 앞에 말이 더 들어간 문장은 옮기지 않는다', () => {
+        const live = [{ ...line, text: 'Zok blue birds sing above red lamp sits near' }];
+        expect(fixLeads(live, [line], words, at(30, 'Red lamp sits near.')).moved).toBe(0);
+    });
+});
+
+describe('채운 말의 줄 나누기와 시각', () => {
+    const line = (seconds, text) => ({ seconds, startSeconds: seconds, s: 'x', timestamp: 'x', text, o: text });
+    const lines = [line(0, A[0]), line(20, A[1])];
+    const words = wordList(lines, lines.map(l => l.text.split(' ').map((_, i) => [l.seconds + i * 0.3, l.seconds + i * 0.3 + 0.25])), 23);
+    const put = (from, text) => applyEdits(lines, lines, words, [{ from, to: from, raws: text.split(' '), sure: true }]).data;
+    it('빈 곳에 채운 문장은 저마다 제 줄이 되고, 시각이 빈 곳 안에서 차례로 간다', () => {
+        const data = put(8, 'Green birds sing above the tower. Seven lamps fell.');
+        expect(data.map(d => d.text)).toEqual([A[0], 'Green birds sing above the tower.', 'Seven lamps fell.', A[1]]);
+        const t = data.map(d => d.seconds);
+        expect(t[1]).toBeGreaterThan(2.2); expect(t[1]).toBeLessThan(3);
+        expect(t[2]).toBeGreaterThan(t[1] + 2); expect(t[2]).toBeLessThan(20);
+        expect(t[3]).toBe(20);
+        expect(data[1].s).not.toBe('x');
+        expect(data[3]).toMatchObject({ s: 'x', seconds: 20 }); // 원래 문장의 시각은 그대로
+    });
+    it('뒤 문장과 이어지는 말은 그 바로 앞 시각에 붙인다', () => {
+        const [, d] = put(8, 'Maybe tomorrow');
+        expect(d.text).toBe(`Maybe tomorrow ${A[1]}`);
+        expect(d.seconds).toBeCloseTo(19.2, 1);
+    });
+    it('겹쳐 말해 시간이 없는 말은 제 줄을 만들지 않는다', () => {
+        const data = put(4, 'there. Blue blue blue. Green');
+        expect(data.map(d => d.text)).toEqual(['The red lamp sits there. Blue blue blue.', 'Green near my old window.', A[1]]);
+        expect(data[0].seconds).toBe(0);
     });
 });
