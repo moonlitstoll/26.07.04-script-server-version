@@ -182,7 +182,7 @@ export function createScriptStore({
         return { ok: false, reason: isQuotaError(err) ? 'quota' : 'error', message: err?.message || String(err) };
     };
 
-    // 켤 때만 쓰는 쓰기: 정한 뒤로 그 대본이 바뀌었으면(다른 창이 먼저 옮기고 고침) 건드리지 않는다
+    // 켤 때만 쓰는 쓰기: 정한 뒤로 그 대본이 바뀌었으면(다른 창이 먼저 옮기고 고침) 건드리지 않고 false
     const putIfSame = async (rec, was, keepRaw) => {
         // 그대로 복사하는 것은 디스크 확인을 기다리지 않는다 — 옛 칸이 남아 있고, 켤 때마다 다시 견준다
         const tx = db.transaction([STORE, KEPT], 'readwrite', { durability: rec.edited || keepRaw ? 'strict' : 'relaxed' });
@@ -190,11 +190,13 @@ export function createScriptStore({
         done.catch(() => {});
         const store = tx.objectStore(STORE);
         const cur = await reqDone(store.get(rec.key));
-        if ((cur?.rev ?? 0) === (was?.rev ?? 0)) {
+        const same = (cur?.rev ?? 0) === (was?.rev ?? 0);
+        if (same) {
             store.put(rec);
             if (keepRaw) tx.objectStore(KEPT).add({ key: rec.key, raw: keepRaw, at: Date.now() });
         }
         await done;
+        return same;
     };
     const getRec = (key) => reqDone(db.transaction(STORE).objectStore(STORE).get(key));
 
@@ -239,9 +241,9 @@ export function createScriptStore({
         }
         await Promise.all(moving.map(async (m) => {
             try {
-                await putIfSame(m.rec, m.was, m.keepRaw);
+                const wrote = await putIfSame(m.rec, m.was, m.keepRaw);
                 const back = await getRec(m.key);
-                if (back.rev !== m.rec.rev) { // 다른 창이 먼저 옮겼다 → 새 칸 것이 기준
+                if (!wrote) { // 다른 창이 먼저 옮겼다 → 새 칸 것이 기준
                     if (back.del) mem.delete(m.key); else mem.set(m.key, back);
                     return;
                 }
@@ -262,7 +264,7 @@ export function createScriptStore({
     const onOther = async ({ data: key }) => {
         try {
             const rec = await getRec(key);
-            if (!rec || pending.has(key) || rec.rev <= (mem.get(key)?.rev ?? 0)) return;
+            if (!rec || pending.has(key) || rec.rev < (mem.get(key)?.rev ?? 0)) return;
             lastRev = Math.max(lastRev, rec.rev);
             if (rec.del) mem.delete(key); else mem.set(key, { raw: rec.raw, rev: rec.rev, src: rec.src });
             listeners.forEach(fn => fn());

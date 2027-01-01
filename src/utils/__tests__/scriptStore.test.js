@@ -152,15 +152,15 @@ describe('옮기기', () => {
     it('두 창이 함께 켜져도, 한쪽이 먼저 고친 대본을 다른 쪽의 옮기기가 덮지 않는다', async () => {
         box.m.set(K('a'), raw('옛 글', 100));
         const other = await boot();
-        // 이 창은 새 칸이 비어 있을 때 읽었다고 치고, 적기 직전에 다른 창이 고친 것이 들어온다
-        const s = createScriptStore({ idb: () => idb, ls: () => box.ls, channel: () => null });
-        opened.push(s);
-        const d = await openRaw();
+        const d = await openRaw(); // 새 칸이 아직 빈 때로 되돌린다
         await new Promise(res => { const t = d.transaction('scripts', 'readwrite'); t.objectStore('scripts').delete(K('a')); t.oncomplete = res; });
         d.close();
-        const starting = s.init();
-        await other.write(K('a'), raw('다른 창이 고침', 200));
-        await starting;
+        // 이 창이 새 칸을 다 읽고(비어 있음) 옛 칸을 읽는 바로 그때, 다른 창이 고쳐 저장한다
+        let write = null;
+        const ls = new Proxy(box.ls, { get: (t, k) => (k === 'getItem' ? (x) => { if (x === K('a')) write ??= other.write(x, raw('다른 창이 고침', 200)); return t.getItem(x); } : t[k]) });
+        const s = await boot({ ls: () => ls });
+        await write;
+        expect(s.read(K('a'))).toBe(raw('다른 창이 고침', 200));
         const last = await boot();
         expect(last.read(K('a'))).toBe(raw('다른 창이 고침', 200));
     });
@@ -397,6 +397,33 @@ describe('정하는 규칙', () => {
     });
 });
 
+describe('대본 저장 함수(saveCacheEntry)와 이어진 모습', () => {
+    afterEach(() => vi.unstubAllGlobals());
+    it('다 적힌 뒤의 결과를 done으로 알리고, 못 적었으면 done이 실패라고 말한다', async () => {
+        vi.stubGlobal('indexedDB', idb);
+        vi.stubGlobal('localStorage', box.ls);
+        vi.stubGlobal('BroadcastChannel', undefined);
+        vi.resetModules();
+        const { initScriptStore } = await import('../scriptStore');
+        const { saveCacheEntry, parseCacheEntry, readCacheMeta } = await import('../cacheUtils');
+        const { getCacheStatus } = await import('../cacheStatus');
+        const spy = breakPuts(quotaError, (v) => v.key?.includes('full'));
+        await initScriptStore();
+        const file = { name: 'n.mp4', size: 3 }, KEY = 'gemini_analysis_n.mp4_3';
+        const res = saveCacheEntry(file, [{ text: 'a', isAnalyzed: true }, { text: 'b' }], 'analyzing', { incomplete: { at: 9 } });
+        expect(parseCacheEntry(KEY).rawData).toHaveLength(2); // 적히기 전에도 바로 읽힌다
+        expect(getCacheStatus(KEY).progressText).toBe('1/2 문장');
+        expect(await res.done).toEqual({ ok: true });
+        expect(box.m.has(KEY)).toBe(false);
+        await saveCacheEntry(file, [{ text: 'a', isAnalyzed: true }], 'completed').done;
+        expect(getCacheStatus(KEY).statusText).toBe('완료'); // 세어 둔 배지가 옛 값으로 남지 않는다
+        expect(readCacheMeta(KEY).incomplete).toEqual({ at: 9 });
+        box.setLimit(0);
+        expect(await saveCacheEntry({ name: 'full.mp4', size: 1 }, [{ text: 'a' }], 'extracted').done).toMatchObject({ ok: false, reason: 'quota' });
+        spy.mockRestore();
+    });
+});
+
 describe('배선 (소스 단정)', () => {
     const files = readdirSync('src', { recursive: true }).map(f => f.replace(/\\/g, '/'))
         .filter(f => /\.(js|jsx)$/.test(f) && !f.includes('__tests__') && !f.endsWith('utils/scriptStore.js'));
@@ -406,6 +433,11 @@ describe('배선 (소스 단정)', () => {
             const src = readFileSync(`src/${f}`, 'utf8');
             expect(src, f).not.toMatch(/Object\.keys\(localStorage\)|localStorage\.\w+\([^;\n]*(gemini_analysis|CACHE_PREFIX|SCRIPT_PREFIX|cacheKey|localKey)/);
         }
+    });
+    it('저장 실패는 다 적힌 결과(done)를 보고 알리고, 감지 완료 안내도 그 뒤에 한다', () => {
+        const hook = readFileSync('src/hooks/useMediaAnalysis.js', 'utf8');
+        expect(hook).toMatch(/res\.done\.then\(r => \{ if \(!r\.superseded\) settleSave\(key, r, stashNow\); \}\)/);
+        expect(hook).toMatch(/if \(saved\?\.done\) saved = await saved\.done;/);
     });
     it('화면은 대본을 다 올린 뒤에 그리고, 새로고침은 적히는 중인 대본을 기다린다', () => {
         expect(readFileSync('src/main.jsx', 'utf8')).toMatch(/initScriptStore\(\)\.finally\(\(\) => \{\s*createRoot/);
