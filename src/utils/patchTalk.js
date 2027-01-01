@@ -4,7 +4,7 @@
 //   앞뒤가 지금 대본과 맞물리는 자리만 본다 — 맨 앞·맨 끝의 덩이는 둘째가 지어낸 말과 가를 수 없다(조용한 산책 영상의 첫머리 안내 말).
 //   길게 늘어난 단어로도 찾아 봤지만 136곳에서 채울 말이 0곳이라 버렸다.
 //   두 모델이 함께 놓친 말은 대본이 8~60초 빈 곳에서 찾는다(quietPlaces). 말하는 영상 12편에는 그런 곳이 거의 없고, 옛 영화에는 96곳 있었는데
-//   그중 자막에 말이 있는 18곳을 다시 들으니 Transcribe 1이 15곳에서 말을 적었고 8곳은 두 모델이 같았다. 말 없는 38곳에서는 각각 6곳·1곳뿐.
+//   그중 자막에 말이 있는 18곳을 다시 들으니 Transcribe 1이 14곳에서 새 말을 적었고 9곳은 두 모델이 같았다. 말 없는 24곳에서는 각각 1곳·0곳.
 // 채우기: 그 자리만 앞뒤를 붙여 다시 듣고, **서로 다른 모델 둘이 같은 말이라고 할 때만** 넣는다. 있던 단어는 지우거나 바꾸지 않는다.
 // 못 채웠으면 '이 근처에 빠진 말이 있을 수 있어요'로 남긴다.
 // 기준 근거는 docs/작업기록.md 「통째로 빠지는 말 줄이기」.
@@ -100,16 +100,23 @@ export function quietPlaces(words) {
     });
 }
 
-// 빈 곳에서 들린 말. 둘레에 말이 적어 앞뒤가 안 맞물릴 수 있으니, 시각이 있는 글은 시각으로, 없는 글은 둘레의 말만 빼고 본다
+// 빈 곳에서 들린 말 = 둘레의 대본에 없는 말덩이. 둘레에 말이 적거나 같은 말이 되풀이되면 글로는 자리를 알 수 없어,
+// 단어 시각이 있는 글은 그 시각이 빈 곳 안인 단어만 본다. 시각이 없는 글은 모두 돌려주고, 시각이 있는 글과 같은지로 거른다(settlePlace)
 function quietExtras(words, place, heard, pad) {
     const tok = pickTok([words.map(w => w.raw).join(' ')]);
-    const A = [...words.keys()].filter(i => words[i].e > place.start - pad - 1 && words[i].s < place.end + pad + 1).flatMap(i => tok(words[i].raw).map(w => ({ w: canon(w), i })));
-    const B = heard.flatMap((h, i) => tok(h.raw).map(w => ({ w: canon(w), i })));
-    const blocks = matchingBlocks(A.map(a => a.w), B.map(b => b.w)).filter(([i, j, k]) => k > 1 || (k === 1 && (i === 0 || j === 0 || i === A.length - 1 || j === B.length - 1)));
-    const before = blocks.filter(([i]) => A[i].i <= place.at).pop(), after = blocks.find(([i]) => A[i].i > place.at);
-    const mine = B.slice(before ? before[1] + before[2] : 0, after ? after[1] : B.length)
-        .filter(b => heard[b.i].s === undefined || !heard.timed || (heard[b.i].s > place.start - 0.3 && heard[b.i].s < place.end - 0.1));
-    return mine.length >= PATCH_MIN_WORDS ? [{ at: place.at, lost: 0, words: mine.map(b => ({ w: b.w, raw: heard[b.i].raw, s: heard[b.i].s, i: b.i })) }] : [];
+    const A = [...words.keys()].filter(i => words[i].e > place.start - pad - 1 && words[i].s < place.end + pad + 1).flatMap(i => tok(words[i].raw).map(canon));
+    const B = heard.flatMap((h, i) => tok(h.raw).map(w => ({ w: canon(w), raw: h.raw, s: h.s, i })));
+    const had = new Set();
+    for (const [i, j, k] of matchingBlocks(A, B.map(b => b.w))) {
+        if (k === 1 && i > 0 && j > 0 && i < A.length - 1 && j < B.length - 1) continue; // 우연히 맞은 낱말
+        for (let n = j; n < j + k; n++) had.add(n);
+    }
+    const runs = [[]];
+    B.forEach((b, n) => {
+        const mine = !had.has(n) && (!heard.timed || (b.s > place.start - 0.3 && b.s < place.end - 0.1));
+        if (mine) runs.at(-1).push(b); else if (runs.at(-1).length) runs.push([]);
+    });
+    return runs.filter(r => r.length >= PATCH_MIN_WORDS).map(r => ({ at: place.at, lost: 0, words: r }));
 }
 
 /**
@@ -156,7 +163,7 @@ export function agreedRun(x, y) {
 
 /**
  * 한 자리의 결론. listens = [{ model, extras, fresh }] — 앞쪽일수록 글자·시각을 더 믿는다. fresh = 그 자리만 다시 들은 글(긴 둘째 글은 아님).
- * 빈 곳(place.quiet)에서는 둘째 모델이 지어내기도 해서(말 없는 38곳 중 13곳) Transcribe 1이 적은 말만 남은 말로 친다.
+ * 빈 곳(place.quiet)에서는 둘째 모델이 지어내기도 해서(말 없는 24곳 중 4곳) Transcribe 1이 적은 말만 남은 말로 친다.
  * @returns {{ fill: {at, words, s}|null, left: boolean }} left = 넣고도(또는 못 넣고) 더 들린 말이 남았다
  */
 export function settlePlace(listens, place = {}) {

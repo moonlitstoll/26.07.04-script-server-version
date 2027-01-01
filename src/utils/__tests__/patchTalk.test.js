@@ -95,6 +95,12 @@ describe('두 모델이 함께 놓친 말 — 대본이 잠깐 빈 곳', () => {
         expect(extrasIn(words, q, heard('zụru jix gerẩz wotỳ Bặq rũn tởv sẳm. Qaw wẵrub dộj'))[0].words.map(w => w.raw)).toEqual(['Bặq', 'rũn', 'tởv', 'sẳm.']);
         expect(extrasIn(words, q, timed('Kẻo mừng nụv hẹz', 30.5))).toEqual([]); // 빈 곳 밖의 말을 다르게 들은 것
     });
+    it('빈 곳 앞뒤에 같은 말이 되풀이돼도 시각으로 자리를 안다', () => {
+        const rep = [L(0, 'Âd zụru jix Kẻo mừng.'), L(20, 'Kẻo mừng dộj pốjy.')];
+        const ws = wordList(rep, [span(0, 5), span(20, 4)]), [g] = quietPlaces(ws);
+        const t = Object.assign([...timed('Âd zụru jix Bặq rũn tởv sẳm.', 0).map((h, i) => (i < 3 ? h : { ...h, s: 9 + i })), ...heard('Kẻo mừng dộj pốjy.', 20)], { timed: true });
+        expect(extrasIn(ws, g, t)[0].words.map(w => w.raw)).toEqual(['Bặq', 'rũn', 'tởv', 'sẳm.']);
+    });
     it('둘이 같으면 새 문장으로 넣고, Transcribe 1만 들었으면 알리고, 둘째 모델만 적었으면 넘긴다', () => {
         const a = extrasIn(words, q, timed('Bặq rũn tởv sẳm.', 15)), b = extrasIn(words, q, heard('Bặq rũn tởv sẳm.'));
         const r = settlePlace([lis('words', a), lis('text', b)], q);
