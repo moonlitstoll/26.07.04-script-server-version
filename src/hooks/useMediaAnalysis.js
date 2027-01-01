@@ -838,7 +838,7 @@ export const useMediaAnalysis = ({
             const r = await settleDisputes(fileForAnalysis, apiKey, { words, second: heard, holes, totalDuration: duration, signal, audio });
             const live = nowLines();
             if (signal.aborted || !live) return { ...r, changed: 0 };
-            const { data, changed } = applyEdits(live, lines, words, r.edits);
+            const { data, changed } = applyEdits(live, lines, words, r.edits, r.alone);
             console.log(`[딱지] 갈린 토막 ${r.clips.length}곳 중 ${r.heard}곳 듣고(더 물은 곳 ${r.asked}) ${changed}문장 고침`);
             if (changed) landLines(data, gapNotesNow(idNow(), sourceFile));
             return { ...r, changed };

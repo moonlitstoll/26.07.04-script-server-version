@@ -95,7 +95,15 @@ describe('값싼 모델이 먼저 듣고, 편이 안 모이면 더 잘 듣는 �
     it('둘째만 들은 말이 두 낱말 넘으면, 대본과 값싼 모델이 함께 안 적었어도 더 묻는다', () => {
         const r = run(A, ['The red lamp sits near by the door my old window.', A[1]], { quick: A[0] });
         expect(r.open).toBe(1);
-        expect(r.data).toEqual(r.lines);
+        expect(r.data.map(d => d.text)).toEqual(A);
+        expect(r.alone.map(i => r.words[i].line)).toEqual([0]); // 못 물었으면 표시로 남긴다
+        expect(run(A, ['The red lamp sits near by the door my old window.', A[1]], { quick: A[0], best: A[0] }).alone).toEqual([]);
+    });
+    it('글자가 바뀐 문장에도 한 모델만 말한 낱말의 표시가 남는다', () => {
+        const words = wordList([{ seconds: 0, text: A[0] }], null, 9), lines = [{ seconds: 0, text: A[0] }];
+        const edits = [{ from: 2, to: 3, raws: ['lamb'], sure: true }];
+        expect(applyEdits(lines, lines, words, edits, [5]).data[0].suspectMark).toMatchObject({ by: ['listen'], t: A[0].replace('lamp', 'lamb') });
+        expect(applyEdits(lines, lines, words, edits, []).data[0].suspectMark).toBeUndefined();
     });
     it('대본의 말을 둘 넘게 지우기 전에도 더 묻는다', () => {
         const r = run(['The red lamp sits near by the door my old window.', A[1]], A, { quick: A[0] });

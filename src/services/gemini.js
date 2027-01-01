@@ -1367,20 +1367,20 @@ const CLIPS_PER_ASK = 8; // 8토막씩 묶어도 4편에서 점수가 한 토막
  * holes = 둘째가 못 들은 자리 [{start,end}] — 견줄 글이 없으니 묻지 않는다
  * @returns {Promise<{ edits: Array, clips: Array, alone: number[], heard: number, asked: number }>} edits는 utils/settleTalk#applyEdits로 넣는다. clips[].heard = 들은 토막
  */
-export async function settleDisputes(file, apiKey, { words, second, holes = [], only = null, totalDuration = 0, signal = null, audio = shareAudio(file), bestSec = totalDuration * BEST_SHARE }) {
+export async function settleDisputes(file, apiKey, { words, second, holes = [], only = null, totalDuration = 0, signal = null, audio = shareAudio(file), bestSec = totalDuration * BEST_SHARE, bundle = CLIPS_PER_ASK }) {
     const aligned = alignSecond(words, second);
     const spots = disputes(words, aligned);
     const clips = clipsOf(words, spots).filter(c => !holes.some(h => c.start > h.start - 5 && c.start < h.end) && (!only || only(c)));
     const opts = { totalDuration, signal, audio };
     const quick = await hearClips(file, apiKey, clips, { ...opts, modelId: QUICK_MODEL });
     const first = clips.map((c, i) => (quick[i] ? settleClip(words, c, aligned, { quick: quick[i] }) : null));
-    // 비싼 모델에게 들려줄 길이에는 한도가 있다: 못 정한 낱말이 많은 토막부터
+    // 비싼 모델에게 들려줄 길이에는 한도가 있다: 길이에 견줘 못 정한 낱말이 많은 토막부터(같은 돈으로 더 많이 가린다)
     const len = (i) => clips[i].end - clips[i].start + 2 * CLIP_PAD_SEC;
     const open = (i) => (first[i] ? first[i].open : clips[i].size);
     let room = Math.max(CLIP_MAX_SEC + 2 * CLIP_PAD_SEC, bestSec);
-    const ask = clips.map((c, i) => i).filter(i => open(i) > 0).sort((a, b) => open(b) - open(a) || a - b)
+    const ask = clips.map((c, i) => i).filter(i => open(i) > 0).sort((a, b) => open(b) / len(b) - open(a) / len(a) || a - b)
         .filter(i => { if (len(i) > room) return false; room -= len(i); return true; }).sort((a, b) => a - b);
-    const best = await hearClips(file, apiKey, ask.map(i => clips[i]), { ...opts, bundle: CLIPS_PER_ASK });
+    const best = await hearClips(file, apiKey, ask.map(i => clips[i]), { ...opts, bundle });
     const done = clips.map((c, i) => {
         const b = ask.includes(i) ? best[ask.indexOf(i)] : null;
         return b ? settleClip(words, c, aligned, { quick: quick[i], best: b }) : first[i];

@@ -139,6 +139,8 @@ const SILENCE = 0.5;
  */
 export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, blocks }, heard) {
     const out = { edits: [], open: 0, alone: [] };
+    // 못 정한 낱말: 비싼 모델에게 물을 까닭이고, 못 물었으면 표시할 까닭이다
+    const unsure = (i) => { out.open++; if (!heard?.best) out.alone.push(i); };
     const inClip = (i) => i >= clip.from - 1 && i <= clip.to;
     const lo = Math.max(0, clip.from - WINDOW_WORDS), hi = Math.min(words.length, clip.to + WINDOW_WORDS);
     const t0 = all.findIndex(x => x.i >= lo), t1 = all.findLastIndex(x => x.i < hi) + 1;
@@ -185,7 +187,7 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
         if (some.length) {
             const score = count('', before), sum = some.reduce((n, x) => n + VOTE[x.v.id], 0);
             // 안 적은 것끼리 같은 것은 증거가 약하다(잡음 속 말은 여럿이 함께 놓친다) — 누가 두 낱말 넘게 들었으면 물어본다
-            if (inClip(word) && ([...score.values()].every(c => c.who < 2) || (some.length < 2 && some[0].nums.length >= 2))) out.open++;
+            if (inClip(word) && ([...score.values()].every(c => c.who < 2) || (some.length < 2 && some[0].nums.length >= 2))) unsure(word);
             if (sum > score.get('').n) cell.gap = closest(some.map(x => ({ ...x, n: VOTE[x.v.id] })));
         }
         const says = voters.filter(v => v.at[a] !== undefined && v.at[b - 1] !== undefined).map(v => {
@@ -194,9 +196,9 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
             return say(v, nums);
         });
         const score = count(mine, says), [text, won] = top(score);
-        if (inClip(word) && says.length && [...score.values()].every(c => c.who < 2)) out.open++;
+        if (inClip(word) && says.length && [...score.values()].every(c => c.who < 2)) unsure(word);
         alike = says.length >= 2 && says.every(x => !x.text) ? alike + 1 : 0;
-        if (inClip(word) && alike === 2) out.open++; // 대본에만 있는 말이 둘 이어지면 지울지 묻는다
+        if (inClip(word) && alike === 2) unsure(word); // 대본에만 있는 말이 둘 이어지면 지울지 묻는다
         if (text !== mine) cell.own = won.by || say(voters[0], []);
         cell.pin = text === mine && (won.who >= 2 || !says.length);
         cells.push(cell);
@@ -237,6 +239,7 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
         }
         n = m + 1; // 못 앞 사이 칸은 이 덩이가 이미 다뤘다
     }
+    out.alone = [...new Set(out.alone)].sort((x, y) => x - y);
     out.edits = out.edits.filter(e => e.raws.join(' ') !== words.slice(e.from, e.to).map(w => w.raw).join(' '));
     return out;
 }
@@ -277,7 +280,8 @@ function dress(raws, { before, old, after }) {
  * 여러 문장에 걸친 자리는 지운 단어가 있던 문장마다 단어 수대로 나눠 넣는다. 말이 다 없어진 문장은 지운다.
  * @returns {{ data, changed: number, missed: edits }} data의 바뀐 문장은 분석을 비운다. 셋이 다 다르던 자리가 든 문장에는 표시를 남긴다
  */
-export function applyEdits(live, lines, words, edits) {
+export function applyEdits(live, lines, words, edits, alone = []) {
+    const doubt = new Set(alone.map(i => words[Math.min(words.length - 1, Math.max(0, i))]?.line));
     const rows = new Map(); // 문장 번호 → 바꿀 것 [{ a, b, raws, sure }] (문장 안 단어 번호)
     const put = (line, e) => rows.set(line, [...(rows.get(line) || []), e]);
     const count = new Map();
@@ -321,7 +325,9 @@ export function applyEdits(live, lines, words, edits) {
         if (!/[\p{L}\p{N}]/u.test(text)) { next.splice(k, 1); continue; }
         const unsure = list.some(e => !e.sure);
         const made = withText(fresh(next[k]), text);
-        next.splice(k, 1, unsure ? { ...made, suspectMark: { t: text, w: [], by: ['rescue'] } } : made);
+        // 글자가 바뀐 문장은 나중에 붙이는 표시(옛 글자로 찾는다)가 못 찾으므로 여기서 함께 붙인다
+        const by = unsure ? ['rescue'] : doubt.has(line) ? ['listen'] : null;
+        next.splice(k, 1, by ? { ...made, suspectMark: { t: text, w: [], by } } : made);
     }
     return { data: next, changed, missed };
 }
