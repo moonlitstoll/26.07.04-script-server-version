@@ -6,8 +6,8 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { wordDiff, sameWords, choiceItems, pickedBlocks } from '../retranscribeChoice';
-import { RetranscribeChoiceDialog } from '../../components/SentenceEditDialogs';
+import { wordDiff, sameWords, choiceItems, pickedBlocks, gapChoice } from '../retranscribeChoice';
+import { RetranscribeChoiceDialog, GapChoiceDialog } from '../../components/SentenceEditDialogs';
 
 const marked = (ws) => ws.filter(w => w.diff).map(w => w.text);
 const line = (seconds, text, extra = {}) => ({ seconds, endSeconds: seconds + 2, text, ...extra });
@@ -90,5 +90,49 @@ describe('배선 (소스 단정 — 훅·App은 브라우저 의존)', () => {
         expect(body).toMatch(/const keepAll = \(\) => finish\(\{\}\);/);
         expect(body).toMatch(/onClose=\{keepAll\}/);
         expect(body).toMatch(/items\.map\(it => \[it\.block, 'old'\]\)/);
+    });
+});
+
+// 노란 줄 [복구]의 견줄 구간(2027-01-01). 훅까지 이은 시험은 services/__tests__/gapRestore.test.jsx. 낱말은 지어낸 것이다
+describe('gapChoice — 노란 줄 구간의 지금 대본 ↔ 다시 들은 글', () => {
+    const L = (seconds, text, translation = '') => ({ seconds, text, translation });
+    const data = [L(10, 'Zoka mivu talen ropi.', '가'), L(20, 'Hanu keto.', '나'), L(26, 'Gabu nolde tirsa.', '다'), L(30, 'Pari luno bexa wopel.', '라')];
+    const note = { start: 20.4, end: 28 };
+    const show = (c) => c && { old: c.old.map(l => l.text), fresh: c.fresh.map(l => [l.seconds, l.text]) };
+    it('표시 시작 0.5초 앞부터 끝까지에서 시작한 문장만 견준다', () => {
+        const c = gapChoice(data, [L(10, 'Zoka sibu.'), L(20, 'Hanu keto, sibu rolan.'), L(26.1, 'Gabu nolde tirsa.'), L(30, 'Pari feku.')], note);
+        expect(show(c)).toEqual({ old: ['Hanu keto.', 'Gabu nolde tirsa.'], fresh: [[20, 'Hanu keto, sibu rolan.'], [26.1, 'Gabu nolde tirsa.']] });
+        expect(c.oldLines.map(l => l.sub)).toEqual(['나', '다']);
+        expect(marked(c.newLines[0].words)).toEqual(['sibu', 'rolan.']);
+        expect(marked(c.newLines[1].words)).toEqual([]);
+    });
+    it('새로 나온 말이 없으면 null: 같은 글, 말이 줄기만 한 글, 구간 밖만 다른 글', () => {
+        expect(gapChoice(data, [L(20, 'hanu keto'), L(26, 'Gabu nolde tirsa!')], note)).toBeNull();
+        expect(gapChoice(data, [L(26, 'Gabu nolde —')], note)).toBeNull();
+        expect(gapChoice(data, [L(12, 'Sibu rolan.'), L(20, 'Hanu keto.'), L(26, 'Gabu nolde tirsa.'), L(29, 'Feku mida.')], note)).toBeNull();
+        expect(gapChoice(data, [], note)).toBeNull();
+    });
+    it('시각만 밀려 들어온 이웃 문장은 뺀다(두 번 적히지 않게). 같은 말을 정말 또 한 것은 둔다', () => {
+        const late = [L(9, 'x'), L(19, 'Nolde wemik dosa velim.'), ...data.slice(1).map(d => ({ ...d, seconds: d.seconds + 1.5 }))];
+        const c = gapChoice(late, [L(20.2, 'Dosa velim.'), L(21.5, 'Hanu keto sibu.'), L(27.4, 'Gabu nolde tirsa.'), L(27.9, 'Pari luno.')], { start: 20.4, end: 28.4 });
+        expect(c.old.map(l => l.text)).toEqual(['Hanu keto.', 'Gabu nolde tirsa.']);
+        expect(c.fresh.map(l => l.text)).toEqual(['Hanu keto sibu.', 'Gabu nolde tirsa.', 'Pari luno.']); // 다음 문장(31.5초)보다 한참 앞 = 또 한 말
+        expect(gapChoice(data, [L(20, 'Hanu keto.'), L(23, 'Zoka mivu talen.'), L(26, 'Gabu nolde tirsa.')], note).fresh).toHaveLength(3);
+        expect(gapChoice(data, [L(20, 'Hanu keto sibu.'), L(26, 'Gabu nolde tirsa.'), L(27.9, 'Gabu nolde.')], note).fresh).toHaveLength(3);
+        expect(show(gapChoice([...data.slice(0, 3), L(28.6, 'Pari luno bexa.')], [L(20, 'Hanu keto sibu.'), L(26, 'Gabu nolde tirsa.'), L(27.8, 'Pari luno bexa.')], note)).fresh).toHaveLength(2);
+    });
+    it('구간 끝 문장이 살짝 밖에 찍혔으면 데려와 사라지지 않게 한다', () => {
+        const c = gapChoice(data, [L(19.6, 'Hanu keto.'), L(23, 'Sibu rolan feku.'), L(28.3, 'Gabu nolde tirsa.')], { start: 20.4, end: 28 });
+        expect(show(c).fresh).toEqual([[20, 'Hanu keto.'], [23, 'Sibu rolan feku.']]); // 26초 문장은 2초 넘게 밀려 다른 말로 본다
+        const d = gapChoice(data, [L(19.6, 'Hanu keto.'), L(23, 'Sibu rolan feku.'), L(27, 'Gabu nolde tirsa.')], { start: 20.4, end: 26.5 });
+        expect(show(d).fresh).toEqual([[20, 'Hanu keto.'], [23, 'Sibu rolan feku.'], [26, 'Gabu nolde tirsa.']]);
+        expect(d.fresh[0].timestamp).toBe('00:20.00');
+    });
+    it('창: 지금 대본이 위, 다시 들은 글이 아래, 단추 둘과 소리 듣기', () => {
+        const c = gapChoice(data, [L(20, 'Hanu keto sibu.'), L(26, 'Gabu nolde tirsa.')], note);
+        const html = renderToStaticMarkup(createElement(GapChoiceDialog, { ...c, preview: { available: true, playing: null }, sound: { name: 1, start: 18, end: 30 }, onDone: () => {} }));
+        for (const t of ['어느 글로 할까요?', '노란 글자가 서로 다른 곳이에요', '소리 듣기', '그대로 두기', '다시 들은 글로<br/>바꾸기', '번역은 이 글로 바꾸면 새로 만들어요']) expect(html).toContain(t);
+        expect(html.indexOf('지금 대본')).toBeLessThan(html.indexOf('다시 들은 글'));
+        expect([...html.matchAll(/<mark[^>]*>([^<]+)</g)].map(m => m[1])).toEqual(['sibu.']);
     });
 });

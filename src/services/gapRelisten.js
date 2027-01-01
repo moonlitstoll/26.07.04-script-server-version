@@ -18,7 +18,7 @@ import { isLeakedFrom } from '../utils/sentenceEdit';
 import { sentenceSim, trimBoundaryOverlap } from '../utils/textOverlap';
 import { shiftedLines } from '../utils/shiftedText';
 import { tokens } from '../utils/transcriptDiff';
-import { PATCH_PAD_SEC, PATCH_WIDE_SEC } from '../utils/patchTalk';
+import { PATCH_WIDE_SEC } from '../utils/patchTalk';
 
 // ── 바꿀 수 있는 기준은 여기 두 줄뿐 ──
 export const GAP_MIN_SEC = 60;      // 이보다 길게 글이 비면 다시 듣는다
@@ -174,11 +174,8 @@ export function gapCost(n) {
 }
 /** 줄을 눌러 소리를 들을 때 앞뒤로 더 들려 주는 길이(초) */
 export const GAP_HEAR_PAD_SEC = 2;
-/** [복구] 단추에 보일 어림값(앞뒤 여유를 붙여 세 번 들을 때. 실측 2027-01-01: Transcribe 1 1초 0.1원, 3.1 Flash Lite 1초 0.042원) */
-export const restoreCost = (n) => {
-    const sec = n.end - n.start;
-    return Math.ceil((sec + PATCH_WIDE_SEC * 2) * 0.1 + (sec + PATCH_PAD_SEC * 2) * (0.1 + 0.042));
-};
+/** [복구] 단추에 보일 어림값(앞뒤 여유를 붙여 한 번 듣는 값. 실측 2027-01-01: Transcribe 1 1초 0.1원) */
+export const restoreCost = (n) => Math.ceil((n.end - n.start + PATCH_WIDE_SEC * 2) * 0.1);
 /** 한 자리를 더 들은 뒤의 표시: 그 자리의 옛 표시를 빼고, 아직 남은 것(results)만 넣는다 */
 export const replaceNote = (notes, note, results) => [
     ...(notes || []).filter(n => !(n.start === note.start && n.end === note.end)),

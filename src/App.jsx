@@ -78,7 +78,7 @@ import NoActiveFile from './components/NoActiveFile';
 import ShortcutsHelp from './components/ShortcutsHelp';
 import TrashModal from './components/TrashModal';
 import { LoopPopover, DrillPopover } from './components/ToolbarPopovers';
-import { RetranscribeDialog, SplitDialog, SpeechEndDialog, RetranscribeChoiceDialog } from './components/SentenceEditDialogs';
+import { RetranscribeDialog, SplitDialog, SpeechEndDialog, RetranscribeChoiceDialog, GapChoiceDialog } from './components/SentenceEditDialogs';
 import { getPassphrase, setPassphrase as persistPassphrase, CLOUD_ENABLED } from './services/cloudSync';
 import { getLastPos, setLastPos, getLastLine, setLastLine } from './utils/viewPosition';
 import { readRecent } from './utils/recentOpen';
@@ -582,6 +582,15 @@ const App = () => {
   // 문장 다시 전사 뒤 '어느 글로 할까요?' 창(2026-12-13). 훅이 고른 결과를 기다린다 — 닫으면 전부 지금 글.
   const [retxChoice, setRetxChoice] = useState(null); // { fileId, items, resolve }
   const chooseRetranscribe = useCallback((payload) => new Promise(resolve => setRetxChoice({ ...payload, resolve })), []);
+  // 노란 줄 [복구]로 다시 들은 글을 보고 고르는 창(2027-01-01). 그 대본을 보고 있을 때만 띄운다 — 다른 대본 위에 뜨면 엉뚱한 글을 고르게 된다
+  const [gapPick, setGapPick] = useState(null); // { fileId, note, oldLines, newLines, resolve }
+  const chooseGap = useCallback((payload) => (activeFileRef.current?.id === payload.fileId
+    ? new Promise(resolve => setGapPick({ ...payload, resolve })) : Promise.resolve('away')), []);
+  useEffect(() => {
+    if (!gapPick || gapPick.fileId === activeFileId) return;
+    gapPick.resolve(null); // 창이 떠 있는데 대본이 바뀌었다(잠금화면 다음 곡 등) = 고르지 않고 닫기
+    setGapPick(null);
+  }, [gapPick, activeFileId]);
   const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, dismissGapNote, listenGap, gapBusy, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, resumeRelisten, stage1RunningId, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
     setFiles, setActiveFileId, setIsSwitchingFile, resetPlayerState,
     refreshCacheKeys: () => refreshCacheKeysRef.current && refreshCacheKeysRef.current(),
@@ -589,6 +598,7 @@ const App = () => {
     showToast,
     onTrashChange: () => setTrashNonce(n => n + 1),
     onRevealSentence: (fileId, idx, item) => revealSentenceRef.current && revealSentenceRef.current(fileId, idx, item),
+    chooseGap,
     chooseRetranscribe,
   });
 
@@ -792,9 +802,11 @@ const App = () => {
   const gapPreview = usePreviewPlayer(mediaUrl, { onStart: pauseMainPlayer, rate: playbackRate });
   const stopGapPreview = gapPreview.stop;
   useEffect(() => { stopGapPreview(); }, [isPlaying, activeFileId, stopGapPreview]); // 본 영상을 틀거나 다른 대본으로 가면 멈춘다
+  const gapSound = (n) => ({ start: n.start - GAP_HEAR_PAD_SEC, end: n.end + GAP_HEAR_PAD_SEC, name: n.start });
   const playGap = (n) => {
     if (!gapPreview.available) { showToast({ message: '소리를 읽을 수 없어요. 하단 "연결하기"로 원본 파일을 연결해 주세요.', type: 'error' }); return; }
-    gapPreview.play(n.start - GAP_HEAR_PAD_SEC, n.end + GAP_HEAR_PAD_SEC, n.start);
+    const s = gapSound(n);
+    gapPreview.play(s.start, s.end, s.name);
   };
   const gapNoteLine = (n) => (
     <GapNote key={n.start} note={n} busy={gapBusy.has(`${activeFileId}|${n.start}`)} playing={gapPreview.playing === n.start} onPlay={() => playGap(n)}
@@ -1780,6 +1792,15 @@ const App = () => {
           playbackRate={playbackRate}
           onPausePlayer={pauseMainPlayer}
           onDone={(picks) => { retxChoice.resolve(picks); setRetxChoice(null); }}
+        />
+      )}
+      {gapPick && activeFile?.id === gapPick.fileId && (
+        <GapChoiceDialog
+          oldLines={gapPick.oldLines}
+          newLines={gapPick.newLines}
+          preview={gapPreview}
+          sound={gapSound(gapPick.note)}
+          onDone={(pick) => { gapPick.resolve(pick); setGapPick(null); }}
         />
       )}
       {editDialog?.kind === 'split' && activeFile?.id === editDialog.fileId && activeFile.data[editDialog.idx] && (

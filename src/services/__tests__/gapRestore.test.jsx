@@ -1,5 +1,5 @@
-// '이 근처에 빠진 말이 있을 수 있어요' 줄: 누르면 소리만, [복구]를 눌러야 다시 듣는다(2027-01-01 사용자 결정).
-// 실제 훅과 실제 listenPlaces를 돌린다. 구글(fetch)과 React만 가짜다. 낱말은 모두 지어낸 것이다.
+// '이 근처에 빠진 말이 있을 수 있어요' 줄: 누르면 소리만, [복구]를 눌러야 다시 듣고, 사용자가 고르기 전에는 대본을 바꾸지 않는다(2027-01-01 사용자 결정).
+// 실제 훅과 실제 듣기 함수를 돌린다. 구글(fetch)과 React만 가짜다. 낱말은 모두 지어낸 것이다.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Buffer } from 'node:buffer';
@@ -30,6 +30,7 @@ vi.mock('../cloudSync', () => ({ uploadMedia: async () => null, saveMeta: async 
 const { useMediaAnalysis } = await import('../../hooks/useMediaAnalysis');
 const { sanitizeData } = await import('../../utils/mediaUtils');
 const { readCacheMeta, parseCacheEntry, saveCacheEntry } = await import('../../utils/cacheUtils');
+const { getTrash } = await import('../../utils/trashUtils');
 const { default: GapNote } = await import('../../components/GapNote');
 const { gapNotesByIndex, restoreCost } = await import('../gapRelisten');
 
@@ -41,153 +42,225 @@ const MAYBE = { start: 95.2, end: 104.4, why: 'maybe', had: 0 };
 const OTHER = { start: 200, end: 203, why: 'maybe', had: 0 };
 const KEY = 'gemini_analysis_v.mp4_4';
 
-let sent, answer, toasts, app, hook, gate;
-const reply = (said, from, asWords) => {
-    const inside = said.filter(l => l.seconds >= from && l.seconds < from + 40);
-    if (!asWords) {
-        const text = inside.map(l => `[00:${(l.seconds - from).toFixed(2).padStart(5, '0')}] || ${l.text}\n`).join('');
-        return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }], role: 'model' }, finishReason: 'STOP', index: 0 }] })}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
-    }
-    const words = inside.flatMap(l => l.text.split(' ').map((word, i) => ({ word, startOffset: `${(l.seconds - from + i * 0.4).toFixed(3)}s`, endOffset: `${(l.seconds - from + i * 0.4 + 0.3).toFixed(3)}s` })));
-    return Response.json({ candidates: [{ content: { parts: [{ text: 'x', audioTranscription: { text: 'x', words } }] }, finishReason: 'STOP' }] });
-};
+let sent, asked, answer, toasts, app, hook, gate, pick, shownChoices;
+const words = (said, from) => said.filter(l => l.seconds >= from && l.seconds < from + 40)
+    .flatMap(l => l.text.split(' ').map((word, i) => ({ word, startOffset: `${(l.seconds - from + i * 0.4).toFixed(3)}s`, endOffset: `${(l.seconds - from + i * 0.4 + 0.3).toFixed(3)}s` })));
+const reply = (said, from, finishReason = 'STOP') => Response.json({ candidates: [{ content: { parts: [{ text: 'x', audioTranscription: { text: 'x', words: words(said, from) } }] }, finishReason }] });
 const BAD = () => new Response('{"error":{"message":"no"}}', { status: 400 });
 
 beforeEach(() => {
-    sent = []; toasts = []; gate = null;
+    sent = []; asked = []; toasts = []; gate = null; shownChoices = []; pick = () => null;
     const store = new Map();
     vi.stubGlobal('localStorage', { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); }, key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } });
     vi.stubGlobal('FileReader', class {
         async readAsDataURL(blob) { const b = Buffer.from(await blob.arrayBuffer()); this.result = `data:audio/wav;base64,${b.toString('base64')}`; this.onload?.(); this.onloadend?.(); }
     });
     vi.stubGlobal('fetch', async (url, init) => {
-        const asWords = String(url).includes('gemini-transcribe-1');
-        const from = Buffer.from(/"data":"([^"]+)"/.exec(init.body)[1].slice(0, 64), 'base64').readInt16LE(44);
-        sent.push({ asWords, from });
+        const audio = /"data":"([^"]+)"/.exec(init.body);
+        if (!audio) { asked.push(String(init.body)); return BAD(); } // 번역 요청
+        const from = Buffer.from(audio[1].slice(0, 64), 'base64').readInt16LE(44);
+        sent.push({ url: String(url), from });
         if (gate) await gate;
-        const said = answer(asWords);
-        return said instanceof Response ? said : reply(said, from, asWords);
+        const said = answer();
+        return said instanceof Response ? said : reply(said, from);
     });
     for (const m of ['log', 'warn', 'error']) vi.spyOn(console, m).mockImplementation(() => {});
     const file = new File(['abcd'], 'v.mp4', { type: 'video/mp4' });
     // 이미 번역까지 끝난 저장본(단어 시각이 없다)
-    const data = sanitizeData(SCRIPT, SEC).map(d => ({ ...d, isAnalyzed: true, translation: '번역', analysis: '**x**: y' }));
+    const data = sanitizeData(SCRIPT, SEC).map(d => ({ ...d, isAnalyzed: true, translation: `번역 ${d.seconds}`, analysis: '**x**: y' }));
     app = { files: [{ id: 'f', file, url: null, data, isAnalyzing: false, gapNotes: [MAYBE, OTHER] }] };
     saveCacheEntry(file, data, 'completed', { gapNotes: [MAYBE, OTHER] });
     const filesRef = { current: app.files };
+    app.set = (files) => { app.files = files; filesRef.current = files; };
     const quiet = () => {};
     hook = useMediaAnalysis({
-        setFiles: (fn) => { app.files = typeof fn === 'function' ? fn(app.files) : fn; filesRef.current = app.files; }, filesRef,
+        setFiles: (fn) => { app.set(typeof fn === 'function' ? fn(app.files) : fn); }, filesRef,
         setActiveFileId: quiet, setIsSwitchingFile: quiet, resetPlayerState: quiet, refreshCacheKeys: quiet,
         apiKey: 'fake', stage1Model: 'gemini-3.1-flash-lite', stage2Model: 'gemini-3.1-flash-lite', stage3Model: 'gemini-3.1-flash-lite',
         listenTwiceEnabled: false, askSuspectsEnabled: false, speechAutoDetect: false,
         stage2AbortRef: { current: new Map() }, stage2ActiveRef: { current: new Map() },
         showToast: (t) => toasts.push(t),
+        chooseGap: async (c) => { shownChoices.push(c); return pick(c); },
     });
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const shown = (note = MAYBE) => [...gapNotesByIndex(app.files[0].gapNotes, app.files[0].data).values()].flat().find(n => n.start === note.start);
-const listens = () => sent.filter(s => s.from > 80 && s.from < 100); // 그 자리를 들은 요청(새 문장의 번역·대사 끝 요청은 빼고)
-const press = async (n = shown()) => { await hook.listenGap('f', n); await vi.waitFor(() => expect(toasts.length).toBeGreaterThan(0), { timeout: 5000 }); };
+const press = (note = MAYBE) => hook.listenGap('f', shown(note));
 const texts = () => app.files[0].data.map(d => d.text);
+const notes = () => [app.files[0].gapNotes, readCacheMeta(KEY).gapNotes];
+const line = (ws) => ws.map(w => (w.diff ? `[${w.text}]` : w.text)).join(' ');
+const untouched = (before) => {
+    expect(app.files[0].data).toEqual(before);
+    expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(before.map(d => d.text));
+};
+const byTime = (...ls) => [...ls].sort((a, b) => a.seconds - b.seconds);
 
 describe('복구', () => {
-    it('두 모델이 같은 말을 적으면 새 문장으로 넣고, 그 줄만 없어진다. 있던 문장은 번역까지 그대로다', async () => {
+    it('다시 들은 글을 지금 대본과 나란히 보여 주고, 고르기 전에는 대본도 표시도 안 바꾼다. 요청은 Transcribe 1에 한 번', async () => {
         answer = () => SAID;
+        const before = app.files[0].data;
+        let choose; pick = () => new Promise(r => { choose = r; });
+        const done = press();
+        await vi.waitFor(() => expect(shownChoices).toHaveLength(1));
+        untouched(before);
+        expect(notes()).toEqual([[MAYBE, OTHER], [MAYBE, OTHER]]);
+        expect(sent).toHaveLength(1);
+        expect(sent[0].url).toContain('gemini-transcribe-1');
+        expect(asked).toHaveLength(0);
+        const c = shownChoices[0];
+        expect(c.fileId).toBe('f');
+        expect(c.oldLines.map(l => [line(l.words), l.sub])).toEqual([['Gabu nolde tirsa wemik.', '번역 104']]);
+        expect(c.newLines.map(l => line(l.words))).toEqual(['[Sibu] [rolan] [feku] [mida.]', 'Gabu nolde tirsa wemik.']);
+        expect(toasts).toHaveLength(0);
+        choose(null); await done;
+    });
+    it('바꾸면 그 구간만 바뀌고 표시가 없어지고 새 문장의 번역이 이어진다. 글이 같은 문장은 번역을 그대로 쓴다', async () => {
+        answer = () => SAID;
+        pick = () => 'new';
         const before = app.files[0].data;
         await press();
         expect(texts()).toEqual(SAID.map(l => l.text));
-        const added = app.files[0].data[2];
-        expect(Math.abs(added.seconds - 99)).toBeLessThan(1);
-        expect(added.suspectMark.by).toEqual(['rescue']);
-        expect(before.every(b => app.files[0].data.some(d => d.seconds === b.seconds && d.text === b.text && d.translation === '번역' && d.isAnalyzed))).toBe(true);
-        expect(app.files[0].gapNotes).toEqual([OTHER]);
-        expect(readCacheMeta(KEY).gapNotes).toEqual([OTHER]); // 다시 열어도 안 나온다
+        expect(before.every(b => app.files[0].data.some(d => d.seconds === b.seconds && d.text === b.text && d.translation === b.translation && d.isAnalyzed))).toBe(true);
+        expect(app.files[0].data[2]).toMatchObject({ isAnalyzed: false });
+        expect(app.files[0].data[2].suspectMark).toBeUndefined();
+        expect(notes()).toEqual([[OTHER], [OTHER]]); // 다시 열어도 안 나온다
         expect(parseCacheEntry(KEY).rawData).toHaveLength(6);
-        expect(toasts.map(t => t.message)).toEqual(['빠진 말 1문장을 넣었어요.']);
-        expect(listens().map(s => s.asWords).sort()).toEqual([false, true]);
+        expect(toasts[0]).toMatchObject({ type: 'success', action: { label: '실행취소' } });
+        expect(toasts[0].message).toContain('다시 들은 글로 바꿨어요');
+        await vi.waitFor(() => expect(asked.join()).toContain('Sibu rolan feku mida.'));
     });
-    it('문장 가운데서 빠진 말도 새 문장으로 넣는다 — 있던 문장의 글은 안 바꾼다', async () => {
-        const note = { start: 200.4, end: 204, why: 'maybe', had: 0 };
-        app.files[0].gapNotes = [note];
-        answer = () => [L(200, 'Pari luno sibu rolan feku mida bexa wopel girat.')];
-        await hook.listenGap('f', shown(note));
-        await vi.waitFor(() => expect(toasts).toHaveLength(1));
-        expect(texts()).toEqual([...SCRIPT.slice(0, 4).map(l => l.text), 'sibu rolan feku mida', 'Bexa.']);
-        expect(app.files[0].data[4].seconds).toBeGreaterThan(200);
-    });
-    it('새 말이 없으면 줄을 남기고 알린다', async () => {
-        answer = () => SCRIPT;
+    it('잘못 적힌 문장은 다시 들은 글로 바뀌고, 옛 문장은 휴지통에 남는다. 실행취소하면 글·번역·표시가 모두 돌아온다', async () => {
+        answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), NEW, L(104, 'Gabu dralen uske wemik.'));
+        pick = () => 'new';
+        const before = app.files[0].data;
         await press();
-        expect(texts()).toEqual(SCRIPT.map(l => l.text));
-        expect(app.files[0].gapNotes).toEqual([MAYBE, OTHER]);
-        expect(toasts.map(t => t.message)).toEqual(['새로 찾은 말이 없어요.']);
+        expect(texts()).toEqual(['Zoka mivu talen ropi.', 'Hanu keto velim dosa.', 'Sibu rolan feku mida.', 'Gabu dralen uske wemik.', 'Pari luno bexa wopel girat.', 'Bexa.']);
+        expect(getTrash('v.mp4', 4).map(t => t.text)).toEqual(['Gabu nolde tirsa wemik.']);
+        toasts[0].action.onClick();
+        expect(app.files[0].data.map(d => [d.seconds, d.text, d.translation, d.isAnalyzed])).toEqual(before.map(d => [d.seconds, d.text, d.translation, d.isAnalyzed]));
+        expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(SCRIPT.map(l => l.text));
+        expect(notes()).toEqual([[MAYBE, OTHER], [MAYBE, OTHER]]);
+        expect(getTrash('v.mp4', 4)).toEqual([]);
     });
-    it('두 모델이 서로 다르게 적었으면 넣지 않고 줄을 남긴다', async () => {
-        answer = (asWords) => (asWords ? SAID : [...SCRIPT, L(99, 'Wopi dralen uske tonvi.')].sort((a, b) => a.seconds - b.seconds));
+    it('그대로 두면 대본은 같고 그 표시만 없어진다(저장본도). 실행취소하면 표시가 돌아온다', async () => {
+        answer = () => SAID;
+        pick = () => 'old';
+        const before = app.files[0].data;
         await press();
-        expect(texts()).toEqual(SCRIPT.map(l => l.text));
-        expect(app.files[0].gapNotes).toEqual([MAYBE, OTHER]);
-        expect(toasts[0].message).toContain('새로 찾은 말이 없어요');
-        expect(toasts[0].message).toContain('서로 달라');
+        untouched(before);
+        expect(notes()).toEqual([[OTHER], [OTHER]]);
+        expect(toasts.map(t => t.message)).toEqual(['지금 대본을 그대로 뒀어요.']);
+        toasts[0].action.onClick();
+        untouched(before);
+        expect(notes()).toEqual([[MAYBE, OTHER], [MAYBE, OTHER]]);
     });
-    it('미심쩍은 답은 넣지 않고 줄을 남긴다: 늘어나 찍힌 문장을 또 들은 답, 틀린 단어를 바르게 적은 답', async () => {
-        const at = (sec, ...more) => [...SCRIPT, ...more].filter(l => l.seconds !== sec).sort((a, b) => a.seconds - b.seconds);
-        for (const said of [
-            [...SCRIPT, L(99, 'Hanu keto velim dosa.')].sort((a, b) => a.seconds - b.seconds), // 94초 문장 뒤가 비어 있다 = 어디까지가 그 말인지 모른다
-            at(94, L(94, 'Hanu keto velin sibu rolan feku mida dosa.')),
-        ]) {
+    it('고르지 않고 닫으면 아무것도 안 바뀌고, 다시 눌러도 요청을 또 보내지 않는다', async () => {
+        answer = () => SAID;
+        const before = app.files[0].data;
+        await press();
+        untouched(before);
+        expect(notes()[0]).toEqual([MAYBE, OTHER]);
+        expect(toasts).toHaveLength(0);
+        await press();
+        expect(shownChoices).toHaveLength(2);
+        expect(shownChoices[1].newLines).toEqual(shownChoices[0].newLines);
+        expect(sent).toHaveLength(1);
+    });
+    it('새로 찾은 말이 없으면 창 없이 알리고 표시를 남긴다: 같은 글, 부호만 다른 글, 있던 말의 일부, 빈 답', async () => {
+        for (const said of [SCRIPT, [...SCRIPT.slice(0, 2), L(104, 'gabu, nolde tirsa wemik?')], [...SCRIPT.slice(0, 2), L(104, 'Gabu nolde wemik.')], []]) {
             toasts.length = 0;
             answer = () => said;
+            const before = app.files[0].data;
             await press();
-            expect(texts()).toEqual(SCRIPT.map(l => l.text));
-            expect(app.files[0].gapNotes).toEqual([MAYBE, OTHER]);
-            expect(toasts[0].message).toContain('새로 찾은 말이 없어요');
+            untouched(before);
+            expect(shownChoices).toHaveLength(0);
+            expect(notes()[0]).toEqual([MAYBE, OTHER]);
+            expect(toasts.map(t => [t.message, t.type])).toEqual([['새로 찾은 말이 없어요.', 'success']]);
         }
+        expect(sent).toHaveLength(4); // 새 말이 없던 답은 기억하지 않는다 — 누르면 다시 듣는다
     });
-    it('요청이 실패하면(한쪽만 실패해도) 줄을 남기고 실패했다고 알린다', async () => {
-        for (const a of [() => BAD(), (asWords) => (asWords ? BAD() : SAID), (asWords) => (asWords ? SAID : BAD())]) {
+    it('못 들었으면 그렇다고 알리고 표시를 남긴다: 요청 실패, 덜 온 답', async () => {
+        for (const bad of [BAD, () => reply(SAID, 86, 'MAX_TOKENS'), () => reply(SAID, 86, null)]) {
             toasts.length = 0;
-            answer = a;
+            answer = bad;
+            const before = app.files[0].data;
             await press();
-            expect(texts()).toEqual(SCRIPT.map(l => l.text));
-            expect(app.files[0].gapNotes).toEqual([MAYBE, OTHER]);
-            expect(toasts).toHaveLength(1);
-            expect(toasts[0]).toMatchObject({ type: 'error' });
-            expect(toasts[0].message).toMatch(/못 들었어요/);
+            untouched(before);
+            expect(shownChoices).toHaveLength(0);
+            expect(notes()[0]).toEqual([MAYBE, OTHER]);
+            expect(toasts).toEqual([{ message: '못 들었어요. 잠시 뒤 다시 눌러 주세요.', type: 'error' }]);
         }
     });
-    it('둘째 모델이 같은 줄을 되풀이한 답은 못 들은 것으로 친다', async () => {
-        answer = (asWords) => (asWords ? SAID : [L(94, SCRIPT[1].text), ...[97, 98, 99, 100, 101].map(t => L(t, NEW.text)), SCRIPT[2]]);
-        await press();
-        expect(texts()).toEqual(SCRIPT.map(l => l.text));
-        expect(app.files[0].gapNotes).toEqual([MAYBE, OTHER]);
-    });
-    it('Transcribe 1의 첫 답이 비면 좁게 들은 답의 시각으로 견준다', async () => {
-        let n = 0;
-        answer = (asWords) => (asWords && n++ === 0 ? [] : SAID);
-        await press();
-        expect(texts()).toEqual(SAID.map(l => l.text));
-        expect(listens()).toHaveLength(3);
-    });
-    it('도는 중에 또 눌러도 한 번만 듣는다', async () => {
+    it('듣는 중에도, 창이 떠 있는 동안에도 또 누르면 아무 일 없다(요청 한 번)', async () => {
         answer = () => SAID;
         let open; gate = new Promise(r => { open = r; });
-        const n = shown();
-        const first = hook.listenGap('f', n);
-        hook.listenGap('f', n);
-        await vi.waitFor(() => expect(sent.length).toBe(2));
-        hook.listenGap('f', n);
-        open(); await first;
-        await vi.waitFor(() => expect(toasts.length).toBeGreaterThan(0));
+        let choose; pick = () => new Promise(r => { choose = r; });
+        const first = press();
+        press();
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        press();
+        open();
+        await vi.waitFor(() => expect(shownChoices).toHaveLength(1));
+        press();
+        choose('new'); await first;
         await new Promise(r => setTimeout(r, 50));
-        expect(listens()).toHaveLength(2); // 모델 둘이 한 번씩
+        expect(sent.filter(s => s.from > 80 && s.from < 100)).toHaveLength(1);
+        expect(shownChoices).toHaveLength(1);
         expect(texts()).toHaveLength(6);
     });
-    it('인터넷이 없으면 보내지 않고 줄을 남긴다', async () => {
-        vi.stubGlobal('navigator', { onLine: false });
+    it('듣는 사이 다른 대본을 열었으면 어느 대본도 안 바꾸고, 돌아와 누르면 요청 없이 창이 뜬다', async () => {
+        answer = () => SAID;
+        pick = () => 'away';
+        const mine = app.files[0].data;
+        const other = { id: 'g', file: new File(['zz'], 'w.mp4'), url: null, data: sanitizeData([L(104, 'Dalo.')], SEC), isAnalyzing: false };
+        app.set([...app.files, other]);
         await press();
+        expect(app.files[0].data).toEqual(mine);
+        expect(app.files[1].data).toEqual(other.data);
+        expect(notes()[0]).toEqual([MAYBE, OTHER]);
+        expect(toasts[0].message).toContain('다른 대본');
+        pick = () => null;
+        await press();
+        expect(shownChoices).toHaveLength(2);
+        expect(sent).toHaveLength(1);
+    });
+    it('듣는 사이 대본을 닫았으면 창을 안 띄우고 저장본을 그대로 둔다', async () => {
+        answer = () => SAID;
+        let open; gate = new Promise(r => { open = r; });
+        const done = press();
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        app.set([]);
+        open(); await done;
+        expect(shownChoices).toHaveLength(0);
+        expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(SCRIPT.map(l => l.text));
+        expect(readCacheMeta(KEY).gapNotes).toEqual([MAYBE, OTHER]);
+    });
+    it('고르는 사이 그 구간이 바뀌었거나 대본이 닫혔으면 넣지 않는다', async () => {
+        answer = () => SAID;
+        pick = () => { app.set(app.files.map(f => ({ ...f, data: f.data.filter(d => d.seconds !== 104) }))); return 'new'; };
+        await press();
+        expect(texts()).toEqual(SCRIPT.filter(l => l.seconds !== 104).map(l => l.text));
+        expect(toasts.map(t => t.type)).toEqual(['error']);
+        pick = () => { app.set([]); return 'new'; };
+        await press();
+        expect(app.files).toEqual([]);
+        expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(SCRIPT.map(l => l.text));
+    });
+    it('글이 없던 자리면 들은 글만 보여 주고, 바꾸면 그 자리에 넣는다', async () => {
+        const note = { start: 97, end: 103, why: 'maybe', had: 0 };
+        app.set([{ ...app.files[0], gapNotes: [note] }]);
+        answer = () => SAID;
+        pick = () => 'new';
+        await press(note);
+        expect(shownChoices[0].oldLines).toEqual([]);
+        expect(texts()).toEqual(SAID.map(l => l.text));
+        expect(app.files[0].gapNotes).toBeNull();
+    });
+    it('인터넷이 없으면 보내지 않고 표시를 남긴다', async () => {
+        vi.stubGlobal('navigator', { onLine: false });
+        press();
+        await vi.waitFor(() => expect(toasts).toHaveLength(1));
         expect(sent).toHaveLength(0);
         expect(app.files[0].gapNotes).toEqual([MAYBE, OTHER]);
     });
@@ -237,8 +310,8 @@ describe('표시 줄', () => {
         }
     });
     it('어림값은 들려 주는 소리 길이(앞뒤 여유 포함)에 맞춘다', () => {
-        expect(restoreCost({ start: 78, end: 81 })).toBe(4);
-        expect(restoreCost({ start: 0, end: 20 })).toBe(9);
+        expect(restoreCost({ start: 78, end: 81 })).toBe(3);
+        expect(restoreCost({ start: 0, end: 20 })).toBe(4);
     });
     it('소리는 미리 듣기 재생기로 낸다: 본 플레이어의 반복을 건드리지 않고 요청도 없다', () => {
         const a = readFileSync('src/App.jsx', 'utf8').replace(/\r\n/g, '\n');

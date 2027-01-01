@@ -124,8 +124,7 @@ describe('표시 줄과 배선', () => {
         expect(check.indexOf('await askPlaces(')).toBeGreaterThan(check.indexOf('const listen = !on.listen ||'));
         expect(check).toMatch(/if \(isWordsModel\(stage1Model\)\) \{\s+const fresh = await askPlaces\(/);
         expect(hook.match(/askOtherModel\(/g)).toHaveLength(1);
-        expect(check.match(/listenPlaces\(/g)).toHaveLength(1);
-        expect(hook.match(/listenPlaces\(/g)).toHaveLength(2); // 나머지 하나는 사용자가 누른 [복구](gapRestore.test.jsx)
+        expect(hook.match(/listenPlaces\(/g)).toHaveLength(1);
     });
     it('다른 모델에는 한 곳에 요청 한 번(이어받기 없음)', () => {
         const g = read('src/services/gemini.js');

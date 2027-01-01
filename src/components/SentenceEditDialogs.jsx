@@ -11,13 +11,13 @@ import { speechEndEditBounds, initialSpeechEnd, speechEndSkipInfo, defaultSpeech
 const STEPS = [0.5, 0.1]; // 조정 단위(큰 이동, 미세 조정)
 const PREVIEW_SEC = 3;
 
-const Shell = ({ title, icon, onClose, children, footer }) => {
+const Shell = ({ title, icon, aside = null, onClose, children, footer }) => {
     useEscapeToClose(onClose);
     return (
         <div className="fixed inset-0 z-[200] bg-slate-900/50 dark:bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
             <div className="bg-white dark:bg-slate-800 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92dvh] flex flex-col animate-in zoom-in-95 duration-200" onClick={e => e.stopPropagation()}>
                 <div className="px-4 pt-4 pb-2 flex items-center gap-2 text-slate-800 dark:text-slate-200 font-bold">
-                    {icon}{title}
+                    {icon}{title}{aside && <span className="ml-auto shrink-0">{aside}</span>}
                 </div>
                 {/* pt-1: 스크롤 칸이 맨 위 항목의 바깥 테두리(고른 칸의 ring)를 1~2px 잘랐다(2026-12-13 휴대폰 확인) */}
                 <div className="px-4 pt-1 pb-3 overflow-y-auto space-y-3">{children}</div>
@@ -396,6 +396,47 @@ export function RetranscribeChoiceDialog({ items, mediaUrl, playbackRate, onPaus
                     <PreviewButton preview={preview} name={`b${it.block}`} label="이 부분 듣기" start={it.start} end={it.end} />
                 </div>
             ))}
+        </Shell>
+    );
+}
+
+/**
+ * 노란 줄 [복구]로 다시 들은 뒤 '어느 글로 할까요?' (2027-01-01 사용자 결정). 지금 대본과 다시 들은 글을 위아래로 보여 준다.
+ * onDone('new' 바꾸기 | 'old' 그대로 두기 | null 고르지 않고 닫기). oldLines·newLines = retranscribeChoice#gapChoice
+ * preview = 노란 줄과 같이 쓰는 미리 듣기 재생기(줄에서 틀어 둔 소리와 겹치지 않게), sound = { name, start, end }
+ */
+const GapSide = ({ label, mine, lines, empty, note }) => (
+    <div data-side={mine ? 'new' : 'old'} className={`rounded-xl border px-3 py-2 ${mine ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'}`}>
+        <span className={`font-bold text-sm ${mine ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'}`}>{label}</span>
+        <div className="mt-1 space-y-1">
+            {lines.map((ln, i) => (
+                <div key={i} data-line>
+                    <p className="text-[17px] leading-snug font-medium break-words text-slate-900 dark:text-slate-100"><DiffWords words={ln.words} /></p>
+                    {ln.sub && <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">{ln.sub}</p>}
+                </div>
+            ))}
+            {lines.length === 0 && <p className="text-sm text-slate-500 dark:text-slate-400">{empty}</p>}
+            {note && <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">{note}</p>}
+        </div>
+    </div>
+);
+export function GapChoiceDialog({ oldLines, newLines, preview, sound, onDone }) {
+    const finish = (pick) => { preview.stop(); onDone(pick); };
+    return (
+        <Shell
+            title={<span className="flex flex-col">어느 글로 할까요?<small className="text-xs font-medium text-slate-500 dark:text-slate-400">노란 글자가 서로 다른 곳이에요</small></span>}
+            icon={<AudioLines size={18} className="text-indigo-600 dark:text-indigo-400 shrink-0" />}
+            aside={<PreviewButton preview={preview} {...sound} label={preview.playing === sound.name ? '소리 멈추기' : '소리 듣기'} />}
+            onClose={() => finish(null)}
+            footer={<>
+                <button type="button" data-pick="old" onClick={() => finish('old')}
+                    className="flex-1 py-2.5 text-sm text-slate-600 dark:text-slate-300 font-bold rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700">그대로 두기</button>
+                <button type="button" data-pick="new" onClick={() => finish('new')}
+                    className="flex-1 py-2.5 text-sm text-white font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700">다시 들은 글로<br />바꾸기</button>
+            </>}
+        >
+            <GapSide label="지금 대본" lines={oldLines} empty="이 자리에는 적힌 글이 없어요" />
+            <GapSide mine label="다시 들은 글" lines={newLines} note="번역은 이 글로 바꾸면 새로 만들어요" />
         </Shell>
     );
 }

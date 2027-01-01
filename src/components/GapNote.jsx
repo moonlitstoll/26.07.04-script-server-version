@@ -6,7 +6,7 @@ import { gapRangeText, gapCost, restoreCost } from '../services/gapRelisten';
 //     'over'는 아직 안 들은 곳이라 [마저 듣기] 단추가 있다(길이와 어림값을 누르기 전에 보인다). 누른 곳만 듣는다
 //   'moved'(들린 말이 대본의 다른 시각에 이미 있음)     → 주황: 글은 있는데 시각이 어긋났다
 //   'maybe'('두 번 듣기'의 둘째 글에만 있는 말)         → 주황: 이 근처에 빠진 말이 있을 수 있다(대본에는 안 넣었다)
-//     글을 누르면 그 자리의 소리만 난다(돈 안 듦). [복구]를 눌러야 다시 듣는다 — 줄 전체를 단추로 만들지 않는다(잘못 눌러 요금이 나가지 않게)
+//     글을 누르면 그 자리의 소리만 난다(돈 안 듦). [복구]를 눌러야 다시 듣고, 들은 글은 창에서 보고 고른다 — 줄 전체를 단추로 만들지 않는다(잘못 눌러 요금이 나가지 않게)
 //   'none'(다시 들었는데 말이 없음)                     → 흐린 글: 음악 등, 빠진 것이 아니다
 const ACT = 'shrink-0 px-1.5 py-0.5 rounded font-bold leading-tight bg-amber-200/70 dark:bg-amber-500/25 hover:bg-amber-200 dark:hover:bg-amber-500/30';
 

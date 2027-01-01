@@ -3,6 +3,7 @@
 // 그래서 바로 바꾸지 않고 둘을 나란히 보여 준다. 처음엔 옛 글이 골라져 있고, 그냥 닫으면 옛 글이 남는다.
 // 순수 모듈 — 테스트 대상(utils/__tests__/retranscribeChoice.test.js). 화면은 SentenceEditDialogs#RetranscribeChoiceDialog.
 import { matchingBlocks } from './transcriptDiff';
+import { indicesInRange, rangeNeighbors, isLeakedFrom, withStart, splitWords } from './sentenceEdit';
 
 // 숫자 병기 괄호 'ba(3)'·'một nghìn(1.000)'·'(7:30)'는 받아쓰기 규칙 6이 붙이는 덧말이라 비교에서 뺀다
 // (2026-12-13 휴대폰 확인: "ba" ↔ "ba(3)"만 다른데 고르기 창이 떴다). 글자가 든 괄호('mét(m)')는 그대로 비교한다.
@@ -93,4 +94,41 @@ export function choiceItems(blocks, duration = 0) {
  */
 export function pickedBlocks(blocks, picks) {
     return (blocks || []).filter((_, k) => picks && picks[k] === 'new');
+}
+
+// ── 노란 줄 [복구] (2027-01-01 사용자 결정): 그 구간의 지금 대본과 다시 들은 글 ──
+const GAP_LEAD_SEC = 0.5; // 표시 시작보다 이만큼 앞에서 시작한 문장까지 견준다
+const SAME_START_SEC = 1.5; // 다시 들으면 같은 말의 시각이 조금 다르다
+const holds = (a, b) => sameWords(a, b) || isLeakedFrom(a, b) || isLeakedFrom(b, a);
+
+/**
+ * @param heard 앞뒤까지 넓게 다시 들은 문장들
+ * @returns {{ from, to, old, fresh, oldLines, newLines }|null} old → fresh로 바꾼다. 다시 들은 글에 새로 나온 말이 없으면 null
+ */
+export function gapChoice(data, heard, note) {
+    const from = Math.max(0, note.start - GAP_LEAD_SEC), to = note.end;
+    const old = indicesInRange(data, from, to).map(i => data[i]);
+    const { prev, next } = rangeNeighbors(data, from, to);
+    const before = data[prev], after = data[next];
+    const inside = (heard || []).filter(l => l.seconds >= from && l.seconds < to);
+    // 구간 밖 이웃 문장의 말이 시각만 조금 밀려 들어온 것은 뺀다 — 바꾸면 같은 말이 두 번 적힌다
+    const neighbor = (l) => !old.some(o => isLeakedFrom(l.text, o.text)) && (
+        (!!before && l.seconds < before.seconds + splitWords(before.text).length * 0.6 && isLeakedFrom(l.text, before.text))
+        || (!!after && after.seconds - l.seconds < SAME_START_SEC && isLeakedFrom(l.text, after.text)));
+    const fresh = inside.filter(l => !neighbor(l));
+    // 반대로 구간 끝 문장의 말이 살짝 밖에 찍혔으면 그 문장의 시각으로 데려온다 — 안 그러면 바꿀 때 그 말이 사라진다
+    for (const edge of new Set([old[0], old[old.length - 1]])) {
+        if (!edge || inside.some(l => holds(l.text, edge.text))) continue;
+        const out = (heard || []).find(l => !inside.includes(l) && Math.abs(l.seconds - edge.seconds) < SAME_START_SEC && holds(l.text, edge.text));
+        if (out) fresh.push(withStart(out, edge.seconds));
+    }
+    fresh.sort((a, b) => a.seconds - b.seconds);
+    const oldText = joinText(old), newText = joinText(fresh);
+    const diff = wordDiff(oldText, newText);
+    if (sameWords(oldText, newText) || !diff.new.some(w => w.diff && norm(w.text))) return null;
+    return {
+        from, to, old, fresh,
+        oldLines: lineGroups(old, diff.old).map(g => ({ ...g, sub: old.filter(d => d.seconds === g.seconds).map(d => d.translation || '').filter(Boolean).join(' ') })),
+        newLines: lineGroups(fresh, diff.new),
+    };
 }
