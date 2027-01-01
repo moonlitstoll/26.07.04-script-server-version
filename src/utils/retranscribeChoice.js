@@ -224,12 +224,19 @@ export function gapPlan(data, heard, note, range = null) {
     while (last > first && data[last].seconds > b[b.length - 1].e + SAME_TIME_SEC) last--;
     const a = spread(data.slice(first, last + 1), first);
     const pair = pairWords(a, b);
-    const known = new Set(pair);
+    const known = new Map([...pair].flatMap((p, k) => (p >= 0 ? [[p, k]] : []))); // 들은 낱말 → 짝인 대본 낱말
     const isNew = (k) => k >= 0 && k < b.length && !known.has(k);
     const inside = (pad) => b.flatMap((w, k) => (isNew(k) && w.s >= note.start - pad && w.s < note.end + pad ? [k] : []));
-    // 표시 안에서 새로 들린 말. 없으면 바로 곁까지 보되, 한 낱말만 다르게 들린 것은 빠진 말로 치지 않는다
+    // 새 낱말 k가 든 토막이 그 자리의 대본보다 몇 낱말 긴가 — 같은 말을 다르게 들은 것('McArthur' → 'Maga for')과 빠진 말을 가른다
+    const grown = (k) => {
+        let lo = k, hi = k;
+        while (isNew(lo - 1)) lo--;
+        while (isNew(hi + 1)) hi++;
+        return (hi - lo + 1) - ((known.get(hi + 1) ?? a.length) - (known.get(lo - 1) ?? -1) - 1);
+    };
+    // 표시 안에서 새로 들린 말. 없으면 바로 곁까지 보되, 말이 두 낱말 넘게 늘었을 때만
     let found = inside(0);
-    if (!found.length) found = inside(NEAR_SEC).filter(k => isNew(k - 1) || isNew(k + 1));
+    if (!found.length) found = inside(NEAR_SEC).filter(k => grown(k) >= 2);
     if (!found.length) return none;
 
     // 표시 안에서 시작한 문장들(from~tail)이 기본이고, 그 양 끝에서 못 자르면 자를 수 있는 자리까지 넓힌다

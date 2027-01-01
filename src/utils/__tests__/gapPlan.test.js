@@ -73,6 +73,12 @@ describe('지어낸 예', () => {
         const r = run([L(98, 'Hôm qua em đi chợ với mẹ.'), L(108, 'Rồi em về nhà.')], [L(98, 'Hôm qua em đi chợ với mẹ mua cá và rau.'), L(108, 'Rồi em về nhà.')], { start: 100.5, end: 108.3 });
         expect(r.after).toEqual(['Hôm qua em đi chợ với mẹ mua cá và rau.', 'Rồi em về nhà.']);
     });
+    it('표시 바로 곁(0.5초 안): 말이 늘었으면 보여 주고, 이름이 다르게 들린 것뿐이면 띄우지 않는다', () => {
+        const data = [L(10, 'Zoka mivu talen ropi.'), L(14, 'Hanu keto velim dosa.')], note = { start: 12.4, end: 14.3 };
+        const said = (text) => [L(10, text), L(14, 'Hanu keto velim dosa.')];
+        expect(run(data, said('Zoka mivu talen sibu feku.'), note)).toMatchObject({ old: null, stuck: false }); // ropi → sibu feku
+        expect(run(data, said('Zoka mivu talen ropi sibu feku.'), note).fresh).toEqual(['Zoka mivu talen ropi sibu feku.', 'Hanu keto velim dosa.']);
+    });
     it("붙임표만 다른 말('24-hour' = '24 hour')은 새로 찾은 말이 아니다", () => {
         expect(run([L(10, 'Landed in 24-hour period.'), L(20, 'It is phenomenal.')], [L(10, 'Landed in 24 hour period.'), L(20, 'It is phenomenal.')], { start: 10, end: 20.4 })).toMatchObject({ old: null, stuck: false });
     });
