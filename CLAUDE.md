@@ -181,7 +181,10 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 - **Settings**: `hooks/useSettings.js`의 `config` + `updateField`(즉시 localStorage). **토글 콜백은 반드시 `updateField('x', prev => !prev)` 형태로 쓸 것**(memo 카드 리렌더 방지). `setItem`은 try/catch.
   - **⚠️ config 경계**: '마지막 설정'으로 유지되는 게 이로운 것만 넣는다. `selectMode`·모달 열림·검색어·`drillMode`는 넣지 않는다(테스트가 단정). SettingsModal 'Cancel'은 진입 스냅샷으로 변경 필드만 되돌린다.
 - **Custom Hooks**: `useMediaAnalysis` (파일 업로드/분석/취소, **순차 분석 큐**), `useMediaCache` (캐시 로드/삭제, Stage 2 abort 연동), `useAudioPlayer` (재생 제어, 싱크 엔진, `setLoopActive`로 반복 강제/복원), `useKeyboardShortcuts`, `useEscapeToClose` (모달 ESC 닫기 — 겹친 모달은 LIFO 스택으로 최상위 하나만)
-- **Cache**: localStorage에 `gemini_analysis_{파일명}_{크기}` 키로 전사+분석 결과 저장. `utils/cacheUtils.js`의 `parseCacheEntry`/`saveCacheEntry`로 통합 관리. Stage 1 완료 시 중간 저장 후 Stage 2 진행.
+- **Cache(대본 저장 칸)** — 「대본 저장 칸 (2027-01)」: `gemini_analysis_{파일명}_{크기}` 키로 IndexedDB `MediaSmartScriptsDB`에 저장, 켤 때 메모리에 올려 두고 읽는다. `utils/cacheUtils.js`의 `parseCacheEntry`/`saveCacheEntry`로 통합 관리. Stage 1 완료 시 중간 저장 후 Stage 2 진행.
+  - **대본을 `localStorage`에서 바로 읽고 쓰지 말 것** — 목록·읽기·쓰기·지우기는 모두 `utils/scriptStore.js`(테스트가 단정). `localStorage`의 대본은 옮기기 전 사본이라 낡았다. 지우거나 덮지 않는다(사용자가 그 대본을 지울 때만 같이).
+  - **저장 결과는 `saveCacheEntry(...).done`이 말한다** — `ok: true`만 보고 '저장됨'이라고 알리지 말 것.
+  - **영상 DB(`MediaSmartAnalyzerDB`)의 버전을 올리지 말 것** — 옛 판으로 되돌리면 영상을 하나도 못 연다.
 - **Media Storage**: IndexedDB (`MediaStore.js`) - 원본 미디어 파일 blob 저장. 캐시 로드 시 미디어 복원에 사용.
 - **순차 분석 큐**: `analysisQueueRef`+`processAnalysisQueue`가 하나씩 끝까지 직렬 처리(`runFullAnalysis({awaitStage2:true})`).
 - **중단 스위치는 영상마다** (`Map<fileId, AbortController>`, `stage2Progress`도 fileId별) — **전역 스위치로 되돌리지 말 것.**
@@ -246,7 +249,7 @@ Space: 재생/일시정지, Enter: 반복 방식 바꾸기(반복 버튼과 같�
 ## Configuration — 「Configuration」·「Claude API — 2단계 분석에서만 선택 가능 (2026-10-18, 가지 `api`)」
 
 - 모든 설정은 `useSettings` 훅에서 `config` 객체로 통합 관리
-- localStorage 키는 `miniapp_` 접두사 사용 (예: `miniapp_gemini_key`, `miniapp_stage1_model`, `miniapp_anti_recitation`, `miniapp_chunk_enabled`, `miniapp_chunk_minutes`, `miniapp_loop_active`, `miniapp_playback_rate`). 캐시(`gemini_analysis_*`)만 접두사 없음.
+- localStorage 키는 `miniapp_` 접두사 사용 (예: `miniapp_gemini_key`, `miniapp_stage1_model`, `miniapp_anti_recitation`, `miniapp_chunk_enabled`, `miniapp_chunk_minutes`, `miniapp_loop_active`, `miniapp_playback_rate`). 캐시(`gemini_analysis_*`)만 접두사 없음. 대본은 localStorage가 아니라 IndexedDB(위 Cache).
 - 모델 목록은 `constants/models.js` 단일 출처(단계별 `stages`, 시험 근거는 그 파일 머리말). **구글이 옛 이름을 다른 모델로 몰래 이어 붙이므로 실제 모델 ID만 목록에 쓴다**(응답의 `modelVersion`으로 확인). 목록 밖 저장값은 `validModel` — **기본값 자체가 목록 안에 있어야 이 폴백이 성립한다.** 옛 선택은 `migrateModelChoices()`가 한 번만 옮긴다.
 - **1단계 기본값(Transcribe 1, `useSettings.js`)과 `DEFAULT_MODEL_ID`(3.1 Flash Lite, 대사 끝 찾기 등 지시문이 필요한 일)는 다른 값이다 — 같이 바꾸지 말 것.**
 - **새 모델 추가 전 실측 필수** — 오류가 안 나는 것과 쓸 만한 것은 다르다(문장 수·한 줄 최대 단어 수·마지막 시각 비교, 최소 3회). 3.x 모델은 `thinkingLevel`로 가장 낮게.
