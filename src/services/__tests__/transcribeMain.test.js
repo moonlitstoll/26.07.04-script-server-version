@@ -124,7 +124,8 @@ describe('표시 줄과 배선', () => {
         expect(check.indexOf('await askPlaces(')).toBeGreaterThan(check.indexOf('const listen = !on.listen ||'));
         expect(check).toMatch(/if \(isWordsModel\(stage1Model\)\) \{\s+const fresh = await askPlaces\(/);
         expect(hook.match(/askOtherModel\(/g)).toHaveLength(1);
-        expect(hook.match(/listenPlaces\(/g)).toHaveLength(1);
+        expect(check.match(/listenPlaces\(/g)).toHaveLength(1);
+        expect(hook.match(/listenPlaces\(/g)).toHaveLength(2); // 나머지 하나는 사용자가 누른 [복구](gapRestore.test.jsx)
     });
     it('다른 모델에는 한 곳에 요청 한 번(이어받기 없음)', () => {
         const g = read('src/services/gemini.js');
@@ -137,9 +138,9 @@ describe('표시 줄과 배선', () => {
         const fn = g.slice(g.indexOf('export async function askOtherModel'), g.indexOf('* [Stage 1 — 받아쓰기 전용 모델]'));
         expect(fn).toMatch(/if \(lines\.dupDropped >= 2\) \{[^}]*\}[^}]*lines = null; \}/);
     });
-    it('마저 듣기 단추는 over에만, 듣는 중에는 단추 대신 글이 보인다', () => {
+    it('마저 듣기 단추는 over에만, 듣는 중에는 단추 대신 글이 보인다(그려서 보는 시험은 gapRestore.test.jsx)', () => {
         const c = read('src/components/GapNote.jsx');
-        expect(c).toMatch(/note\.why === 'over' && \(busy/);
+        expect(c).toMatch(/\(note\.why === 'over' \|\| note\.why === 'maybe'\) && \(busy/);
         expect(c).toMatch(/\{cost\.min\}분·약 \{cost\.won\}원/);
         expect(hook).toMatch(/if \(gapBusyRef\.current\.has\(busyKey\)\) return;/);
     });

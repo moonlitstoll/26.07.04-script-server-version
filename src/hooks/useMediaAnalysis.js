@@ -22,7 +22,7 @@ import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
 import { askSuspects, applySuspectMarks, checkFailNotice, listensTwice, LISTEN_MODEL } from '../services/suspectCheck';
-import { wordList, patchPlaces, quietPlaces, needsNote, applyFills, dropForeign, PATCH_MAX_SEC } from '../utils/patchTalk';
+import { wordList, patchPlaces, quietPlaces, needsNote, applyFills, dropForeign, savedWords, placeOf, lineOfFill, PATCH_MAX_SEC } from '../utils/patchTalk';
 import { listenFlagsCovered, canCompare } from '../utils/transcriptDiff';
 import { choiceItems, pickedBlocks } from '../utils/retranscribeChoice';
 
@@ -2386,6 +2386,48 @@ export const useMediaAnalysis = ({
         putGapNotes(fileId, file, gapNotesNow(fileId, file).filter(n => !(n.start === note.start && n.end === note.end)), note);
     };
 
+    // 다시 들어 찾은 문장과 표시를 대본에 넣는다. 듣는 사이 대본을 닫았으면 저장본에 넣는다(지웠으면 아무것도 안 하고 null)
+    const landGap = (fileId, { targetFile, duration, fail, live, land }, found, notesAfter, place) => {
+        const fileKey = `${targetFile.name}_${targetFile.size}`;
+        const open = liveEntry(fileId);
+        const before = open ? live() : (unsavedRef.current.get(fileKey)?.data || parseCacheEntry(`gemini_analysis_${fileKey}`)?.rawData);
+        if (!Array.isArray(before)) { fail(); return null; }
+        const has = new Set(before.map(lineKey));
+        const fresh = sanitizeData(found(before), duration).filter(l => !has.has(lineKey(l)));
+        const clean = land(insertLines(before, fresh));
+        putGapNotes(fileId, targetFile, notesAfter(gapNotesNow(fileId, targetFile), before, fresh), place);
+        persistCache(targetFile, clean, saveStatusOf(clean));
+        if (refreshCacheKeys) refreshCacheKeys();
+        return { before, clean, fresh, open };
+    };
+    const afterGap = (fileId, { targetFile, duration }, { before, clean, fresh, open }) => {
+        if (fresh.length) queueFreshSpeechEnds(fileId, targetFile, before, clean, fresh, duration);
+        if (open) resumeAnalysis(fileId, targetFile);
+    };
+    const tellGap = (message, type = 'success') => { if (showToast) showToast({ message, type }); };
+
+    /**
+     * [복구] '이 근처에 빠진 말이 있을 수 있어요' 자리만 두 모델이 다시 듣는다(patchTalk의 규칙 그대로: 서로 다른 모델 둘이 같은 말이라고 할 때만).
+     * 찾은 말은 새 문장으로 넣고 그 표시만 지운다. 새 말이 없거나 못 들었으면 대본도 표시도 그대로 두고 알린다.
+     */
+    const restoreMaybe = async (fileId, shown, job) => {
+        const { currentData, fileForAnalysis, duration, signal, fail } = job;
+        const words = savedWords(currentData, duration);
+        const [r] = await listenPlaces(fileForAnalysis, apiKey, [placeOf(words, shown)], { words, second: [], modelId: LISTEN_MODEL, totalDuration: duration, signal, rough: true });
+        if (!r.fill) {
+            fail();
+            if (r.partial) tellGap('못 들었어요. 잠시 뒤 다시 눌러 주세요.', 'error');
+            else tellGap(r.left ? '새로 찾은 말이 없어요. 두 번 들은 글이 서로 달라 넣지 않았어요.' : '새로 찾은 말이 없어요.');
+            return;
+        }
+        const note = shown.from || shown;
+        const done = landGap(fileId, job, (live) => { const l = lineOfFill(live, currentData, r.words, r.fill); return l ? [l] : []; },
+            (notes, _, fresh) => (fresh.length ? notes.filter(n => !(n.why === note.why && n.start === note.start && n.end === note.end)) : notes));
+        if (!done) return;
+        tellGap(done.fresh.length ? `빠진 말 ${done.fresh.length}문장을 넣었어요.` : '새로 찾은 말이 없어요.');
+        afterGap(fileId, job, done);
+    };
+
     /**
      * [마저 듣기] 한도(10분)를 넘어 못 들은 자리 하나를 사용자가 눌러 더 듣는다. 누른 자리만 보내고, 있던 문장은 건드리지 않는다.
      * shown = 화면에 보인 표시(그사이 일부가 채워졌으면 원래보다 좁다), shown.from = 저장된 원래 표시
@@ -2400,39 +2442,33 @@ export const useMediaAnalysis = ({
         const busyKey = `${fileId}|${shown.start}`;
         if (gapBusyRef.current.has(busyKey)) return;
         markGapBusy(busyKey, true);
+        const maybe = shown.why === 'maybe';
         const job = runRetranscribeJob(fileId, {
-            label: '마저 듣기',
-            failPrefix: '마저 듣기 실패',
+            label: maybe ? '복구' : '마저 듣기',
+            failPrefix: maybe ? '복구 실패' : '마저 듣기 실패',
             isTarget: () => false,
-        }, async ({ targetFile, currentData, fileForAnalysis, duration, signal, fail, live, land }) => {
+        }, async (ctx) => {
+            if (maybe) return restoreMaybe(fileId, shown, ctx);
+            const { currentData, fileForAnalysis, duration, signal, fail } = ctx;
             let r = null;
             await resumeGaps(fileForAnalysis, currentData, apiKey, { rest: restForPlace(currentData, shown, duration), signal, onGaps: (x) => { if (x.done) r = x; } });
             if (!r?.listenedSec) { // 요청이 실패했다 — 표시와 단추를 그대로 둔다
                 fail();
-                if (showToast) showToast({ message: '못 들었어요. 잠시 뒤 다시 눌러 주세요.', type: 'error' });
+                tellGap('못 들었어요. 잠시 뒤 다시 눌러 주세요.', 'error');
                 return;
             }
             const note = shown.from || shown;
-            // 듣는 사이 대본을 닫았으면 저장본에 넣는다(지웠으면 아무것도 안 한다)
-            const fileKey = `${targetFile.name}_${targetFile.size}`;
-            const open = liveEntry(fileId);
-            const before = open ? live() : (unsavedRef.current.get(fileKey)?.data || parseCacheEntry(`gemini_analysis_${fileKey}`)?.rawData);
-            if (!Array.isArray(before)) { fail(); return; }
-            const has = new Set(before.map(lineKey));
-            const fresh = sanitizeData(r.addedLines, duration).filter(l => !has.has(lineKey(l)));
-            const clean = land(insertLines(before, fresh));
-            // 원래 표시의 나머지(이미 일부가 채워져 나뉘어 보이던 다른 쪽)는 그대로 못 들은 곳으로 남긴다
-            const others = visibleGapNotes([note], before).filter(n => n.start !== shown.start).map(n => ({ start: n.start, end: n.end, why: n.why, had: 0, ...(n.timed ? { timed: true } : {}) }));
-            putGapNotes(fileId, targetFile, [...replaceNote(gapNotesNow(fileId, targetFile), note, r.notes.filter(n => n.start < shown.end - 1 && shown.start < n.end - 1)), ...others].sort((a, b) => a.start - b.start), shown);
-            persistCache(targetFile, clean, saveStatusOf(clean));
-            if (refreshCacheKeys) refreshCacheKeys();
-            if (showToast) {
-                if (fresh.length) showToast({ message: `마저 들어서 ${fresh.length}문장을 넣었어요.`, type: 'success' });
-                else if (r.notes.some(n => n.why === 'fail' && n.start < shown.end - 1 && shown.start < n.end - 1)) showToast({ message: '들었지만 확인하지 못한 곳이 남았어요.', type: 'error' });
-                else showToast({ message: '들어 봤는데 새로 넣을 말이 없었어요.', type: 'success' });
-            }
-            if (fresh.length) queueFreshSpeechEnds(fileId, targetFile, before, clean, fresh, duration);
-            if (open) resumeAnalysis(fileId, targetFile);
+            const here = r.notes.filter(n => n.start < shown.end - 1 && shown.start < n.end - 1);
+            const done = landGap(fileId, ctx, () => r.addedLines, (notes, before) => {
+                // 원래 표시의 나머지(이미 일부가 채워져 나뉘어 보이던 다른 쪽)는 그대로 못 들은 곳으로 남긴다
+                const others = visibleGapNotes([note], before).filter(n => n.start !== shown.start).map(n => ({ start: n.start, end: n.end, why: n.why, had: 0, ...(n.timed ? { timed: true } : {}) }));
+                return [...replaceNote(notes, note, here), ...others].sort((a, b) => a.start - b.start);
+            }, shown);
+            if (!done) return;
+            if (done.fresh.length) tellGap(`마저 들어서 ${done.fresh.length}문장을 넣었어요.`);
+            else if (here.some(n => n.why === 'fail')) tellGap('들었지만 확인하지 못한 곳이 남았어요.', 'error');
+            else tellGap('들어 봤는데 새로 넣을 말이 없었어요.');
+            afterGap(fileId, ctx, done);
         });
         Promise.resolve(job).finally(() => markGapBusy(busyKey, false));
     };

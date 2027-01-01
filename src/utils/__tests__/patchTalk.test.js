@@ -1,7 +1,7 @@
 // 통째로 빠지는 말 찾아 채우기(2027-01-01). 낱말은 모두 지어낸 것이다.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { wordList, patchPlaces, quietPlaces, extrasIn, settlePlace, agreedRun, needsNote, applyFills, heardNear, dropForeign } from '../patchTalk';
+import { wordList, patchPlaces, quietPlaces, extrasIn, settlePlace, agreedRun, needsNote, applyFills, heardNear, dropForeign, savedWords, placeOf, retimeWords, lineOfFill } from '../patchTalk';
 import { wordsToLines } from '../../services/transcribe1';
 
 const L = (seconds, text) => ({ seconds, text });
@@ -206,4 +206,37 @@ it('배선: Transcribe 1일 때만, 다른 모델에게 물은 뒤에 채운다'
     const src = readFileSync(new URL('../../hooks/useMediaAnalysis.js', import.meta.url), 'utf8');
     expect(src).toMatch(/if \(isWordsModel\(stage1Model\)\) \{\s+const fresh = await askPlaces\(againLines\);[\s\S]{0,90}rescued \+= await patchMissing\(firstLines, againLines, fresh\);/);
     expect(src).toMatch(/dropForeign\(lines, sanitizeData\(second/);
+});
+
+describe("'복구'를 누른 자리: 저장본에는 단어 시각이 없다", () => {
+    const S = (seconds, text) => ({ seconds, text });
+    const at = (text, from, step = 0.4) => text.split(' ').map((raw, i) => ({ raw, s: from + i * step }));
+    it('뒤가 오래 비면 끝 단어를 늘어난 것으로 친다. 바로 이어지면 그대로', () => {
+        const w = savedWords([S(10, 'Zoka mivu.'), S(12, 'Hanu keto.'), S(30, 'Pari.')]);
+        expect(w.map(x => Math.round(x.e * 10) / 10)).toEqual([10.6, 11.2, 12.6, 30, 30.4]);
+    });
+    it('거의 빈 자리는 빈 곳으로, 말 사이의 짧은 자리는 그대로 본다', () => {
+        const w = savedWords([S(10, 'Zoka mivu talen ropi.'), S(40, 'Hanu keto velim dosa.')]);
+        expect(placeOf(w, { start: 13, end: 40 })).toMatchObject({ start: 13, end: 40, quiet: true, at: 3 });
+        expect(placeOf(w, { start: 10.6, end: 12 }).quiet).toBeUndefined();
+    });
+    it('같은 말의 시각을 옮기고, 사이에 낀 단어는 고르게 나눈다', () => {
+        const w = savedWords([S(10, 'Zoka mivu talen ropi gabu nolde.'), S(20, 'Hanu keto.')]);
+        const r = retimeWords(w, { start: 10, end: 14 }, [...at('Zoka mivu', 10.2), ...at('sibu', 12), ...at('gabu nolde.', 16)]);
+        expect(r.slice(0, 6).map(x => Math.round(x.s * 10) / 10)).toEqual([10.2, 10.6, 12.4, 14.2, 16, 16.4]);
+        expect(r[7].s).toBe(w[7].s); // 짝이 없으면 어림 그대로
+    });
+    it('앞에서도 한 같은 말에는 시각을 빌려 주지 않는다(문장의 시작 시각은 믿는다)', () => {
+        const w = savedWords([S(35, 'Hanu keto.'), S(36, 'Sibu rolan feku.'), S(50, 'Zoka mivu.'), S(54, 'Hanu keto.'), S(55, 'Pari luno bexa.')]);
+        const heard = [...at('Zoka mivu.', 50), ...at('Hanu keto. Sibu rolan feku.', 51.5), ...at('Hanu keto. Pari luno bexa.', 54)];
+        const r = retimeWords(w, { start: 50, end: 54.5 }, heard);
+        expect(r.slice(0, 5).map(x => x.s)).toEqual(w.slice(0, 5).map(x => x.s));
+        expect(extrasIn(r, { start: 50, end: 54.5 }, heard).map(x => x.words.map(y => y.raw).join(' '))).toEqual(['Hanu keto. Sibu rolan feku.']); // 시각을 잘못 빌리면 빈 배열
+    });
+    it('새 문장 하나로 만들고, 앞 문장이 그사이 바뀌었으면 만들지 않는다', () => {
+        const lines = [{ ...S(10, 'Zoka mivu talen ropi.'), translation: '번역', isAnalyzed: true }, S(13, 'Hanu keto.')];
+        const w = savedWords(lines), f = { at: 3, s: 20, words: [{ raw: 'Sibu' }, { raw: 'rolan' }, { raw: 'feku.' }] };
+        expect(lineOfFill(lines, lines, w, f)).toMatchObject({ seconds: 12.9, text: 'Sibu rolan feku.', o: 'Sibu rolan feku.', isAnalyzed: false, translation: '', suspectMark: { by: ['rescue'] } });
+        expect(lineOfFill([{ ...lines[0], text: 'Zoka.' }, lines[1]], lines, w, f)).toBe(null);
+    });
 });

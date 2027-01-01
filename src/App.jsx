@@ -56,8 +56,9 @@ import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useFavorites } from './hooks/useFavorites';
 import { useAppUpdate } from './hooks/useAppUpdate';
 import { useBackButton } from './hooks/useBackButton';
+import { usePreviewPlayer } from './hooks/usePreviewPlayer';
 import { formatClock } from './utils/timeUtils';
-import { gapNotesByIndex } from './services/gapRelisten';
+import { gapNotesByIndex, GAP_HEAR_PAD_SEC } from './services/gapRelisten';
 import { ANALYSIS_VERSION } from './services/prompts';
 
 // Components
@@ -300,11 +301,6 @@ const App = () => {
 
   // 글이 오래 빈 곳 표시: 그 자리(다음 문장 바로 앞)에 얇은 줄. 그사이 문장이 채워지면 저절로 사라진다(services/gapRelisten)
   const gapNotesAt = useMemo(() => gapNotesByIndex(activeFile?.gapNotes, transcriptData), [activeFile?.gapNotes, transcriptData]);
-
-  const gapNoteLine = (n) => (
-    <GapNote key={n.start} note={n} busy={gapBusy.has(`${activeFileId}|${n.start}`)}
-      onListen={() => listenGap(activeFileId, n)} onClose={() => dismissGapNote(activeFileId, n.from)} />
-  );
 
   // [자동 업데이트] 배포된 새 번들 감지 → 새로고침 안내 배너
   const updateReady = useAppUpdate();
@@ -791,6 +787,19 @@ const App = () => {
     const v = videoRef.current;
     if (v && !v.paused) togglePlay();
   }, [videoRef, togglePlay]);
+
+  // '빠진 말이 있을 수 있어요' 줄을 누르면 그 자리의 소리만 낸다(요청 없음). 반복·대사만이 자리를 옮기지 않게 미리 듣기 재생기를 쓴다
+  const gapPreview = usePreviewPlayer(mediaUrl, { onStart: pauseMainPlayer, rate: playbackRate });
+  const stopGapPreview = gapPreview.stop;
+  useEffect(() => { stopGapPreview(); }, [isPlaying, activeFileId, stopGapPreview]); // 본 영상을 틀거나 다른 대본으로 가면 멈춘다
+  const playGap = (n) => {
+    if (!gapPreview.available) { showToast({ message: '소리를 읽을 수 없어요. 하단 "연결하기"로 원본 파일을 연결해 주세요.', type: 'error' }); return; }
+    gapPreview.play(n.start - GAP_HEAR_PAD_SEC, n.end + GAP_HEAR_PAD_SEC, n.start);
+  };
+  const gapNoteLine = (n) => (
+    <GapNote key={n.start} note={n} busy={gapBusy.has(`${activeFileId}|${n.start}`)} playing={gapPreview.playing === n.start} onPlay={() => playGap(n)}
+      onListen={() => listenGap(activeFileId, n)} onClose={() => dismissGapNote(activeFileId, n.from)} />
+  );
 
   // 휴지통(삭제 문장) — 현재 파일 기준 (원시값 의존으로 컴파일러 경고 회피)
   const trashName = activeFile?.file?.name || '';
