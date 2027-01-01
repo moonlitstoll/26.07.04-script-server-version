@@ -3,6 +3,8 @@
 // 찾기: '두 번 듣기'의 둘째 글이 같은 자리에서 3단어 넘게 더 길다. 시각은 보지 않고 글의 순서로만 맞댄다(둘째 모델은 시각이 몇 분씩 어긋난다).
 //   앞뒤가 지금 대본과 맞물리는 자리만 본다 — 맨 앞·맨 끝의 덩이는 둘째가 지어낸 말과 가를 수 없다(조용한 산책 영상의 첫머리 안내 말).
 //   길게 늘어난 단어로도 찾아 봤지만 136곳에서 채울 말이 0곳이라 버렸다.
+//   두 모델이 함께 놓친 말은 대본이 8~60초 빈 곳에서 찾는다(quietPlaces). 말하는 영상 12편에는 그런 곳이 거의 없고, 옛 영화에는 96곳 있었는데
+//   그중 자막에 말이 있는 18곳을 다시 들으니 Transcribe 1이 15곳에서 말을 적었고 8곳은 두 모델이 같았다. 말 없는 38곳에서는 각각 6곳·1곳뿐.
 // 채우기: 그 자리만 앞뒤를 붙여 다시 듣고, **서로 다른 모델 둘이 같은 말이라고 할 때만** 넣는다. 있던 단어는 지우거나 바꾸지 않는다.
 // 못 채웠으면 '이 근처에 빠진 말이 있을 수 있어요'로 남긴다.
 // 기준 근거는 docs/작업기록.md 「통째로 빠지는 말 줄이기」.
@@ -13,6 +15,8 @@ export const PATCH_MIN_WORDS = 3;
 export const PATCH_PAD_SEC = 5;         // 앞뒤로 붙이는 소리. 0.5초만 붙이면 세 모델 다 엉뚱하게 적었다
 export const PATCH_WIDE_SEC = 9;        // Transcribe 1에는 더 넓게도 들려 준다 — 자르는 자리만 달라져도 못 적던 말을 적는다(채운 곳 13 → 25)
 export const PATCH_MAX_SEC = 40;        // 한 곳이 이보다 길면 짧게 자를 수 없다
+export const QUIET_MIN_SEC = 8;         // 이만큼 글이 비면 다시 들어 본다
+export const QUIET_MAX_SEC = 60;        // 이보다 길면 받아쓴 직후의 '빈 곳 다시 듣기'가 맡는다
 const MAX_EXTRA = 300;
 const SENT_END = /[.?!…。？！]["'”’)\]]*$/;
 const EN_NUM = /^(zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|point|and|first|second|third|percent|dollars?|o'clock)$/;
@@ -87,12 +91,34 @@ export function patchPlaces(words, second) {
     return merged;
 }
 
+/** 대본이 잠깐 빈 곳. 말이 있다는 근거는 아직 없으니(quiet) 다시 들어 Transcribe 1이 말을 적을 때만 알린다. words에 진짜 단어 시각이 있어야 한다 */
+export function quietPlaces(words) {
+    return words.slice(1).flatMap((next, at) => {
+        const w = words[at], start = Math.min(w.e, w.s + 1.5); // 늘어난 단어가 빈 곳을 가리지 않게
+        const sec = next.s - start;
+        return sec >= QUIET_MIN_SEC && sec < QUIET_MAX_SEC ? [{ start, end: next.s, words: 0, known: false, quiet: true, at }] : [];
+    });
+}
+
+// 빈 곳에서 들린 말. 둘레에 말이 적어 앞뒤가 안 맞물릴 수 있으니, 시각이 있는 글은 시각으로, 없는 글은 둘레의 말만 빼고 본다
+function quietExtras(words, place, heard, pad) {
+    const tok = pickTok([words.map(w => w.raw).join(' ')]);
+    const A = [...words.keys()].filter(i => words[i].e > place.start - pad - 1 && words[i].s < place.end + pad + 1).flatMap(i => tok(words[i].raw).map(w => ({ w: canon(w), i })));
+    const B = heard.flatMap((h, i) => tok(h.raw).map(w => ({ w: canon(w), i })));
+    const blocks = matchingBlocks(A.map(a => a.w), B.map(b => b.w)).filter(([i, j, k]) => k > 1 || (k === 1 && (i === 0 || j === 0 || i === A.length - 1 || j === B.length - 1)));
+    const before = blocks.filter(([i]) => A[i].i <= place.at).pop(), after = blocks.find(([i]) => A[i].i > place.at);
+    const mine = B.slice(before ? before[1] + before[2] : 0, after ? after[1] : B.length)
+        .filter(b => heard[b.i].s === undefined || !heard.timed || (heard[b.i].s > place.start - 0.3 && heard[b.i].s < place.end - 0.1));
+    return mine.length >= PATCH_MIN_WORDS ? [{ at: place.at, lost: 0, words: mine.map(b => ({ w: b.w, raw: heard[b.i].raw, s: heard[b.i].s, i: b.i })) }] : [];
+}
+
 /**
- * 다시 들은 글(heard = [{ raw, s? }])에서, 그 자리 대본보다 더 있는 말. 앞뒤가 대본과 맞물린 것만.
+ * 다시 들은 글(heard = [{ raw, s? }], 단어마다 시각이 있으면 heard.timed)에서, 그 자리 대본보다 더 있는 말. 앞뒤가 대본과 맞물린 것만.
  * @returns {{ at, lost, words:[{raw,w,s}] }[]} at = 대본의 몇 번째 단어 뒤에 들어가나, lost = 그 자리에서 대본과 다르게 적힌 단어 수
  */
 export function extrasIn(words, place, heard, pad = PATCH_PAD_SEC) {
     if (!heard?.length) return [];
+    if (place.quiet) return quietExtras(words, place, heard, pad);
     const tok = pickTok([words.map(w => w.raw).join(' ')]);
     const from = place.start - pad - 1, to = place.end + pad + 1;
     const idx = [...words.keys()].filter(i => words[i].e > from && words[i].s < to);
@@ -130,9 +156,10 @@ export function agreedRun(x, y) {
 
 /**
  * 한 자리의 결론. listens = [{ model, extras, fresh }] — 앞쪽일수록 글자·시각을 더 믿는다. fresh = 그 자리만 다시 들은 글(긴 둘째 글은 아님).
+ * 빈 곳(place.quiet)에서는 둘째 모델이 지어내기도 해서(말 없는 38곳 중 13곳) Transcribe 1이 적은 말만 남은 말로 친다.
  * @returns {{ fill: {at, words, s}|null, left: boolean }} left = 넣고도(또는 못 넣고) 더 들린 말이 남았다
  */
-export function settlePlace(listens) {
+export function settlePlace(listens, place = {}) {
     let fill = null;
     for (let i = 0; i < listens.length; i++) for (let j = i + 1; j < listens.length; j++) {
         if (listens[i].model === listens[j].model) continue;
@@ -145,7 +172,7 @@ export function settlePlace(listens) {
             }
         }
     }
-    const more = Math.max(0, ...listens.filter(l => l.fresh).flatMap(l => l.extras.map(x => x.words.length - x.lost)));
+    const more = Math.max(0, ...listens.filter(l => l.fresh && (!place.quiet || l.model === 'words')).flatMap(l => l.extras.map(x => x.words.length - x.lost)));
     return { fill, left: fill ? fill.rest >= PATCH_MIN_WORDS : more >= PATCH_MIN_WORDS };
 }
 
@@ -154,7 +181,7 @@ export function settlePlace(listens) {
  * 일부만 같은 말 10곳, 없는 말 17곳이었다 — 절반쯤은 헛알림이지만, 말없이 빠뜨리는 것보다 낫다고 보고 알린다.
  * 대본 다른 곳에 이미 있는 말이면(시각만 어긋남) 알리지 않는다.
  */
-export const needsNote = (place, result) => result.left || (!result.fill && !place.known);
+export const needsNote = (place, result) => result.left || (!result.fill && !place.known && !place.quiet);
 
 const fresh = (l) => { const d = withoutSpeechEnd(unanalyzed(l)); delete d.suspectMark; return d; };
 const at2 = (sec) => Math.round(sec * 100) / 100; // 시각 글자(초 둘째 자리)와 같은 값으로
@@ -180,7 +207,7 @@ export function applyFills(live, lines, words, fills) {
         const mid = f.words.map(x => x.raw).join(' ');
         const mark = (l) => ({ ...l, suspectMark: { t: l.text, w: [], by: ['rescue'] } });
         const atEnd = w.at === raws.length - 1;
-        if (atEnd && SENT_END.test(w.raw)) {
+        if (atEnd && (SENT_END.test(w.raw) || f.place?.quiet)) {
             next.splice(k + 1, 0, mark(withStart(withText(fresh(next[k]), mid), at2(begin))));
             added++;
             continue;

@@ -1247,7 +1247,7 @@ export async function listenAgain(file, apiKey, modelId, opts = {}) {
 }
 
 /**
- * [빠진 말 채우기] 둘째 글에만 말이 더 있는 자리(utils/patchTalk#patchPlaces)를 짧게 잘라 다시 듣는다.
+ * [빠진 말 채우기] 둘째 글에만 말이 더 있는 자리(utils/patchTalk#patchPlaces)와 잠깐 빈 곳(quietPlaces)을 짧게 잘라 다시 듣는다.
  * 한 곳에 Transcribe 1 한 번(넓게) + 둘째 모델 한 번, 그래도 둘이 같은 말이 없으면 Transcribe 1을 좁게 한 번 더. 한 곳 3~4원.
  * @returns {Promise<Array<{place, fill, left, failed}>>}
  */
@@ -1265,7 +1265,7 @@ export async function listenPlaces(file, apiKey, places, { words, second, modelI
         try {
             const part = await blobToGeminiPart(await extractSegmentWav(audioBlob, from, sec), apiKey);
             let heard;
-            if (asWords) heard = (await transcribeWords(part, apiKey, { offset: from, signal })).words.map(w => ({ raw: w.w, s: w.s }));
+            if (asWords) heard = Object.assign((await transcribeWords(part, apiKey, { offset: from, signal })).words.map(w => ({ raw: w.w, s: w.s })), { timed: true });
             else {
                 const lines = await transcribeStream(model, [part, buildStage1Prompt(sec, false)], { segDuration: sec, offset: from, hardLimit: totalDuration, signal });
                 if (lines.dupDropped >= 2) return null; // 같은 말을 되풀이한 답
@@ -1286,11 +1286,11 @@ export async function listenPlaces(file, apiKey, places, { words, second, modelI
             const k = cursor++;
             const place = places[k];
             const got = await Promise.all([hear(place, PATCH_WIDE_SEC, true), hear(place, PATCH_PAD_SEC, false)]);
-            const known = { model: 'text', fresh: false, extras: extrasIn(words, place, heardNear(second, place)) };
-            let r = settlePlace([...got.filter(Boolean), known]);
+            const known = { model: 'text', fresh: false, extras: place.quiet ? [] : extrasIn(words, place, heardNear(second, place)) };
+            let r = settlePlace([...got.filter(Boolean), known], place);
             if (!r.fill && known.extras.length + (got[1]?.extras.length || 0) > 0) {
                 got.push(await hear(place, PATCH_PAD_SEC, true));
-                r = settlePlace([got[2], got[0], got[1], known].filter(Boolean));
+                r = settlePlace([got[2], got[0], got[1], known].filter(Boolean), place);
             }
             out[k] = { place, ...r, failed: got.every(g => !g) };
         }

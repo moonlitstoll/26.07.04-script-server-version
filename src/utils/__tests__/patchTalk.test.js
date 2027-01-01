@@ -1,7 +1,7 @@
 // 통째로 빠지는 말 찾아 채우기(2027-01-01). 낱말은 모두 지어낸 것이다.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { wordList, patchPlaces, extrasIn, settlePlace, agreedRun, needsNote, applyFills, heardNear, dropForeign } from '../patchTalk';
+import { wordList, patchPlaces, quietPlaces, extrasIn, settlePlace, agreedRun, needsNote, applyFills, heardNear, dropForeign } from '../patchTalk';
 import { wordsToLines } from '../../services/transcribe1';
 
 const L = (seconds, text) => ({ seconds, text });
@@ -74,6 +74,36 @@ describe('두 듣기가 같은 말이라고 할 때만 채운다', () => {
         // 두 단어마다 하나씩 다르면(넷에 셋만 같음) 같은 말이 아니다
         expect(agreedRun({ words: 'a b X c d Y e f'.split(' ').map(w => ({ w })) }, { words: 'a b P c d Q e f'.split(' ').map(w => ({ w })) })).toBe(null);
         expect(agreedRun(x, { words: 'a b y z q'.split(' ').map(w => ({ w })) })).toBe(null);
+    });
+});
+
+describe('두 모델이 함께 놓친 말 — 대본이 잠깐 빈 곳', () => {
+    const two = [L(0, 'Âd zụru jix gerẩz wotỳ'), L(30, 'Qaw wẵrub dộj pốjy.')];
+    const span = (t0, n) => Array.from({ length: n }, (_, i) => [t0 + i * 0.4, t0 + i * 0.4 + 0.4]);
+    const words = wordList(two, [[...span(0, 4), [1.6, 9]], span(30, 4)]); // 마지막 단어가 9초까지 늘어나 있다
+    const [q] = quietPlaces(words);
+    const timed = (t, s) => Object.assign(heard(t, s), { timed: true });
+    it('8초 넘고 1분 안 되게 빈 곳. 늘어난 단어는 1.5초까지만 말로 본다', () => {
+        expect(quietPlaces(words)).toHaveLength(1);
+        expect(q).toMatchObject({ at: 4, end: 30, quiet: true });
+        expect(q.start).toBeCloseTo(3.1);
+        expect(quietPlaces(wordList(two, [span(0, 5), span(9, 4)]))).toEqual([]);
+        expect(quietPlaces(wordList(two, [span(0, 5), span(70, 4)]))).toEqual([]);
+    });
+    it('둘레의 말이 하나도 안 들려도 시각으로 자리를 알고, 둘레의 말은 새 말로 치지 않는다', () => {
+        expect(extrasIn(words, q, timed('Bặq rũn tởv sẳm.', 15))[0]).toMatchObject({ at: 4, words: [{ raw: 'Bặq' }, { raw: 'rũn' }, { raw: 'tởv' }, { raw: 'sẳm.' }] });
+        expect(extrasIn(words, q, heard('zụru jix gerẩz wotỳ Bặq rũn tởv sẳm. Qaw wẵrub dộj'))[0].words.map(w => w.raw)).toEqual(['Bặq', 'rũn', 'tởv', 'sẳm.']);
+        expect(extrasIn(words, q, timed('Kẻo mừng nụv hẹz', 30.5))).toEqual([]); // 빈 곳 밖의 말을 다르게 들은 것
+    });
+    it('둘이 같으면 새 문장으로 넣고, Transcribe 1만 들었으면 알리고, 둘째 모델만 적었으면 넘긴다', () => {
+        const a = extrasIn(words, q, timed('Bặq rũn tởv sẳm.', 15)), b = extrasIn(words, q, heard('Bặq rũn tởv sẳm.'));
+        const r = settlePlace([lis('words', a), lis('text', b)], q);
+        const { data } = applyFills(two, two, words, [{ ...r.fill, place: q }]);
+        expect(data.map(d => [d.seconds, d.text])).toEqual([[0, two[0].text], [15, 'Bặq rũn tởv sẳm.'], [30, two[1].text]]);
+        expect(needsNote(q, r)).toBe(false);
+        expect(needsNote(q, settlePlace([lis('words', a), lis('text', [])], q))).toBe(true);
+        expect(needsNote(q, settlePlace([lis('words', []), lis('text', b)], q))).toBe(false);
+        expect(needsNote(q, settlePlace([lis('words', []), lis('text', [])], q))).toBe(false);
     });
 });
 

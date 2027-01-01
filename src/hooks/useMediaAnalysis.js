@@ -22,7 +22,7 @@ import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
 import { askSuspects, applySuspectMarks, listensTwice, LISTEN_MODEL } from '../services/suspectCheck';
-import { wordList, patchPlaces, needsNote, applyFills, dropForeign, PATCH_MAX_SEC } from '../utils/patchTalk';
+import { wordList, patchPlaces, quietPlaces, needsNote, applyFills, dropForeign, PATCH_MAX_SEC } from '../utils/patchTalk';
 import { listenFlagsCovered } from '../utils/transcriptDiff';
 import { choiceItems, pickedBlocks } from '../utils/retranscribeChoice';
 
@@ -784,27 +784,28 @@ export const useMediaAnalysis = ({
             landLines(fresh.length ? insertLines(live, fresh) : null, notes);
             return fresh;
         };
-        // ② 둘째 글에만 말이 더 있는 자리를 짧게 다시 듣고 채우거나 알린다. 위에서 이미 다룬 자리는 뺀다.
-        // 1분에 한 곳까지만 듣고(말이 많이 빠진 곳부터) 나머지는 알리기만 한다. 반환 = 채운 곳 수
+        // ② 둘째 글에만 말이 더 있는 자리와 잠깐(8~60초) 빈 곳을 짧게 다시 듣고 채우거나 알린다. 위에서 이미 다룬 자리는 뺀다.
+        // 1분에 한 곳까지만 듣는다(말이 많이 빠진 곳 → 긴 빈 곳 차례). 못 들은 곳은 둘째 글에 말이 있던 자리만 알린다. 반환 = 채운 곳 수
         const patchMissing = async (firstLines, heard, fresh) => {
             if (signal.aborted || !nowLines()) return 0;
             const words = wordList(firstLines, lines.map(spansOf || (() => null)), duration);
             const told = gapNotesNow(idNow(), sourceFile);
-            const spots = patchPlaces(words, heard)
+            const sure = patchPlaces(words, heard);
+            const spots = [...sure, ...quietPlaces(words).filter(q => !sure.some(p => p.start < q.end && q.start < p.end))]
                 .filter(p => !told.some(n => n.start <= p.end && p.start <= n.end) && !fresh.some(l => l.seconds >= p.start - 5 && l.seconds <= p.end + 5));
             if (!spots.length) return 0;
-            const short = spots.filter(p => p.end - p.start <= PATCH_MAX_SEC).sort((a, b) => b.words - a.words).slice(0, Math.max(6, Math.ceil(duration / 60)));
+            const short = spots.filter(p => p.quiet || p.end - p.start <= PATCH_MAX_SEC).sort((a, b) => b.words - a.words || (b.end - b.start) - (a.end - a.start)).slice(0, Math.max(6, Math.ceil(duration / 60)));
             const settled = await listenPlaces(fileForAnalysis, apiKey, short, { words, second: heard, modelId: LISTEN_MODEL, totalDuration: duration, signal, audio });
             const live = nowLines();
             if (signal.aborted || !live) return 0;
             const { data, missed, added } = applyFills(live, lines, words, settled.filter(r => r.fill).map(r => ({ ...r.fill, place: r.place })));
             const tell = new Set([
-                ...spots.filter(p => !short.includes(p) && !p.known),
-                ...settled.filter(r => needsNote(r.place, r) || (r.failed && !r.place.known)).map(r => r.place),
+                ...spots.filter(p => !short.includes(p) && !p.known && !p.quiet),
+                ...settled.filter(r => needsNote(r.place, r) || (r.failed && !r.place.known && !r.place.quiet)).map(r => r.place),
                 ...missed.map(f => f.place),
             ]);
             const maybe = [...tell].map(p => ({ start: p.start, end: p.end, why: 'maybe', had: data.filter(d => d.seconds > p.start + 1 && d.seconds < p.end - 1).length }));
-            console.log(`[딱지] 빠진 말 의심 ${spots.length}곳 중 ${short.length}곳 다시 들어 ${added}곳 채움, 알림 ${maybe.length}곳`);
+            console.log(`[딱지] 빠진 말 의심 ${spots.length}곳(빈 곳 ${spots.filter(p => p.quiet).length}) 중 ${short.length}곳 다시 들어 ${added}곳 채움, 알림 ${maybe.length}곳`);
             if (maybe.length || added) landLines(added ? data : null, [...gapNotesNow(idNow(), sourceFile), ...maybe].sort((a, b) => a.start - b.start));
             return added;
         };
