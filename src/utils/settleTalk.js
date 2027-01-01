@@ -1,0 +1,339 @@
+// 갈린 말 가리기(2027-01-02, 1단계가 Transcribe 1일 때만). 순수 모듈 — 소리를 자르고 보내는 일은 gemini.js#hearClips.
+// 까닭: '두 번 듣기'는 두 글이 다르다는 것만 알아 표시만 붙였다. 누가 맞는지는 셋째가 들어야 안다.
+// 하는 일: ①첫 글(대본)과 둘째 글이 다르게 적은 자리를 글의 순서로 찾아 짧은 토막으로 묶는다(disputes → clipsOf)
+//   ②그 토막만 값싼 모델(quick)이 듣고, 그래도 둘이 같은 말이 없는 칸이 있으면 가장 잘 듣는 모델(best)도 듣는다
+//   ③낱말 칸마다 투표한다(settleClip): 둘이 같은 말이면 그 말, 다 다르면 best의 말로 바꾸되 표시를 남긴다
+// 시각은 믿지 않는다 — 다른 글은 모두 순서로만 맞댄다.
+import { tokens, enTokens, canon, isVietnameseScript, matchingBlocks } from './transcriptDiff';
+import { splitWords, unanalyzed, withText, withoutSpeechEnd } from './sentenceEdit';
+
+export const CLIP_PAD_SEC = 4;      // 앞뒤로 붙이는 소리(맞물릴 낱말이 있어야 자리를 안다)
+export const CLIP_JOIN_SEC = 6;     // 이보다 가까운 갈린 자리는 한 토막으로
+export const CLIP_MAX_SEC = 40;
+export const HOLE_WORDS = 40;
+const WINDOW_WORDS = 14;            // 토막 앞뒤로 더 보는 대본 낱말 수
+const SENT_END = /[.?!…。？！]["'”’)\]]*$/;
+
+const EXPAND = { "'m": ['am'], "'re": ['are'], "'ll": ['will'], "'ve": ['have'], "'d": ["'d"], "'s": ["'s"] };
+const SAME = { okay: 'ok', yeah: 'yes', yep: 'yes', "'cause": 'because', cause: 'because', cuz: 'because', em: 'them', til: 'until', till: 'until', alright: 'allright' };
+// 줄임말을 풀어 적은 것뿐인 차이를 없앤다(don't ↔ do not)
+function enPlain(text) {
+    return enTokens(text).flatMap(t => {
+        if (t === "won't") return ['will', 'not'];
+        if (t === "can't" || t === 'cannot') return ['can', 'not'];
+        if (t.endsWith("n't")) return [t.slice(0, -3), 'not'];
+        const m = t.match(/^(.+)('(?:m|re|ll|ve|d|s))$/);
+        return m ? [m[1], ...EXPAND[m[2]]] : [SAME[t] || t];
+    });
+}
+const pickTok = (texts) => (isVietnameseScript(texts) ? (t) => tokens(t).map(canon) : enPlain);
+const toks = (raws, tok) => raws.flatMap((raw, i) => tok(raw).map(w => ({ w, i })));
+const glue = (list) => list.map(x => x.w).join('');
+
+/** 대본과 둘째 글을 통째로 한 번 맞댄다(둘째 글의 시각은 몇 분씩 어긋나기도 해서 순서로만) */
+export function alignSecond(words, second) {
+    const tok = pickTok([words.map(w => w.raw).join(' ')]);
+    const raws = (second || []).flatMap(l => splitWords(l.text));
+    const A = toks(words.map(w => w.raw), tok), B = toks(raws, tok);
+    return { tok, A, B, raws, blocks: matchingBlocks(A.map(x => x.w), B.map(x => x.w)) };
+}
+
+/** 두 글이 다르게 적은 자리 [{ from, to, size }] — 대본 단어 번호 [from, to). from = to면 둘째 글에만 말이 있는 자리(from 단어 앞) */
+export function disputes(words, { A, B, blocks }) {
+    const out = [];
+    if (!A.length || !B.length) return out;
+    let pa = 0, pb = 0, first = true;
+    for (const [i, j, k] of blocks) {
+        // 맨 앞·맨 끝의 덩이는 둘째가 지어낸 말과 가를 수 없다. 대본 쪽에만 있는 말은 본다
+        if ((i > pa || j > pb) && !((first || !k) && i === pa) && glue(A.slice(pa, i)) !== glue(B.slice(pb, j))) {
+            const from = A[pa]?.i ?? words.length, to = i > pa ? A[i - 1].i + 1 : from;
+            // 둘째가 길게 통째로 안 적은 곳은 견줄 글이 없는 것이다(다른 나라 말로 적었거나 끊김) — 대본이 틀렸다는 근거가 아니다
+            const hole = i - pa >= HOLE_WORDS && (j - pb) * 5 < i - pa;
+            out.push({ from, to, size: Math.max(i - pa, j - pb), ...(hole && { hole }) });
+        }
+        pa = i + k; pb = j + k; first = false;
+    }
+    return out;
+}
+
+/** 갈린 자리들 → 들을 토막 [{ start, end, from, to, size }] (시각 차례). start·end는 말이 있는 자리(앞뒤 여유는 들을 때 붙인다) */
+export function clipsOf(words, spots, { join = CLIP_JOIN_SEC, max = CLIP_MAX_SEC } = {}) {
+    const out = [];
+    // 한 자리가 너무 길면 대본의 낱말 시각으로 나눈다
+    const short = spots.filter(d => !d.hole).flatMap(d => {
+        const parts = [];
+        let from = d.from;
+        for (let i = d.from + 1; i < d.to; i++) if (words[i].e - words[Math.max(0, from - 1)].s > max - 4) { parts.push({ from, to: i, size: i - from }); from = i; }
+        return [...parts, { ...d, from, size: parts.length ? Math.max(1, d.to - from) : d.size }];
+    });
+    for (const d of short) {
+        const a = words[Math.max(0, d.from - 1)], b = words[Math.min(words.length - 1, d.to)];
+        const p = { start: a.s, end: Math.max(a.e, b.e), from: d.from, to: d.to, size: d.size || 1 };
+        const last = out[out.length - 1];
+        if (last && p.start - last.end <= join && p.end - last.start <= max) {
+            last.end = Math.max(last.end, p.end); last.to = Math.max(last.to, p.to); last.size += p.size;
+        } else out.push(p);
+    }
+    return out;
+}
+
+// 글자가 얼마나 비슷한가(0~1). 비슷한 말끼리 같은 칸에 오게 한다(lamp ↔ lamb)
+const simCache = new Map();
+function similar(a, b) {
+    const key = `${a}\n${b}`;
+    if (simCache.has(key)) return simCache.get(key);
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+        const row = [i];
+        for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = row;
+    }
+    const v = 1 - prev[b.length] / Math.max(1, a.length, b.length);
+    if (simCache.size > 50000) simCache.clear();
+    simCache.set(key, v);
+    return v;
+}
+
+/**
+ * 대본 낱말(A)을 축으로 다른 글(B)을 칸에 맞춘다.
+ * @returns {{ at: (number|null|undefined)[], gap: (number[]|undefined)[] }} at[i] = A[i] 칸에 온 B 번호(없으면 null), gap[i] = A[i] 앞에 더 있는 B 번호들.
+ * undefined = 그 글이 듣기 전이거나 끝난 뒤의 칸(편을 들지 않는다)
+ */
+export function seat(A, B) {
+    // 더 있는 말은 첫 낱말만 값을 치르고 이어지는 낱말은 거의 거저다 — 길게 빠진 말 때문에 뒤쪽을 통째로 못 맞추는 일이 없게
+    const n = A.length, m = B.length, SKIP = 0.6, MORE = 0.03;
+    const grid = (Kind) => Array.from({ length: n + 1 }, () => new Kind(m + 1));
+    const cost = grid(Float64Array), run = grid(Float64Array), how = grid(Uint8Array), on = grid(Uint8Array); // run = '더 있는 말'을 잇는 중의 값
+    for (let i = 0; i <= n; i++) run[i][0] = Infinity;
+    for (let j = 1; j <= m; j++) { cost[0][j] = run[0][j] = j * MORE; how[0][j] = 2; on[0][j] = j > 1 ? 1 : 0; }
+    for (let i = 1; i <= n; i++) {
+        cost[i][0] = i * SKIP; how[i][0] = 1;
+        for (let j = 1; j <= m; j++) {
+            const open = cost[i][j - 1] + (i < n ? SKIP : MORE), go = run[i][j - 1] + MORE;
+            run[i][j] = Math.min(open, go); on[i][j] = go < open ? 1 : 0;
+            const same = cost[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1 - 0.6 * similar(A[i - 1], B[j - 1]));
+            const drop = cost[i - 1][j] + SKIP, best = Math.min(same, drop, run[i][j]);
+            cost[i][j] = best; how[i][j] = best === drop ? 1 : best === run[i][j] ? 2 : 0;
+        }
+    }
+    const at = new Array(n).fill(null), gap = Array.from({ length: n + 1 }, () => []);
+    for (let i = n, j = m; i || j;) {
+        const h = how[i][j];
+        if (h === 1) i--;
+        else if (h === 2) { let more = true; while (more && j) { more = on[i][j] === 1; gap[i].unshift(--j); } }
+        else at[--i] = --j;
+    }
+    const lo = at.findIndex(x => x !== null), hi = at.findLastIndex(x => x !== null);
+    return { at: at.map((x, i) => (lo >= 0 && i >= lo && i <= hi ? x : undefined)), gap: gap.map((x, i) => (lo >= 0 && i > lo && i <= hi ? x : undefined)) };
+}
+
+/** 편의 무게. 둘이 같으면 누가 뭐라 해도 그쪽, 다 다르면 가장 잘 듣는 모델, 그 모델이 안 들었으면 대본 그대로 */
+export const VOTE = { first: 1, second: 0.95, quick: 0.9, best: 1.5 };
+// '안 들렸다'는 말했다는 쪽의 절반으로 친다: 잡음·겹친 말은 여러 모델이 함께 놓치지만, 없는 말을 여럿이 똑같이 지어내지는 않는다
+const SILENCE = 0.5;
+
+/**
+ * 한 토막의 결론을 낱말 칸마다 투표로 낸다. aligned = alignSecond의 답, heard = { quick?: 글, best?: 글 }(그 토막만 들은 모델들의 글).
+ * @returns {{ edits: {from, to, raws, sure}[], open: number, alone: number[] }} from·to = 대본 단어 번호.
+ *   sure = 둘 이상이 그 말을 함. open = 아무도 편이 안 모인 칸 수(더 잘 듣는 모델에게 물을 까닭), alone = 결론을 한 모델만 말한 대본 단어 번호
+ */
+export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, blocks }, heard) {
+    const out = { edits: [], open: 0, alone: [] };
+    const inClip = (i) => i >= clip.from - 1 && i <= clip.to;
+    const lo = Math.max(0, clip.from - WINDOW_WORDS), hi = Math.min(words.length, clip.to + WINDOW_WORDS);
+    const t0 = all.findIndex(x => x.i >= lo), t1 = all.findLastIndex(x => x.i < hi) + 1;
+    if (t0 < 0 || t1 <= t0) return out;
+    const A = all.slice(t0, t1).map(x => x.w);
+    // 둘째 글에서 이 토막에 맞물리는 데만
+    const to2 = (i) => { const b = blocks.find(([x, , k]) => i >= x && i < x + k); return b ? b[1] + i - b[0] : null; };
+    let p = t0, q = t1 - 1;
+    while (p >= 0 && to2(p) === null) p--;
+    while (q < all.length && to2(q) === null) q++;
+    const b0 = p < 0 ? 0 : to2(p), b1 = q >= all.length ? B.length : to2(q) + 1;
+    const voters = [{ id: 'second', raws: secondRaws, list: B.slice(b0, b1).slice(0, 600) }];
+    for (const id of ['quick', 'best']) {
+        const raws = splitWords(heard?.[id]);
+        if (raws.length) voters.unshift({ id, raws, list: toks(raws, tok) }); // 앞쪽일수록 글자를 먼저 빌린다
+    }
+    if (voters.length < 2) return out;
+    for (const v of voters) Object.assign(v, seat(A, v.list.map(x => x.w)));
+    // ① 낱말 칸과 그 앞 사이 칸마다 표를 센다
+    const count = (mine, says) => {
+        const score = new Map([[mine, { n: VOTE.first * (mine ? 1 : SILENCE), who: 1, by: null }]]);
+        for (const s of says) {
+            const c = score.get(s.text) || { n: 0, who: 0, by: null };
+            score.set(s.text, { n: c.n + VOTE[s.v.id] * (s.text ? 1 : SILENCE), who: c.who + 1, by: c.by || s });
+        }
+        return score;
+    };
+    // 말이 있는가부터 정하고, 있으면 그중 무게가 큰 말을 고른다(다르게 들은 둘이 '안 들렸다'는 둘에게 지지 않게)
+    const top = (score) => {
+        const none = score.get('')?.n || 0, all = [...score].filter(([text]) => text);
+        const list = all.reduce((n, [, c]) => n + c.n, 0) > none ? all : [['', score.get('')]];
+        return list.reduce((a, b) => (b[1].n > a[1].n + 1e-9 ? b : a));
+    };
+    const say = (v, nums) => ({ v, nums, text: nums.map(n => v.list[n].w).join(' ') });
+    // 칸 = { word, a, b, mine, gap: 고른 말|null, own: 고른 말|null, pin } (A의 칸 [a, b)가 대본 단어 word 하나)
+    const cells = [];
+    let alike = 0;
+    for (let t = t0; t < t1;) {
+        let e = t + 1;
+        while (e < t1 && all[e].i === all[t].i) e++;
+        const a = t - t0, b = e - t0, word = all[t].i, mine = A.slice(a, b).join(' ');
+        const cell = { word, a, b, mine, gap: null, own: null, pin: false };
+        const before = voters.filter(v => v.gap[a]).map(v => say(v, v.gap[a])), some = before.filter(x => x.text);
+        if (some.length) {
+            const score = count('', before), sum = some.reduce((n, x) => n + VOTE[x.v.id], 0);
+            // 안 적은 것끼리 같은 것은 증거가 약하다(잡음 속 말은 여럿이 함께 놓친다) — 누가 두 낱말 넘게 들었으면 물어본다
+            if (inClip(word) && ([...score.values()].every(c => c.who < 2) || (some.length < 2 && some[0].nums.length >= 2))) out.open++;
+            if (sum > score.get('').n) cell.gap = closest(some.map(x => ({ ...x, n: VOTE[x.v.id] })));
+        }
+        const says = voters.filter(v => v.at[a] !== undefined && v.at[b - 1] !== undefined).map(v => {
+            const nums = [];
+            for (let x = a; x < b; x++) { if (x > a) nums.push(...v.gap[x]); if (v.at[x] !== null) nums.push(v.at[x]); }
+            return say(v, nums);
+        });
+        const score = count(mine, says), [text, won] = top(score);
+        if (inClip(word) && says.length && [...score.values()].every(c => c.who < 2)) out.open++;
+        alike = says.length >= 2 && says.every(x => !x.text) ? alike + 1 : 0;
+        if (inClip(word) && alike === 2) out.open++; // 대본에만 있는 말이 둘 이어지면 지울지 묻는다
+        if (text !== mine) cell.own = won.by || say(voters[0], []);
+        cell.pin = text === mine && (won.who >= 2 || !says.length);
+        cells.push(cell);
+        t = e;
+    }
+    // ② 못(대본과 다른 글이 같이 적은 낱말) 사이의 덩이마다 글 하나를 고른다. 칸마다 고른 말을 이은 글도 후보다.
+    //   같은 소리를 다르게 적은 두 글이 칸이 어긋나 나란히 들어가는 것을 막는다: 후보마다 모든 글과 얼마나 겹치나를 무게로 더해 가장 큰 것
+    for (let n = 0; n < cells.length;) {
+        if (cells[n].pin && !cells[n].gap) { n++; continue; }
+        let m = n; // 덩이 = 못이 아닌 칸들 [n, m). 못 앞 사이 칸에만 말이 있으면 빈 덩이
+        while (m < cells.length && !cells[m].pin) m++;
+        const part = cells.slice(n, m), a = cells[n].a, b = m < cells.length ? cells[m].a : A.length;
+        const from = cells[n].word, to = m < cells.length ? cells[m].word : cells[m - 1].word + 1;
+        const tail = m < cells.length && cells[m].gap; // 못 바로 앞 사이 칸
+        const touched = part.some(c => c.gap || c.own) || tail;
+        const near = from <= clip.to && to >= clip.from - 1;
+        if (near) {
+            const views = voters.filter(v => [...Array(b - a + 1).keys()].every(x => (a + x === b && b === A.length) || (v.at[a + x] !== undefined))).map(v => {
+                const nums = [];
+                for (let x = a; x < b; x++) { nums.push(...(v.gap[x] || [])); if (v.at[x] !== null) nums.push(v.at[x]); }
+                if (m < cells.length) nums.push(...(v.gap[b] || []));
+                return { ...say(v, nums), n: VOTE[v.id] };
+            });
+            const mine = { v: null, nums: [], text: part.map(c => c.mine).join(' '), n: VOTE.first };
+            if (touched && views.length) {
+                const mixed = { v: 'mix', text: [...part.flatMap(c => [c.gap?.text, c.own ? c.own.text : c.mine]), tail?.text].filter(Boolean).join(' '), n: 0 };
+                const win = closest([mine, ...views, mixed]);
+                const who = [mine, ...views].filter(x => x.text === win.text).length;
+                const firm = who >= 2 || (win === mixed && part.every(c => !c.own || [mine, ...views].filter(x => ` ${x.text} `.includes(` ${c.own.text} `)).length >= 2) && !tail && part.every(c => !c.gap));
+                if (win !== mine && win.text !== mine.text) {
+                    const raws = win === mixed
+                        ? [...part.flatMap(c => [...borrow(c.gap), ...(c.own ? borrow(c.own) : [words[c.word].raw])]), ...borrow(tail)]
+                        : borrow(win);
+                    out.edits.push({ from, to, raws, sure: firm });
+                }
+                if (!firm) for (let i = from; i < Math.max(to, from + 1); i++) out.alone.push(i);
+            } else if (part.length && views.length) out.alone.push(...part.map(c => c.word));
+        }
+        n = m + 1; // 못 앞 사이 칸은 이 덩이가 이미 다뤘다
+    }
+    out.edits = out.edits.filter(e => e.raws.join(' ') !== words.slice(e.from, e.to).map(w => w.raw).join(' '));
+    return out;
+}
+// 고른 낱말들 → 그 글의 글자(한 글자가 낱말 여럿으로 풀렸으면 한 번만)
+const borrow = (x) => (x?.nums || []).map(n => x.v.list[n].i).filter((r, i, all) => r !== all[i - 1]).map(r => x.v.raws[r]);
+// 후보 가운데 다른 글들과 가장 많이 겹치는 글(무게를 준 합). 빈 글은 '안 들렸다'끼리만 겹친다
+function closest(list) {
+    const toks = list.map(x => (x.text ? x.text.split(' ') : []));
+    const gain = list.map((x, i) => list.reduce((sum, y, j) => sum + (y.n || 0) * (toks[i].length && toks[j].length ? overlap(toks[i], toks[j]) : toks[i].length === toks[j].length ? SILENCE : 0), 0));
+    return list[gain.reduce((best, g, i) => (g > gain[best] + 1e-9 ? i : best), 0)];
+}
+// 두 낱말 묶음이 얼마나 겹치나(0~1)
+function overlap(a, b) {
+    return matchingBlocks(a, b).reduce((n, [, , k]) => n + k, 0) / Math.max(1, a.length, b.length);
+}
+
+const fresh = (l) => { const d = withoutSpeechEnd(unanalyzed(l)); delete d.suspectMark; return d; };
+const bare = (w) => w.replace(/[.,?!…;:"“”]+$/u, '');
+const isI = (w) => /^I('|$)/.test(w);
+
+/** 바꿔 넣을 말의 글자를 대본 자리에 맞춘다: 문장 가운데로 들어오면 끝 부호를 떼고, 문장 끝 자리였으면 원래 부호를 지킨다 */
+function dress(raws, { before, old, after }) {
+    const out = [...raws];
+    if (!out.length) return out;
+    const starts = before === undefined || SENT_END.test(before);
+    if (starts) out[0] = out[0].replace(/\p{L}/u, c => c.toUpperCase());
+    else if (old.length && !/^\p{Lu}/u.test(old[0]) && !isI(out[0]) && /^\p{Lu}\p{Ll}*[.,?!]*$/u.test(out[0]) && /[.?!,]$/.test(before || '') === false && SENT_END.test(raws[raws.length - 1]) === false) out[0] = out[0].replace(/\p{L}/u, c => c.toLowerCase());
+    const tail = old.length ? (old[old.length - 1].match(/[.,?!…;:"”]+$/u) || [''])[0] : '';
+    const end = out.length - 1;
+    if (after === undefined) { if (!/[.?!…]$/.test(out[end])) out[end] = bare(out[end]) + (tail || ''); }
+    else if (old.length) out[end] = bare(out[end]) + tail;
+    else if (!/^\p{Lu}/u.test(after)) out[end] = bare(out[end]);
+    return out;
+}
+
+/**
+ * 결론을 대본에 넣는다. live에서 그 문장이 그사이 바뀌었으면 건드리지 않는다.
+ * 여러 문장에 걸친 자리는 지운 단어가 있던 문장마다 단어 수대로 나눠 넣는다. 말이 다 없어진 문장은 지운다.
+ * @returns {{ data, changed: number, missed: edits }} data의 바뀐 문장은 분석을 비운다. 셋이 다 다르던 자리가 든 문장에는 표시를 남긴다
+ */
+export function applyEdits(live, lines, words, edits) {
+    const rows = new Map(); // 문장 번호 → 바꿀 것 [{ a, b, raws, sure }] (문장 안 단어 번호)
+    const put = (line, e) => rows.set(line, [...(rows.get(line) || []), e]);
+    const count = new Map();
+    for (const w of words) count.set(w.line, (count.get(w.line) || 0) + 1);
+    for (const e of edits) {
+        if (e.from === e.to) { // 끼우기: 앞 단어가 문장 끝이면 뒤 문장 머리에, 아니면 앞 단어 뒤에
+            const p = words[e.from - 1], q = words[e.from];
+            if (!p && !q) continue;
+            const toNext = q && (!p || (p.line !== q.line && SENT_END.test(p.raw) && !/[.?!…]$/.test(e.raws.at(-1) || '')));
+            if (toNext) put(q.line, { a: q.at, b: q.at, raws: e.raws, sure: e.sure });
+            else put(p.line, { a: p.at + 1, b: p.at + 1, raws: e.raws, sure: e.sure });
+            continue;
+        }
+        const part = [];
+        for (let i = e.from; i < e.to; i++) {
+            const w = words[i], last = part[part.length - 1];
+            if (last?.line === w.line) last.b = w.at + 1; else part.push({ line: w.line, a: w.at, b: w.at + 1 });
+        }
+        let used = 0;
+        const total = e.to - e.from;
+        part.forEach((p, n) => {
+            const upto = n === part.length - 1 ? e.raws.length : Math.round(e.raws.length * (part.slice(0, n + 1).reduce((s, x) => s + x.b - x.a, 0) / total));
+            put(p.line, { a: p.a, b: p.b, raws: e.raws.slice(used, upto), sure: e.sure });
+            used = upto;
+        });
+    }
+    const next = [...live], missed = [];
+    let changed = 0;
+    for (const [line, list] of [...rows].sort((x, y) => y[0] - x[0])) {
+        const src = lines[line];
+        const k = next.findIndex(d => d.seconds === src.seconds && d.text === src.text);
+        const raws = splitWords(src.text);
+        if (k < 0 || raws.length !== count.get(line)) { missed.push(...list); continue; }
+        for (const e of list.sort((x, y) => y.a - x.a || y.b - x.b)) {
+            raws.splice(e.a, e.b - e.a, ...dress(e.raws, { before: raws[e.a - 1], old: raws.slice(e.a, e.b), after: raws[e.b] }));
+        }
+        if (raws.length && /\p{L}/u.test(raws[0])) raws[0] = raws[0].replace(/\p{L}/u, c => (/^\p{Lu}/u.test(splitWords(src.text)[0]) ? c.toUpperCase() : c));
+        const text = raws.join(' ');
+        if (text === src.text) continue;
+        changed++;
+        if (!/[\p{L}\p{N}]/u.test(text)) { next.splice(k, 1); continue; }
+        const unsure = list.some(e => !e.sure);
+        const made = withText(fresh(next[k]), text);
+        next.splice(k, 1, unsure ? { ...made, suspectMark: { t: text, w: [], by: ['rescue'] } } : made);
+    }
+    return { data: next, changed, missed };
+}
+
+/**
+ * 가린 뒤에도 '다르게 들림' 표시를 둘 문장 번호. flags = 두 글이 다른 문장(transcriptDiff#listenFlagsCovered).
+ * 토막을 들어 결론이 난 문장은 빼고, 결론을 한 모델만 말한 낱말이 든 문장은 더한다. 둘째가 통째로 안 적은 곳(hole)은 다르다는 근거가 없다.
+ */
+export function marksLeft(words, { clips, spots, alone }, flags) {
+    const lineAt = (i) => words[Math.min(words.length - 1, Math.max(0, i))].line;
+    const settled = new Set(), blank = new Set();
+    for (const c of clips) if (c.heard) for (let l = lineAt(c.from - 1); l <= lineAt(c.to); l++) settled.add(l);
+    for (const d of spots) if (d.hole) for (let l = lineAt(d.from); l <= lineAt(d.to - 1); l++) blank.add(l);
+    return [...new Set([...flags.filter(at => !settled.has(at) && !blank.has(at)), ...alone.map(lineAt)])].sort((a, b) => a - b);
+}

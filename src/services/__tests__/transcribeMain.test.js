@@ -15,7 +15,7 @@ describe('긴 영상은 20분씩 나눠 두 번 듣기', () => {
         await audio();
         expect(n).toBe(1);
         const hook = readFileSync('src/hooks/useMediaAnalysis.js', 'utf8');
-        expect(hook.match(/signal, audio\b/g)).toHaveLength(3);
+        expect(hook.match(/signal, audio\b/g)).toHaveLength(4);
     });
     it('짧으면 한 번에, 길면 나누고, 남는 꼬리는 앞 조각에 붙인다', () => {
         expect(listenParts(660)).toEqual([{ start: 0, end: 660 }]);
@@ -125,6 +125,10 @@ describe('표시 줄과 배선', () => {
         expect(check).toMatch(/if \(isWordsModel\(stage1Model\)\) \{\s+const fresh = await askPlaces\(/);
         expect(hook.match(/askOtherModel\(/g)).toHaveLength(1);
         expect(hook.match(/listenPlaces\(/g)).toHaveLength(1);
+        // 갈린 말 가리기도 같은 자리에서만, 다른 모델·빠진 말 찾기보다 먼저
+        expect(hook.match(/settleDisputes\(/g)).toHaveLength(1);
+        expect(check).toMatch(/if \(isWordsModel\(stage1Model\) && comparable\) \{\s+report\.failed = 'patch';\s+const r = await settle\(/);
+        expect(check.indexOf('await settle(')).toBeLessThan(check.indexOf('await askPlaces('));
     });
     it('다른 모델에는 한 곳에 요청 한 번(이어받기 없음)', () => {
         const g = read('src/services/gemini.js');

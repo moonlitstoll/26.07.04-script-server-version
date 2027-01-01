@@ -1,6 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { extractOriginalAudio, extractAudioWav, splitAudio, extractSegmentWav, captureSegmentWav, snapSegmentToSilence } from "../utils/audioExtractor";
-import { STAGE1_PROMPT, STAGE2_BATCH_PROMPT } from "./prompts";
+import { STAGE1_PROMPT, STAGE2_BATCH_PROMPT, HEAR_CLIP_PROMPT, hearClipsPrompt, splitHeardClips } from "./prompts";
 import { parseStage2Response } from "./stage2Parser";
 import { LINE_REGEX, lineTimeToSeconds, stripRunawayNumberAnnotations } from "./stage1Line";
 import {
@@ -15,13 +15,14 @@ import { planSpeechEndParts, runSpeechEndParts } from "../utils/speechEndParts";
 import { waitUntilOnline, isOffline } from "../utils/online";
 import { isLeakedFrom, formatStamp, splitWords } from "../utils/sentenceEdit";
 import { extrasIn, settlePlace, heardNear, PATCH_PAD_SEC, PATCH_WIDE_SEC } from "../utils/patchTalk";
+import { CLIP_PAD_SEC, CLIP_MAX_SEC, alignSecond, disputes, clipsOf, settleClip } from "../utils/settleTalk";
 import { pullLateLines } from "../utils/retranscribeTime";
 import { analyzeIntraLineRepetition } from "../utils/languageUtils";
 import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFragments } from "../utils/sentenceSplitter";
 import Anthropic from "@anthropic-ai/sdk";
 import { GEMINI_MODEL_IDS as VALID_MODELS, DEFAULT_MODEL_ID, getThinkingLevel, isClaudeModel, isWordsModel, promptModelFor } from "../constants/models";
 import { transcribeWords, wordsToLines, linesForWindow, wordsReceiver } from "./transcribe1";
-import { relistenGaps, GAP_MODEL, RESCUE_MODEL } from "./gapRelisten";
+import { relistenGaps, GAP_MODEL, RESCUE_MODEL, QUICK_MODEL } from "./gapRelisten";
 import { sentenceSim, trimBoundaryOverlap } from "../utils/textOverlap";
 
 // 소리를 보내는 경로(전사·재전사·감지)의 모델 확정. Claude ID는 목록에 없어 기본 Gemini로 폴백된다.
@@ -1298,6 +1299,94 @@ export async function listenPlaces(file, apiKey, places, { words, second, modelI
     };
     await Promise.all(Array.from({ length: Math.min(4, places.length) }, worker));
     return out;
+}
+
+/**
+ * [갈린 말 가리기] 두 번 듣기에서 글이 갈린 토막(utils/settleTalk#clipsOf)만 잘라 RESCUE_MODEL에 한 번씩 들려 준다. 글만 받는다.
+ * 답이 덜 왔거나 막힌 토막은 null — 그 자리는 손대지 않고 표시만 남는다.
+ * @returns {Promise<Array<string|null>>}
+ */
+export async function hearClips(file, apiKey, clips, { totalDuration = 0, signal = null, audio = shareAudio(file), modelId = RESCUE_MODEL, bundle = 1 } = {}) {
+    if (!clips.length) return [];
+    const audioBlob = await audio();
+    const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
+        model: modelId,
+        generationConfig: { temperature: 0, maxOutputTokens: 8192, ...disableThinkingConfig(modelId) },
+        safetySettings,
+    }, { apiVersion: 'v1beta' });
+    const out = new Array(clips.length).fill(null);
+    const ask = async (group) => { // group = 토막 번호들. 반환 = 토막마다의 글, 못 쓰는 답이면 null
+        try {
+            const parts = [];
+            for (const k of group) {
+                const from = Math.max(0, clips[k].start - CLIP_PAD_SEC);
+                const sec = Math.min(totalDuration || Infinity, clips[k].end + CLIP_PAD_SEC) - from;
+                if (group.length > 1) parts.push(`Clip ${parts.length / 2 + 1}:`);
+                parts.push(await blobToGeminiPart(await extractSegmentWav(audioBlob, from, sec), apiKey));
+            }
+            const { response } = await model.generateContent([...parts, group.length > 1 ? hearClipsPrompt(group.length) : HEAR_CLIP_PROMPT], { signal, timeout: 90000 });
+            if (response.candidates?.[0]?.finishReason !== 'STOP') return null;
+            return group.length > 1 ? splitHeardClips(response.text(), group.length) : [response.text().trim()];
+        } catch (err) {
+            if (err?.name === 'AbortError' || signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            console.warn(`[갈린 말] ${formatTime(clips[group[0]].start)} 듣기 실패:`, err?.message || err);
+            return null;
+        }
+    };
+    const jobs = [];
+    let sec = 0; // 묶음에 든 소리 길이
+    clips.forEach((c, k) => {
+        const len = c.end - c.start + 2 * CLIP_PAD_SEC, last = jobs[jobs.length - 1];
+        if (last && last.length < bundle && sec + len <= BUNDLE_MAX_SEC) { last.push(k); sec += len; } else { jobs.push([k]); sec = len; }
+    });
+    const worker = async () => {
+        while (jobs.length) {
+            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            const group = jobs.shift();
+            const got = await ask(group);
+            if (got) group.forEach((k, i) => {
+                // 사람이 말할 수 있는 빠르기를 넘거나 같은 말만 도는 답은 헛말이다 → 못 들은 것으로
+                const many = got[i].split(/\s+/).length > (clips[k].end - clips[k].start + 2 * CLIP_PAD_SEC) * CLIP_WORDS_PER_SEC;
+                if (!many && !isRunawayRepeat(got[i])) out[k] = got[i];
+            });
+            else if (group.length > 1) jobs.push(...group.map(k => [k])); // 한 토막이 막으면 묶음이 다 막힌다 → 하나씩 다시
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, worker));
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return out;
+}
+
+const CLIP_WORDS_PER_SEC = 7;
+const BUNDLE_MAX_SEC = 100; // 묶음이 길면(40초 토막 여럿) 뒤 토막에서 말을 빠뜨렸다
+const BEST_SHARE = 1 / 3; // 영상 길이의 이만큼까지만 비싼 모델에게(10분이면 200초 = 두 번 = 약 26원)
+const CLIPS_PER_ASK = 8; // 8토막씩 묶어도 4편에서 점수가 한 토막씩 물은 것과 같았다
+/**
+ * [갈린 말 가리기] 첫 글(words)과 둘째 글이 다르게 적은 토막을 QUICK_MODEL이 듣고, 그래도 편이 안 모인 토막만 RESCUE_MODEL이 한 번 더 듣는다.
+ * 실측(2027-01-02, 10편 172토막): 모두 RESCUE_MODEL에 물은 것과 점수가 같고 비싼 요청은 절반이었다.
+ * holes = 둘째가 못 들은 자리 [{start,end}] — 견줄 글이 없으니 묻지 않는다
+ * @returns {Promise<{ edits: Array, clips: Array, alone: number[], heard: number, asked: number }>} edits는 utils/settleTalk#applyEdits로 넣는다. clips[].heard = 들은 토막
+ */
+export async function settleDisputes(file, apiKey, { words, second, holes = [], only = null, totalDuration = 0, signal = null, audio = shareAudio(file), bestSec = totalDuration * BEST_SHARE }) {
+    const aligned = alignSecond(words, second);
+    const spots = disputes(words, aligned);
+    const clips = clipsOf(words, spots).filter(c => !holes.some(h => c.start > h.start - 5 && c.start < h.end) && (!only || only(c)));
+    const opts = { totalDuration, signal, audio };
+    const quick = await hearClips(file, apiKey, clips, { ...opts, modelId: QUICK_MODEL });
+    const first = clips.map((c, i) => (quick[i] ? settleClip(words, c, aligned, { quick: quick[i] }) : null));
+    // 비싼 모델에게 들려줄 길이에는 한도가 있다: 못 정한 낱말이 많은 토막부터
+    const len = (i) => clips[i].end - clips[i].start + 2 * CLIP_PAD_SEC;
+    const open = (i) => (first[i] ? first[i].open : clips[i].size);
+    let room = Math.max(CLIP_MAX_SEC + 2 * CLIP_PAD_SEC, bestSec);
+    const ask = clips.map((c, i) => i).filter(i => open(i) > 0).sort((a, b) => open(b) - open(a) || a - b)
+        .filter(i => { if (len(i) > room) return false; room -= len(i); return true; }).sort((a, b) => a - b);
+    const best = await hearClips(file, apiKey, ask.map(i => clips[i]), { ...opts, bundle: CLIPS_PER_ASK });
+    const done = clips.map((c, i) => {
+        const b = ask.includes(i) ? best[ask.indexOf(i)] : null;
+        return b ? settleClip(words, c, aligned, { quick: quick[i], best: b }) : first[i];
+    });
+    clips.forEach((c, i) => { c.heard = !!done[i]; });
+    return { clips, spots, edits: done.flatMap(r => r?.edits || []), alone: done.flatMap(r => r?.alone || []), heard: done.filter(Boolean).length, asked: ask.length };
 }
 
 /** 노란 줄 [복구]가 듣는 소리의 범위(초) */

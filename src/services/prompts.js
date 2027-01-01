@@ -143,3 +143,16 @@ F. **고유명사(지명·인명·상호)는 한글 발음만**: \`Hải Phòng:
 - 입력된 모든 문장을 순서대로 빠짐없이 분석하십시오.
 - 분석 예시와 동일한 품질과 수준으로 상세하게 분해하여 설명하십시오.
 `;
+
+/** [갈린 말 가리기] 짧은 토막을 그대로 받아쓰게 하는 지시문(시각·화자 없이 글만 — 답이 짧아 값이 싸다) */
+export const HEAR_CLIP_PROMPT = 'Transcribe this audio verbatim, in order, in the language spoken. Write every word you actually hear, including false starts, repeated words, slang, dialect, regional words and short replies from people in the background. Do not summarise, correct, translate, label speakers or describe sounds. If nobody speaks, answer with an empty line. Output only the spoken words.';
+/** 토막 여럿을 한 요청에 묶을 때(생각하는 값이 나뉘어 한 토막 약 6원 → 3원). 토막마다 번호 줄을 먼저 적게 한다 */
+export const hearClipsPrompt = (n) => `You will hear ${n} separate audio clips. Transcribe each one verbatim, in order, in the language spoken. Write every word you actually hear, including false starts, repeated words, slang, dialect, regional words and short replies from people in the background. Do not summarise, correct, translate, label speakers or describe sounds. Before each clip's text write its number alone on a line like [1]. If nobody speaks in a clip, write only its number. Output nothing else.`;
+/** 묶음 답 → 토막마다의 글. 번호가 1..n으로 꼭 맞지 않으면 null(어느 토막의 글인지 알 수 없다) */
+export function splitHeardClips(text, n) {
+    const parts = String(text || '').split(/^\s*\[(\d+)\]\s*$/m);
+    if (parts[0].trim() || parts.length !== 2 * n + 1) return null;
+    const out = [];
+    for (let i = 0; i < n; i++) { if (Number(parts[2 * i + 1]) !== i + 1) return null; out.push(parts[2 * i + 2].trim()); }
+    return out;
+}

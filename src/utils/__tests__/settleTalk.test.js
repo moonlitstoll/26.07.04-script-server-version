@@ -1,0 +1,159 @@
+import { describe, it, expect } from 'vitest';
+import { wordList } from '../patchTalk';
+import { alignSecond, disputes, clipsOf, seat, settleClip, applyEdits, CLIP_MAX_SEC } from '../settleTalk';
+
+// 대본(첫 글) 줄 → 단어 목록. 문장마다 4초, 문장은 뜻 없는 낱말로 지었다
+const L = (...texts) => texts.map((text, i) => ({ seconds: i * 4, text, o: text, analysis: '옛 분석', speechEnd: i * 4 + 3 }));
+const run = (first, second, third) => {
+    const lines = L(...first), words = wordList(lines, null, lines.length * 4);
+    const al = alignSecond(words, L(...second));
+    const spots = disputes(words, al), clips = clipsOf(words, spots);
+    const edits = [], alone = []; let open = 0;
+    clips.forEach((c) => { const r = settleClip(words, c, al, typeof third === 'string' ? { best: third } : third); edits.push(...r.edits); alone.push(...r.alone); open += r.open; });
+    return { ...applyEdits(lines, lines, words, edits), lines, words, spots, clips, edits, alone, open };
+};
+const A = ['The red lamp sits near my old window.', 'We carry seven plates into the garden.'];
+
+describe('갈린 말 가리기', () => {
+    it('둘째와 셋째가 같은 다른 말을 들었으면 그 말로 바꾸고 분석을 비운다', () => {
+        const r = run(A, ['The red lamb sits near my old window.', A[1]], 'The red lamb sits near my old window. We carry seven');
+        expect(r.data.map(d => d.text)).toEqual(['The red lamb sits near my old window.', A[1]]);
+        expect(r.data[0]).toMatchObject({ o: 'The red lamb sits near my old window.', seconds: 0 });
+        expect(r.data[0].analysis).toBeFalsy();
+        expect(r.data[0].suspectMark).toBeUndefined();
+        expect(r.data[1]).toBe(r.lines[1]);
+    });
+    it('셋째가 대본 편이면 그대로 둔다', () => {
+        const r = run(A, ['The red lamb sits near my old window.', A[1]], A[0]);
+        expect(r.edits).toEqual([]);
+        expect(r.open).toBe(0);
+        expect(r.data).toEqual(r.lines);
+    });
+    it('셋이 다 다르면 셋째 말로 바꾸되 표시를 남긴다', () => {
+        const r = run(A, ['The red lamb sits near my old window.', A[1]], 'The red ramp sits near my old window.');
+        expect(r.data[0].text).toBe('The red ramp sits near my old window.');
+        expect(r.data[0].suspectMark).toMatchObject({ t: r.data[0].text, by: ['rescue'] });
+    });
+    it('둘째만 대본과 같고 셋째가 다르면 대본을 지킨다', () => {
+        const r = run(A, ['The red lamb sits near my old window.', A[1]], 'The red lamb fits near my old window.');
+        expect(r.data[0].text).toBe('The red lamb sits near my old window.');
+    });
+    it('문장 가운데서 빠진 말을 끼운다', () => {
+        const r = run(['The red lamp sits my old window.', A[1]], A, `${A[0]} ${A[1]}`);
+        expect(r.data[0].text).toBe(A[0]);
+    });
+    it('두 모델이 못 들은 지어낸 말은 지우고, 문장이 통째로 없어지면 줄도 없앤다', () => {
+        const r = run([A[0], 'Blue blue.', A[1]], A, A.join(' '));
+        expect(r.data.map(d => d.text)).toEqual(A);
+    });
+    it('줄임말을 푼 것뿐이면 갈린 자리가 아니다', () => {
+        const r = run(['We do not carry it now.', A[1]], ["We don't carry it now.", A[1]], '');
+        expect(r.spots).toEqual([]);
+    });
+    it('맨 앞에서 둘째만 적은 말은 보지 않는다(지어낸 첫머리 안내 말)', () => {
+        const r = run(A, ['Welcome back to this quiet morning walk.', ...A], '');
+        expect(r.spots).toEqual([]);
+    });
+    it('답이 비었으면 아무것도 바꾸지 않는다', () => {
+        const r = run(A, ['The red lamb sits near my old window.', A[1]], '');
+        expect(r.data).toEqual(r.lines);
+    });
+    it('그사이 사용자가 고친 문장은 건드리지 않고 missed로 알린다', () => {
+        const lines = L(...A), words = wordList(lines, null, 8);
+        const live = [{ ...lines[0], text: '내가 고친 문장', o: '내가 고친 문장' }, lines[1]];
+        const r = applyEdits(live, lines, words, [{ from: 2, to: 3, raws: ['lamb'], sure: true }]);
+        expect(r.data).toEqual(live);
+        expect(r.missed).toHaveLength(1);
+    });
+    it('문장 끝 낱말을 바꿔도 마침표가 남는다', () => {
+        const r = run(A, ['The red lamp sits near my old widow.', A[1]], 'The red lamp sits near my old widow we carry seven plates');
+        expect(r.data[0].text).toBe('The red lamp sits near my old widow.');
+    });
+    it('두 문장에 걸친 자리는 문장마다 나눠 넣는다', () => {
+        const r = run(A, ['The red lamp sits near my cold widow.', 'You carry seven plates into the garden.'], 'The red lamp sits near my cold widow. You carry seven plates into the garden.');
+        expect(r.data.map(d => d.text)).toEqual(['The red lamp sits near my cold widow.', 'You carry seven plates into the garden.']);
+    });
+});
+
+describe('값싼 모델이 먼저 듣고, 편이 안 모이면 더 잘 듣는 모델', () => {
+    const second = ['The red lamb sits near my old window.', A[1]];
+    it('값싼 모델이 한쪽 편을 들면 더 물을 것이 없다', () => {
+        const r = run(A, second, { quick: 'The red lamb sits near my old window.' });
+        expect(r.open).toBe(0);
+        expect(r.data[0].text).toBe('The red lamb sits near my old window.');
+    });
+    it('셋이 다 다르면 더 물어야 하고, 안 물었으면 대본을 그대로 둔다', () => {
+        const r = run(A, second, { quick: 'The red ramp sits near my old window.' });
+        expect(r.open).toBe(1);
+        expect(r.data[0].text).toBe(A[0]);
+        expect(r.alone.map(i => r.words[i].raw)).toEqual(['lamp']);
+    });
+    it('둘이 같으면 가장 잘 듣는 모델이 달라도 둘을 따른다', () => {
+        const r = run(A, second, { quick: 'The red lamb sits near my old window.', best: 'The red ramp sits near my old window.' });
+        expect(r.data[0].text).toBe('The red lamb sits near my old window.');
+    });
+    it('둘째만 들은 말이 두 낱말 넘으면, 대본과 값싼 모델이 함께 안 적었어도 더 묻는다', () => {
+        const r = run(A, ['The red lamp sits near by the door my old window.', A[1]], { quick: A[0] });
+        expect(r.open).toBe(1);
+        expect(r.data).toEqual(r.lines);
+    });
+    it('대본의 말을 둘 넘게 지우기 전에도 더 묻는다', () => {
+        const r = run(['The red lamp sits near by the door my old window.', A[1]], A, { quick: A[0] });
+        expect(r.open).toBeGreaterThan(0);
+    });
+    it('길게 어긋난 덩이는 섞지 않고 가장 잘 듣는 모델의 글을 통째로 쓰고 표시한다', () => {
+        const r = run(['The red lamp wit tree go blue my old window.', A[1]], ['The red lamp his three coats below my old window.', A[1]],
+            { quick: 'The red lamp is free boats blew my old window.', best: 'The red lamp sits three boats below us in my old window.' });
+        expect(r.data[0].text).toBe('The red lamp sits three boats below us in my old window.');
+        expect(r.data[0].suspectMark).toBeTruthy();
+    });
+    it('대본에 통째로 빠진 말은 가장 잘 듣는 모델의 글로 끼운다', () => {
+        const r = run(A, ['The red lamp sits near by the tall door my old window.', A[1]], { quick: A[0], best: 'The red lamp sits near to a small door and my old window.' });
+        expect(r.data[0].text).toBe('The red lamp sits near to a small door and my old window.');
+    });
+    it('베트남어도 낱말마다 고르고 대본의 숫자 병기는 지킨다', () => {
+        const r = run(['Hôm nay mười(10) bạn mua táo.', 'Chúng tôi đi về nhà.'], ['Hôm nay mười bạn mua tảo.', 'Chúng tôi đi về nhà.'], { quick: 'Hôm nay mười bạn mua tảo. Chúng tôi đi' });
+        expect(r.data[0].text).toBe('Hôm nay mười(10) bạn mua tảo.');
+    });
+});
+
+describe('들을 토막 묶기', () => {
+    const lines = L(...Array.from({ length: 30 }, (_, i) => `a${i} b${i} c${i} d${i}`)), words = wordList(lines, null, 120);
+    it('가까운 자리는 한 토막, 먼 자리는 따로', () => {
+        const c = clipsOf(words, [{ from: 5, to: 6 }, { from: 9, to: 10 }, { from: 60, to: 61 }]);
+        expect(c).toHaveLength(2);
+        expect(c[0]).toMatchObject({ from: 5, to: 10 });
+    });
+    it('둘째가 길게 안 적은 곳은 견줄 글이 없는 것이라 듣지 않는다', () => {
+        const all = lines.map(l => l.text), al = alignSecond(words, L(...all.slice(0, 5), ...all.slice(20)));
+        const spots = disputes(words, al);
+        expect(spots).toEqual([expect.objectContaining({ from: 20, to: 80, hole: true })]);
+        expect(clipsOf(words, spots)).toEqual([]);
+    });
+    it('길게 갈린 한 자리는 나눠 듣고, 빠지는 낱말이 없다', () => {
+        const c = clipsOf(words, [{ from: 8, to: 110, size: 102 }]);
+        expect(c.length).toBeGreaterThan(2);
+        for (const x of c) expect(x.end - x.start).toBeLessThanOrEqual(CLIP_MAX_SEC);
+        expect(c[0].from).toBe(8); expect(c.at(-1).to).toBe(110);
+        for (let i = 1; i < c.length; i++) expect(c[i].from).toBe(c[i - 1].to);
+    });
+    it('한 토막은 정한 길이를 넘지 않는다', () => {
+        const c = clipsOf(words, Array.from({ length: 28 }, (_, i) => ({ from: i * 4 + 1, to: i * 4 + 2 })));
+        expect(c.length).toBeGreaterThan(2);
+        for (const x of c) expect(x.end - x.start).toBeLessThanOrEqual(CLIP_MAX_SEC);
+    });
+});
+
+describe('칸 맞추기', () => {
+    it('길게 빠진 말이 있어도 그 뒤 낱말이 제 칸에 온다', () => {
+        const a = 'red lamp sits near my old window'.split(' '), long = 'so we all went down to the shop and then bought nine small round green plates'.split(' ');
+        const b = ['red', 'lamb', ...long, 'sits', 'near', 'my', 'old', 'window'];
+        const s = seat(a, b);
+        expect(s.at.map(j => b[j])).toEqual(['red', 'lamb', 'sits', 'near', 'my', 'old', 'window']);
+        expect(s.gap[2].map(j => b[j])).toEqual(long);
+    });
+    it('듣기 전과 끝난 뒤의 칸은 편을 들지 않는다', () => {
+        const s = seat('a b c d e f'.split(' '), 'x c d y'.split(' '));
+        expect(s.at.map(j => j === undefined)).toEqual([true, true, false, false, true, true]);
+    });
+});

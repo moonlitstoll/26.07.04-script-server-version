@@ -204,6 +204,6 @@ it('둘째 모델이 다른 나라 글자로만 적은 구간은 빼고 견줄 �
 
 it('배선: Transcribe 1일 때만, 다른 모델에게 물은 뒤에 채운다', () => {
     const src = readFileSync(new URL('../../hooks/useMediaAnalysis.js', import.meta.url), 'utf8');
-    expect(src).toMatch(/if \(isWordsModel\(stage1Model\)\) \{\s+const fresh = await askPlaces\(againLines\);[\s\S]{0,90}rescued \+= await patchMissing\(firstLines, againLines, fresh\);/);
+    expect(src).toMatch(/if \(isWordsModel\(stage1Model\)\) \{\s+const fresh = await askPlaces\(againLines\);[\s\S]{0,90}rescued \+= await patchMissing\(firstLines, againLines, fresh, words, clips\);/);
     expect(src).toMatch(/dropForeign\(lines, sanitizeData\(second/);
 });

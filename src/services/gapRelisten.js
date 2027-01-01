@@ -290,6 +290,7 @@ export async function relistenGaps(lines, { duration = 0, cut, send, signal = nu
 //  - '두 번 듣기'의 둘째 글이 그 시각에 말을 적었거나, Transcribe 1이 거기서 무언가 들은 모양('fail')일 때만 묻는다
 //  - 요청은 한 곳에 한 번. 답이 덜 왔거나, 되풀이·이미 있는 말·대본에 없는 글자가 섞였으면 그 답은 통째로 버리고 '확인 못 함'으로 남긴다
 export const RESCUE_MODEL = 'gemini-4-hydrogen'; // 조용한 구간 다섯 곳에서 지어낸 말 0(3.1 Flash Lite는 지어냈다)
+export const QUICK_MODEL = 'gemini-3.8-flash';    // 갈린 말 가리기에서 먼저 듣는 값싼 모델(한 토막 약 0.9원, RESCUE_MODEL은 약 6원)
 export const RESCUE_MIN_SEC = 30;      // 이보다 길게 빈 곳만
 export const RESCUE_MAX_SEC = 120;     // 한 곳이 이보다 길면 묻지 않는다(표시는 그대로 남는다)
 export const RESCUE_BUDGET_SEC = 240;  // 영상 하나에 묻는 소리의 합. 80초에 12~35원

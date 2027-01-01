@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { mediaStore } from '../utils/MediaStore';
 import { getMediaDuration, sanitizeData } from '../utils/mediaUtils';
-import { extractTranscript, resumeGaps, listenAgain, shareAudio, listenPlaces, hearPlace, hearRange, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
+import { extractTranscript, resumeGaps, listenAgain, shareAudio, listenPlaces, settleDisputes, hearPlace, hearRange, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
 import { SPEECH_PART_MAX } from '../utils/speechEndParts';
 import { parseCacheEntry, saveCacheEntry, readCacheMeta, clearCacheIncomplete, setCacheGapNotes } from '../utils/cacheUtils';
 import { ANALYSIS_VERSION } from '../services/prompts';
@@ -22,6 +22,7 @@ import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
 import { askSuspects, applySuspectMarks, checkFailNotice, listensTwice, LISTEN_MODEL } from '../services/suspectCheck';
+import { applyEdits, marksLeft } from '../utils/settleTalk';
 import { wordList, patchPlaces, quietPlaces, needsNote, applyFills, dropForeign, PATCH_MAX_SEC } from '../utils/patchTalk';
 import { listenFlagsCovered, canCompare } from '../utils/transcriptDiff';
 import { choiceItems, pickedBlocks, gapPlan } from '../utils/retranscribeChoice';
@@ -808,11 +809,11 @@ export const useMediaAnalysis = ({
         };
         // ② 둘째 글에만 말이 더 있는 자리와 잠깐(8~60초) 빈 곳을 짧게 다시 듣고 채우거나 알린다. 위에서 이미 다룬 자리는 뺀다.
         // 1분에 한 곳까지만 듣는다(말이 많이 빠진 곳 → 긴 빈 곳 차례). 못 들은 곳은 둘째 글에 말이 있던 자리만 알린다. 반환 = 채운 곳 수
-        const patchMissing = async (firstLines, heard, fresh) => {
+        // 둘째 글에만 말이 더 있는 자리는 먼저 settle이 가린다 — 여기서는 그때 못 들은 토막만 본다
+        const patchMissing = async (firstLines, heard, fresh, words, clips) => {
             if (signal.aborted || !nowLines()) return 0;
-            const words = wordList(firstLines, lines.map(spansOf || (() => null)), duration);
             const told = gapNotesNow(idNow(), sourceFile);
-            const sure = patchPlaces(words, heard);
+            const sure = patchPlaces(words, heard).filter(p => !clips.some(c => c.heard && c.start <= p.end && p.start <= c.end));
             const spots = [...sure, ...quietPlaces(words).filter(q => !sure.some(p => p.start < q.end && q.start < p.end))]
                 .filter(p => !told.some(n => n.start <= p.end && p.start <= n.end) && !fresh.some(l => l.seconds >= p.start - 5 && l.seconds <= p.end + 5));
             if (!spots.length) return 0;
@@ -831,6 +832,16 @@ export const useMediaAnalysis = ({
             console.log(`[딱지] 빠진 말 의심 ${spots.length}곳(빈 곳 ${spots.filter(p => p.quiet).length}) 중 ${short.length}곳 다시 들어 ${added}곳 채움, 알림 ${maybe.length}곳`);
             if (maybe.length || added) landLines(added ? data : null, [...gapNotesNow(idNow(), sourceFile), ...maybe].sort((a, b) => a.start - b.start));
             return added;
+        };
+        // ③ 두 글이 다르게 적은 토막을 다른 모델들이 듣고 투표로 바로잡는다(utils/settleTalk). 그사이 고친 문장은 건드리지 않는다
+        const settle = async (words, heard, holes) => {
+            const r = await settleDisputes(fileForAnalysis, apiKey, { words, second: heard, holes, totalDuration: duration, signal, audio });
+            const live = nowLines();
+            if (signal.aborted || !live) return { ...r, changed: 0 };
+            const { data, changed } = applyEdits(live, lines, words, r.edits);
+            console.log(`[딱지] 갈린 토막 ${r.clips.length}곳 중 ${r.heard}곳 듣고(더 물은 곳 ${r.asked}) ${changed}문장 고침`);
+            if (changed) landLines(data, gapNotesNow(idNow(), sourceFile));
+            return { ...r, changed };
         };
         const ask = !on.ask ? Promise.resolve() : (async () => {
             const r = await askSuspects(texts, apiKey, { signal });
@@ -851,14 +862,24 @@ export const useMediaAnalysis = ({
             // 다시 받아쓴 글이 끝까지 오지 않았으면 그 뒤 문장은 견주지 않는다(견줄 글이 없어 전부 딱지가 붙던 문제)
             const firstLines = lines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' }));
             const { flags, until, compared } = listenFlagsCovered(firstLines, againLines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' })));
+            const words = wordList(firstLines, lines.map(spansOf || (() => null)), duration);
+            const inHole = (sec) => holes.some(h => sec > h.start - 5 && sec < h.end);
+            let left = flags, clips = [];
+            if (isWordsModel(stage1Model) && comparable) {
+                report.failed = 'patch';
+                const r = await settle(words, againLines, holes);
+                rescued += r.changed;
+                clips = r.clips;
+                left = marksLeft(words, r, flags);
+            }
             // 빈 곳에서 다시 들어 넣은 문장은 뺀다 — 같은 모델이 또 빠뜨린 것이라 '다르게 들었다'가 아니다
-            land(flags.filter(at => !filled.has(lines[at]) && !holes.some(h => firstLines[at].seconds > h.start - 5 && firstLines[at].seconds < h.end)).map(at => ({ at, words: [], by: 'listen' })),
+            land(left.filter(at => !filled.has(lines[at]) && !inHole(firstLines[at].seconds)).map(at => ({ at, words: [], by: 'listen' })),
                 `두 번 듣기(${againLines.length}문장과 견줌, ${Math.round(until)}초까지 ${compared}/${lines.length}문장)`);
             report.failed = 'patch';
             if (isWordsModel(stage1Model)) {
                 const fresh = await askPlaces(againLines);
                 rescued += fresh.length;
-                if (comparable) rescued += await patchMissing(firstLines, againLines, fresh);
+                if (comparable) rescued += await patchMissing(firstLines, againLines, fresh, words, clips);
             }
             report.failed = null;
         })();
