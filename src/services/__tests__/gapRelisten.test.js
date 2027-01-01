@@ -3,7 +3,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import A from './fixtures/gapAnswers.json';
-import { findGaps, planGaps, gapLines, insertLines, relistenGaps, visibleGapNotes, gapNotesByIndex, gapToast, gapRangeText } from '../gapRelisten';
+import B from './fixtures/gapAnswersLite.json';
+import { findGaps, planGaps, gapLines, insertLines, relistenGaps, visibleGapNotes, gapNotesByIndex, gapToast, gapRangeText, settleIncomplete } from '../gapRelisten';
 import { wordsToLines } from '../transcribe1';
 
 const W = (rows) => rows.map(([w, s, e]) => ({ w, s, e }));
@@ -70,6 +71,57 @@ describe('지난 시험의 세 문제 — 진짜 답으로', () => {
     it('영화 첫머리 음악: 대본에 없는 글자(일본어·중국어) 헛말은 넣지 않는다', () => {
         const first = wordsToLines(W(A.film.first));
         expect(gapLines(W(A.intro.again), { start: 0, end: 88, from: 0 }, first)).toEqual([]);
+    });
+});
+
+describe('기본 모델(3.1 Flash Lite)의 어긋난 시각 — 저장된 진짜 답의 시각으로', () => {
+    // 단어 시각이 없는 모델이라 solidEnd가 없다
+    const lite = (rows) => rows.map(([seconds, text]) => ({ seconds, text }));
+    const fill = (v) => {
+        const first = lite(v.lines);
+        const seen = { moved: [], odd: [] };
+        let out = first;
+        const added = [];
+        for (const a of v.answers) { const f = gapLines(W(a.words), { start: a.start, end: a.end }, out, a.until, seen); out = insertLines(out, f); added.push(...f); }
+        expect(out.filter(l => !added.includes(l))).toEqual(first); // 있던 문장은 하나도 안 바뀐다
+        expect(sorted(out)).toBe(true);
+        return { added, seen, out };
+    };
+    const times = (out, part) => out.filter(l => l.text.toLowerCase().includes(part.toLowerCase())).length;
+
+    it('먹방: 첫 대본이 5~11분 일찍 찍혀 있어, 다시 들은 말은 거의 다 이미 있는 말이다', () => {
+        const { added, seen, out } = fill(B.meal);
+        expect(texts(added)).toEqual(['Zytu jék.']); // 고치기 전에는 205문장이 또 들어갔다
+        expect(seen.moved.length).toBeGreaterThan(200);
+        expect(times(out, 'Dộj jóg pốjy gof wupù ịl ộd fûj ĭl cyju')).toBe(1); // 2:07에 있음, 실제는 7:41
+        expect(times(out, 'Jék wewơ zộci')).toBe(1);                            // 5:58에 있음, 실제는 17:21
+    });
+    it('여행: 2분·23분 일찍 찍힌 말은 또 넣지 않고, 정말 빠진 끝부분 11문장은 넣는다', () => {
+        const { added, out } = fill(B.trip);
+        expect(times(out, 'zâj wovỏ fọpu ẹb')).toBe(1);                 // 76:47에 있음, 실제는 78:47
+        expect(times(out, 'luwộf nyjựse wehù Zikứ Fẩmopy')).toBe(1);    // 69:50에 있음, 실제는 92:50
+        expect(added).toHaveLength(11);                                 // 고치기 전 29
+        expect(added[2].text).toMatch(/^Wûg ĭl ziwớ wók pyzí zyzô rẹwil wu zốl jaqu/);
+        expect(added[10].text).toMatch(/^Pốjy cèj ziwè zừ rỉz wậw vỏf qojụ bów xưz fặd/);
+    });
+    it('영화: 80초 일찍 들린 짧은 말도 앞뒤가 이어지면 이미 있는 말, 정말 없던 세 마디는 넣는다', () => {
+        const { added, out } = fill(B.film);
+        expect(times(out, 'Sẵzyh ựv jơb')).toBe(1);
+        expect(times(out, 'Syw jŷzi mẩfa wừf ỏg')).toBe(1); // 46:11 문장의 앞머리
+        expect(texts(added)).toEqual(expect.arrayContaining(['Alo.', 'Jy wûg fỉ.']));
+    });
+    it('홀로 떨어진 긴 문장: 80초 어긋난 것은 같은 말, 4분 떨어진 비슷한 말은 다른 말(먹방 6:26과 10:19)', () => {
+        const ws = W([['Zãh,', 619.3, 619.5], ['jék', 619.5, 619.7], ['jír', 619.7, 619.9], ['zŷg', 619.9, 620.1], ['zộci', 620.1, 620.3], ['ùk', 620.3, 620.5], ['fỵb', 620.5, 620.7], ['ẻf.', 620.7, 620.9]]);
+        const at = (s) => gapLines(ws, { start: 460, end: 1056 }, lite([[s, 'Jír zŷg jék ùk fỵb ẻf.'], [1060, 'Wỵ.']]));
+        expect(at(386)).toHaveLength(1);
+        expect(at(540)).toHaveLength(0);
+        expect(at(699)).toHaveLength(0);
+    });
+    it('단어 시각이 있는 모델(Transcribe 1)의 대본이면 2분 떨어진 후렴은 진짜 되풀이로 보고 넣는다', () => {
+        const song = ['As ẻf jừ jix gerẩz.', 'Fĩx zứzi wỵv wotỳ jûz.', 'Qaw zứzi wỵv jợf jose wẵrub.'];
+        const first = [...song.map((t, i) => line(100 + i * 5, t)), line(300, 'Zứq ặk jẹb fŏbyp.')];
+        const ws = song.flatMap((t, i) => t.split(' ').map((w, j) => ({ w, s: 220 + i * 5 + j * 0.4, e: 220.3 + i * 5 + j * 0.4 })));
+        expect(texts(gapLines(ws, { start: 113, end: 300 }, first))).toEqual(song);
     });
 });
 
@@ -165,6 +217,40 @@ describe('다시 듣고 끼우기', () => {
         expect(r.lines).toBe(lines);
         expect(r.notes.map(n => n.why)).toEqual(['fail', 'fail', 'fail']);
     });
+    it('말이 나오다가 끝보다 1분 넘게 앞에서 멈췄으면 STOP이어도 끝까지 들었다고 하지 않는다', async () => {
+        const first = [{ seconds: 1, text: 'Xin chào.' }];
+        const say = W([['Một', 20, 20.3], ['hai', 20.3, 20.6], ['ba', 20.6, 20.9], ['bốn.', 20.9, 21.2]]);
+        const go = (words) => relistenGaps(first, { duration: 560, cut: async () => ({}), send: async () => ({ words, finishReason: 'STOP', restarted: false }) });
+        const r = await go(say);
+        expect(r.tailOk).toBe(false);
+        expect(r.notes.map(n => [Math.round(n.start), n.end, n.why])).toEqual([[21, 560, 'fail']]);
+        const inc = { at: 2, reason: 'MAX_TOKENS' };
+        expect(settleIncomplete(inc, r, 560)).toEqual({ at: r.notes[0].start, reason: 'MAX_TOKENS' }); // 띠는 남고 시각만 뒤로
+        // 끝 가까이까지 말이 이어졌거나 한마디도 없으면(음악) 끝까지 들은 것
+        const end = await go([...say, ...W([['Tạm', 530, 530.3], ['biệt', 530.3, 530.6], ['nhé.', 530.6, 531]])]);
+        expect(end.tailOk).toBe(true);
+        expect(settleIncomplete(inc, end, 560)).toBe(null);
+        expect((await go([])).tailOk).toBe(true);
+    });
+    it('베트남어 대본의 빈 곳에서 한국어만 또박또박 들리면 "글 없음"이 아니라 확인 못 함', async () => {
+        const first = [line(1, 'Xin chào.'), line(200, 'Cảm ơn.')];
+        const ko = W([['안녕하세요', 60, 60.6], ['어서', 60.6, 60.9], ['오세요.', 60.9, 61.4], ['만', 70, 70.2], ['원이에요.', 70.2, 70.8]]);
+        const r = await relistenGaps(first, { duration: 202, cut: async () => ({}), send: async () => ({ words: ko, finishReason: 'STOP', restarted: false }) });
+        expect(r.lines).toBe(first);
+        expect(r.notes.map(n => n.why)).toEqual(['fail']);
+    });
+    it('말이 다른 시각에 이미 적혀 있던 곳은 "글 없음"이 아니라 그렇게 알린다', async () => {
+        const first = B.meal.lines.map(([seconds, text]) => ({ seconds, text }));
+        const r = await relistenGaps(first, { duration: B.meal.duration, cut: async () => ({}), send: async () => ({ words: W(B.meal.answers[0].words), finishReason: 'STOP', restarted: false }) });
+        expect(r.notes.map(n => [gapRangeText(n), n.why])).toEqual([['7:40~17:21', 'moved'], ['17:36~18:04', 'over']]);
+    });
+    it('듣는 도중에도 지금 멈추면 남길 대본을 알려 준다 — 아직 안 들은 곳은 확인 못 함', async () => {
+        const first = [line(1, 'Xin chào.'), line(200, 'Cảm ơn.'), line(400, 'Tạm biệt.')];
+        const steps = [];
+        await relistenGaps(first, { duration: 402, cut: async () => ({}), onStep: s => steps.push(s), send: async (_, from) => ({ words: from < 100 ? W([['Một', 100, 100.3], ['hai.', 100.3, 100.6]]) : [], finishReason: 'STOP', restarted: false }) });
+        expect(steps.map(s => [s.lines.length, s.notes.map(n => n.why)])).toEqual([[3, ['fail', 'fail']], [4, ['fail']]]);
+        expect(steps[0].lines).toBe(first);
+    });
     it('중단하면 그대로 중단된다', async () => {
         const ctrl = new AbortController(); ctrl.abort();
         await expect(run(() => say([]), { signal: ctrl.signal })).rejects.toMatchObject({ name: 'AbortError' });
@@ -197,8 +283,14 @@ describe('화면 표시', () => {
         expect([...gapNotesByIndex([note, { start: 302, end: 400, why: 'none', had: 0 }], data).keys()]).toEqual([2, 3]);
     });
     it('그 자리에 문장이 채워지면 사라진다', () => {
-        expect(visibleGapNotes([note], [...data, line(120, 'd')])).toEqual([]);
-        expect(visibleGapNotes([note], data)).toEqual([note]);
+        const long = { start: 1200, end: 2400, why: 'over', had: 0 };
+        const at = (...secs) => secs.map(s => ({ seconds: s, text: 'một câu' }));
+        // 20분 가운데 한 문장만 생김 → 남은 데는 계속 알린다(닫기는 저장된 원래 표시로)
+        expect(visibleGapNotes([long], at(1230)).map(n => [n.start, Math.round(n.end), n.why, n.from])).toEqual([[1230.6, 2400, 'over', long]]);
+        expect(visibleGapNotes([long], at(1800)).map(n => [Math.round(n.start), n.end])).toEqual([[1200, 1800], [1801, 2400]]);
+        // 1분 넘게 빈 데가 없을 만큼 채워지면 사라진다
+        expect(visibleGapNotes([long], at(...Array.from({ length: 21 }, (_, i) => 1205 + i * 58)))).toEqual([]);
+        expect(visibleGapNotes([note], data)).toEqual([{ ...note, from: note }]);
         expect(visibleGapNotes(null, data)).toEqual([]);
     });
     it('시각 글자와 안내 글', () => {

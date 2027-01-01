@@ -1153,10 +1153,11 @@ async function fillGaps(lines, audioBlob, apiKey, { totalDuration, signal, onPro
     try {
         const r = await relistenGaps(lines, {
             duration: totalDuration, signal, tailHeard, onPartial: onProgress,
+            onStep: (r) => onGaps({ ...r, done: false }), // 첫 대본은 이미 다 왔다 — 여기서 중단해도 남길 수 있게 알린다
             cut: async (from, sec) => blobToGeminiPart(await extractSegmentWav(audioBlob, from, sec), apiKey),
             send: (part, offset) => transcribeWords(part, apiKey, { modelId: GAP_MODEL, offset, signal }),
         });
-        onGaps(r);
+        onGaps({ ...r, done: true });
         return r.lines;
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
@@ -1241,7 +1242,7 @@ export async function extractTranscript(file, apiKey, modelId = DEFAULT_MODEL_ID
     chunkMinutes = 10,
     realignEnabled = true,
     onIncomplete = null, // ({at, reason}) — 스트림이 끊겨 이어받기로도 끝까지 못 받았을 때
-    onGaps = null, // (결과) — 넘기면 받아쓴 뒤 1분 넘게 글이 빈 곳만 다시 듣는다(첫 받아쓰기만. '두 번 듣기'는 넘기지 않는다)
+    onGaps = null, // (결과, done=false면 듣는 중) — 넘기면 받아쓴 뒤 1분 넘게 글이 빈 곳만 다시 듣는다(첫 받아쓰기만. '두 번 듣기'는 넘기지 않는다)
     onAudioUploaded = null, // (part) — 전체 오디오를 구글 파일 저장소에 올렸을 때(단일 패스만). '대사만' 감지가 다시 올리지 않고 재사용
 } = {}) {
     if (!apiKey) throw new Error("API Key is required");

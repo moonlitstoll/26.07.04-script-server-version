@@ -14,7 +14,7 @@ import { addToTrash, removeFromTrash, sentenceKey, getTrash, withTieHints, merge
 import { validSpeechEnd } from '../utils/speechSegments';
 import { selectSpeechEndTargets, withNextStarts, mergeSpeechEnds, applyManualSpeechEnd, unresolvedSpeechEnds, freshSpeechEndTargets, alignSpeechEnds, speechEndMissingSet } from '../utils/speechEndMerge';
 import { incompleteNotice } from '../services/stage1Resume';
-import { gapToast } from '../services/gapRelisten';
+import { gapToast, settleIncomplete } from '../services/gapRelisten';
 import { rememberAudio, reusableAudio, forgetAudio } from '../utils/audioReuse';
 import { applySplit, replaceRange, rangeNeighbors, indicesInRange, formatStamp } from '../utils/sentenceEdit';
 import { lineKey, locateLines, replaceLines, revertEdit, restoreSpeechEnds, syncBusyFlags, mergeAnalysis, restorePrev, settlePrev, adoptSavedAnalysis } from '../utils/liveMerge';
@@ -120,6 +120,8 @@ export const useMediaAnalysis = ({
     const [stage1Busy, setStage1Busy] = useState(false);
     const stage1RunRef = useRef(new Map()); // `이름_크기` → 그 표시를 건 실행(아래 runFullAnalysis). 자기 표시만 지우게
     const stage1KeysRef = useRef(new Map());
+    // 첫 대본은 다 왔고 빈 곳만 다시 듣는 중인 파일: fileId → { file, data, incomplete, gapNotes }. 이때 '받아쓰기 중단'을 누르면 이것을 남긴다
+    const firstDoneRef = useRef(new Map());
     // [다시 전사 줄 세우기] 다시 전사·복구·구간 전사는 한 번에 하나씩 돈다. 예전엔 두 번째를 누르면 첫 번째가 말없이 취소됐다.
     const retranscribeQueueRef = useRef(Promise.resolve());
     const retranscribeJobsRef = useRef(new Map()); // 작업 번호 → { fileId, keys:Set<lineKey> } — 아직 안 끝난 작업이 맡은 문장
@@ -773,7 +775,7 @@ export const useMediaAnalysis = ({
         try {
             return await runStage1Inner(fileId, ctrl.signal, ...rest);
         } finally {
-            if (ctrls.get(fileId) === ctrl) ctrls.delete(fileId);
+            if (ctrls.get(fileId) === ctrl) { ctrls.delete(fileId); firstDoneRef.current.delete(fileId); }
         }
     };
     const runStage1Inner = async (fileId, signal, file, precomputedDuration = null, identity = file) => {
@@ -795,7 +797,12 @@ export const useMediaAnalysis = ({
         let gaps = null; // 글이 1분 넘게 빈 곳을 다시 들은 결과(services/gapRelisten)
         const rawData = await extractTranscript(file, apiKey, stage1Model, {
             onIncomplete: (info) => { if (!incomplete || info.at < incomplete.at) incomplete = info; },
-            onGaps: (r) => { gaps = r; },
+            onGaps: (r) => {
+                gaps = r;
+                if (signal.aborted) return;
+                if (r.done) firstDoneRef.current.delete(fileId);
+                else firstDoneRef.current.set(fileId, { file: identity, data: sanitizeData(r.lines, fileDuration), incomplete: settleIncomplete(incomplete, r, fileDuration), gapNotes: r.notes });
+            },
             onAudioUploaded: (part) => rememberAudio(stage1AudioRef.current, identity, part, fileDuration),
             totalDuration: fileDuration,
             onProgress: (incrementalData) => {
@@ -817,10 +824,7 @@ export const useMediaAnalysis = ({
         const data = sanitizeData(rawData, fileDuration);
         if (data.length === 0) throw new Error("Stage 1 extraction returned no valid text data.");
 
-        if (gaps?.tailOk) incomplete = null; // 못 받은 뒷부분을 다시 들어 끝까지 확인했다
-        // 일부만 더 받았으면 '여기 뒤를 못 받았어요'의 시각도 그만큼 뒤로 민다(예: 7:37 → 17:36)
-        const tailMiss = (gaps?.notes || []).filter(n => n.why !== 'none' && n.end >= fileDuration - 1).pop();
-        if (incomplete && tailMiss && tailMiss.start > incomplete.at) incomplete = { ...incomplete, at: tailMiss.start };
+        incomplete = settleIncomplete(incomplete, gaps, fileDuration);
         const gapMessage = gapToast(gaps?.notes);
         if (incomplete && showToast) {
             showToast({ message: incompleteNotice(incomplete), type: 'error', duration: 12000 });
@@ -2275,6 +2279,19 @@ export const useMediaAnalysis = ({
         // 소리 꺼내는 중이면 실행이 끝나기까지 시간이 걸린다 → 화면 켜 두기는 누른 순간 푼다
         stage1LiveRef.current.delete(fileId);
         setStage1Busy(stage1LiveRef.current.size > 0);
+        // 첫 대본은 이미 다 왔고 빈 곳만 다시 듣던 중이면 그 대본을 남긴다 — 예전엔 다 받은 대본이 사라져 값을 또 냈다.
+        // 번역은 시작하지 않는다(멈추라고 눌렀다). 대본을 다시 열면 이어진다
+        const first = firstDoneRef.current.get(fileId);
+        firstDoneRef.current.delete(fileId);
+        if (first?.data.length) {
+            const { file, data, incomplete, gapNotes } = first;
+            setFiles(prev => prev.map(p => p.id === fileId ? { ...p, data, isAnalyzing: false, error: null, incomplete, gapNotes } : p));
+            const res = persistCache(file, data, 'extracted', { incomplete, gapNotes });
+            if (refreshCacheKeys) refreshCacheKeys();
+            if (file instanceof Blob) mediaStore.saveFile(file, { name: file.name, size: file.size }).catch(e => console.warn('Failed to save media file to store', e));
+            if (res?.ok && showToast) showToast({ message: '다시 듣기를 멈추고 이미 받은 대본을 남겼어요. 번역은 대본을 다시 열면 이어서 해요.', type: 'success' });
+            return;
+        }
         setFiles(prev => prev.map(p => p.id === fileId
             ? { ...p, isAnalyzing: false, error: "받아쓰기를 취소했습니다. 다시 시도할 수 있습니다." }
             : p));

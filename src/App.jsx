@@ -1640,7 +1640,7 @@ const App = () => {
                         const compositeKey = `${activeFileId}-${idx}-${item.seconds}`;
                         return (
                           <Fragment key={compositeKey}>
-                          {gapNotesAt.get(idx)?.map(n => <GapNote key={n.start} note={n} onClose={() => dismissGapNote(activeFileId, n)} />)}
+                          {gapNotesAt.get(idx)?.map(n => <GapNote key={n.start} note={n} onClose={() => dismissGapNote(activeFileId, n.from)} />)}
                           <TranscriptItem
                             item={item}
                             idx={idx}
@@ -1672,7 +1672,7 @@ const App = () => {
                           </Fragment>
                         );
                       })}
-                      {gapNotesAt.get(transcriptData.length)?.map(n => <GapNote key={n.start} note={n} onClose={() => dismissGapNote(activeFileId, n)} />)}
+                      {gapNotesAt.get(transcriptData.length)?.map(n => <GapNote key={n.start} note={n} onClose={() => dismissGapNote(activeFileId, n.from)} />)}
                     </ErrorBoundary>
                   </div>
                 )}
