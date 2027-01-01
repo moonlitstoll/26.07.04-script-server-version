@@ -4,7 +4,7 @@
 //   앞뒤가 지금 대본과 맞물리는 자리만 본다 — 맨 앞·맨 끝의 덩이는 둘째가 지어낸 말과 가를 수 없다(조용한 산책 영상의 첫머리 안내 말).
 //   길게 늘어난 단어로도 찾아 봤지만 136곳에서 채울 말이 0곳이라 버렸다.
 // 채우기: 그 자리만 앞뒤를 붙여 다시 듣고, **서로 다른 모델 둘이 같은 말이라고 할 때만** 넣는다. 있던 단어는 지우거나 바꾸지 않는다.
-// 못 채웠는데 다시 들은 쪽에 말이 더 있으면 '이 근처에 빠진 말이 있을 수 있어요'로 남긴다.
+// 못 채웠으면 '이 근처에 빠진 말이 있을 수 있어요'로 남긴다.
 // 기준 근거는 docs/작업기록.md 「통째로 빠지는 말 줄이기」.
 import { tokens, enTokens, canon, isVietnameseScript, matchingBlocks } from './transcriptDiff';
 import { splitWords, unanalyzed, withStart, withText, withoutSpeechEnd } from './sentenceEdit';
@@ -14,7 +14,6 @@ export const PATCH_PAD_SEC = 5;         // 앞뒤로 붙이는 소리. 0.5초만
 export const PATCH_WIDE_SEC = 9;        // Transcribe 1에는 더 넓게도 들려 준다 — 자르는 자리만 달라져도 못 적던 말을 적는다(채운 곳 13 → 25)
 export const PATCH_MAX_SEC = 40;        // 한 곳이 이보다 길면 짧게 자를 수 없다
 const MAX_EXTRA = 300;
-const SURE_MISSING = 10;                // 둘째 글에만 이만큼 있으면 다시 들은 쪽에 없어도 알린다
 const SENT_END = /[.?!…。？！]["'”’)\]]*$/;
 const EN_NUM = /^(zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|point|and|first|second|third|percent|dollars?|o'clock)$/;
 
@@ -150,8 +149,11 @@ export function settlePlace(listens) {
     return { fill, left: fill ? fill.rest >= PATCH_MIN_WORDS : more >= PATCH_MIN_WORDS };
 }
 
-/** 못 채운 자리를 알릴지: 다시 들은 쪽에 말이 더 있거나, 둘째 글에만 길게 있는 말 */
-export const needsNote = (place, result) => result.left || (!result.fill && place.words >= SURE_MISSING && !place.known);
+/**
+ * 못 채운 자리를 알릴지. 다시 들은 쪽에 없어도 알린다 — 둘째 글에만 있던 3~9단어 자리 9곳 중 7곳이 사람 자막에도 있는 진짜 말이었다.
+ * 대본 다른 곳에 이미 있는 말이면(시각만 어긋남) 알리지 않는다.
+ */
+export const needsNote = (place, result) => result.left || (!result.fill && !place.known);
 
 const fresh = (l) => { const d = withoutSpeechEnd(unanalyzed(l)); delete d.suspectMark; return d; };
 const at2 = (sec) => Math.round(sec * 100) / 100; // 시각 글자(초 둘째 자리)와 같은 값으로

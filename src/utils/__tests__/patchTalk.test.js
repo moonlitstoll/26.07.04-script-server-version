@@ -37,10 +37,10 @@ describe('빠진 자리 찾기', () => {
         expect(patchPlaces(W(A), [])).toEqual([]);
         expect(patchPlaces(W(A), A)).toEqual([]);
     });
-    it('대본 다른 곳에 이미 있는 말은 known — 다시 들은 쪽에 없으면 알리지 않는다', () => {
+    it('못 채운 자리는 짧아도 알린다. 대본 다른 곳에 이미 있는 말(known)만 빼고', () => {
         const far = [...A, L(400, 'Bặq rũn tởv sẳm.'), L(410, 'Syw jŷzi kẻb.')];
         const [found] = patchPlaces(W(far), [A[0], A[1], L(15, 'Bặq rũn tởv sẳm.'), A[2], A[3], L(410, 'Syw jŷzi kẻb.')]);
-        const p = { ...found, words: 12 };
+        const p = { ...found };
         expect(p.known).toBe(true);
         expect(needsNote(p, { fill: null, left: false })).toBe(false);
         expect(needsNote({ ...p, known: false }, { fill: null, left: false })).toBe(true);
