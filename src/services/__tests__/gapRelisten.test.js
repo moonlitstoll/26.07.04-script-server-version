@@ -27,17 +27,27 @@ describe('지난 시험의 세 문제 — 진짜 답으로', () => {
         expect(texts(out)).toContain('Jễk jẽs îx ĭl ỵv ỵv ỵv jễk ẹb?'); // 앞 문장 시각보다 이른 진짜 빠진 말
         expect(out.length - first.length).toBe(23);
     });
-    it('여행 영상: 늘어난 그 문장까지 다시 들었으면 또 넣지 않고, 뒤 문장을 그 문장보다 앞에 놓지 않는다', () => {
+    it('여행 영상: 늘어난 그 문장까지 다시 들었으면 또 넣지 않고, 새 문장은 제 시각(2218.94초)을 그대로 쓴다', () => {
         const first = wordsToLines(W(A.travel.first));
         const said = ['Îx', 'jypă', 'wuvỹ', 'ứz', 'zộci', 'wŭg.'].map((w, i) => ({ w, s: 2215 + i * 0.2, e: 2215.2 + i * 0.2 }));
         const out = insertLines(first, gapLines([...said, ...W(A.travel.again)], only(first)[0], first));
-        const t = texts(out);
-        expect(t.filter(x => x === 'Îx jypă wuvỹ ứz zộci wŭg.')).toHaveLength(1);
-        const at = t.indexOf('Îx jypă wuvỹ ứz zộci wŭg.');
-        expect(t[at + 1]).toBe('Jễk jẽs îx ĭl ỵv ỵv ỵv jễk ẹb?');
-        expect(out[at + 1].seconds).toBeCloseTo(2222.12, 1);
-        expect(out[at + 1].timestamp).toBe('37:02.12'); // 저장할 때는 문자열이 우선이라 같이 바뀌어야 한다
+        expect(texts(out).filter(x => x === 'Îx jypă wuvỹ ứz zộci wŭg.')).toHaveLength(1);
+        expect(out.find(l => l.text === 'Jễk jẽs îx ĭl ỵv ỵv ỵv jễk ẹb?').seconds).toBeCloseTo(2218.94, 2);
         expect(sorted(out)).toBe(true);
+    });
+    it('앞 문장이 잘려 조금 다르게 또 적힌 꼬리는 넣지 않는다(영화 2045초 "zụru zụru fyb." → "Zụru zụru fỳb.")', () => {
+        const ws = W([['Zụru', 2045.7, 2045.8], ['zụru', 2045.8, 2046.0], ['fỳb.', 2046.0, 2046.3]]);
+        expect(gapLines(ws, { start: 2046.2, end: 2155.1 }, [line(2044.5, 'Mắf jy dớw kyw zãh fỳb, zụru zụru fyb.', 2046.2)])).toEqual([]);
+        const slow = W([['Zụru', 2045.7, 2080.6], ['zụru', 2080.6, 2115.4], ['fỳb.', 2115.4, 2141.6]]); // 실제로 온 모양
+        expect(gapLines(slow, { start: 2046.2, end: 2155.1 }, [line(2044.5, 'Mắf jy dớw kyw zãh fỳb, zụru zụru fyb.', 2046.2)])).toEqual([]);
+    });
+    it('빈 곳 끝에서 잘린 머리 조각은 넣지 않는다(여행 영상 4458초 "Qoxaza èk" + 이미 있는 다음 문장)', () => {
+        const ws = W([['Wow.', 4440, 4440.4], ['Qoxaza', 4457.2, 4457.6], ['èk', 4457.6, 4457.9], ['Ứr', 4458.1, 4458.3], ['Xafaw.', 4458.3, 4458.6]]);
+        expect(texts(gapLines(ws, { start: 4390, end: 4458 }, [line(4380, 'Âd zụru.'), line(4458, 'Ứr Xafaw.')]))).toEqual(['Wow.']);
+    });
+    it('음악만 있는 곳의 늘어난 헛말("Nein." 97초, "4" 24초)은 빼고, 길게 끈 진짜 말("Wow." 3.9초)은 둔다', () => {
+        const ws = W([['Nein.', 200.2, 297.2], ['4', 297.2, 321.4], ['Wow.', 330, 333.9]]);
+        expect(texts(gapLines(ws, { start: 199, end: 340 }, [line(0, 'Hello sir.')]))).toEqual(['Wow.']);
     });
     it('영화 273초: 18초 이르게 찍히던 문장이 제때(14:34)에 들어가고, 헛것 "1"과 "Wỵ jừ."는 안 들어간다', () => {
         const first = wordsToLines(W(A.film.first));
@@ -127,6 +137,11 @@ describe('다시 듣고 끼우기', () => {
     it('답이 한 글자도 없이 막히면 그 빈 곳 전체가 확인 못 함', async () => {
         const r = await run(() => say([], { finishReason: 'RECITATION' }));
         expect(r.notes).toEqual([{ start: 100, end: 300, why: 'fail', had: 0 }]);
+    });
+    it('다시 들은 답도 단어마다 9~18초씩 늘어나 있으면(소리를 놓친 모양) "글 없음"이 아니라 확인 못 함', async () => {
+        const r = await run(() => ({ words: W([['Îx', 110, 125], ['jypă', 125, 150], ['wuvỹ', 150, 190], ['ứz.', 190, 240]]), finishReason: 'STOP' }));
+        expect(r.notes.map(n => n.why)).toContain('fail');
+        expect(r.notes.find(n => n.why === 'fail')).toMatchObject({ start: 110, end: 240 });
     });
     it('같은 말 되풀이는 첫 자리 앞까지만', async () => {
         const r = await run(() => say([[105, 'Mình đi chợ đây.'], ...Array.from({ length: 30 }, (_, i) => [110 + i * 3, 'Đi thôi nào em.'])]));

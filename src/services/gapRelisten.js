@@ -6,7 +6,8 @@
 //
 // 끼울 때 맞추는 것(그때 그대로 끼우면 안 맞던 세 가지)
 //  - 자리: 단어가 몇 초씩 늘어난 문장은 시각이 엉터리다(여행 영상 "Nó lạnh…"은 2208초 말이 2222~2310초에 걸쳐 찍힘).
-//    그런 문장은 빈 곳의 경계로 쓰지 않고, 새 문장이 그 문장보다 앞 시각이면 같은 시각으로 맞춘다(앞 문장보다 이르지 않게).
+//    그런 문장은 빈 곳의 경계로 쓰지 않는다. 새 문장은 다시 들은 제 시각을 그대로 쓰고 시각순으로 세운다 — 앞 문장보다 이른
+//    시각은 생기지 않는다. (엉터리 시각에 맞춰 미루면 다섯 문장이 한 시각에 겹쳐 눌러도 제 말이 안 나온다. 있던 문장의 시각은 안 고친다)
 //  - 겹침: 빈 곳 앞뒤 문장과 같은 말은 또 넣지 않는다(여행 영상 끝의 "Wow.").
 //  - 시각: 문장 첫 단어가 길게 늘어나 있으면 첫 단어가 끝나는 때로 본다(영화 856초로 찍힌 문장이 실제로는 874초).
 // 못 들은 곳(한도를 넘음 'over', 실패 'fail')과 들었는데 말이 없는 곳('none')은 notes로 돌려준다 — 말없이 넘기지 않는다.
@@ -29,6 +30,7 @@ const LOOP_LINES = 12;       // 빈 곳 하나 안에서 같은 말이 연달아
 
 const wordCount = (t) => (t || '').split(/\s+/).filter(Boolean).length;
 const normText = (t) => (t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const bare = (t) => (t || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd'); // 성조·부호 뗀 글자(앞 문장 꼬리 견주기용)
 const bySec = (a, b) => a.seconds - b.seconds;
 const sameSay = (a, b) => {
     if (normText(a) === normText(b)) return true;
@@ -91,8 +93,13 @@ export function gapLines(words, gap, existing, until = gap.end) {
     const after = existing.filter(l => l.seconds >= gap.end).slice(0, 3);
     let lines = wordsToLines(wordsInRange(words, -Infinity, until), { fixLead: true });
     const prev = before[before.length - 1];
-    // 끝 시각을 모르는 문장(지시문 모델)은 그 문장부터 다시 들었으므로, 그 문장이 차지한 동안의 말은 새 말이 아니다
-    if (prev && prev.solidEnd === undefined) lines = lines.filter(l => (l.seconds + l.wordEnd) / 2 > gap.start);
+    // 빈 곳 끝에서 잘린 머리 조각("Update từ", "Em") — 뒤는 이미 있는 다음 문장이라 세 단어 이하면 넣지 않는다
+    const tail = lines[lines.length - 1];
+    if (tail && wordCount(tail.text) <= 3 && !/[.?!…。？！]["'”’)\]]*$/.test(tail.text)
+        && words.some(w => (w.s + w.e) / 2 >= until && w.s < tail.wordEnd + 0.7)) lines = lines.slice(0, -1);
+    // 빈 곳이 시작되기 전의 말 = 앞 문장이 잘려 또 적힌 것(글자가 조금 달라도: "thôi thôi nha." → "Thôi thôi nhá.").
+    // 끝 시각을 모르는 문장(지시문 모델)은 그 문장부터 다시 들으므로 여기서 통째로 빠진다
+    lines = lines.filter(l => (l.seconds + l.wordEnd) / 2 > gap.start && !(prev && l.seconds < gap.start && sentenceSim(bare(l.text), bare(prev.text)) === 1));
 
     // 앞 이웃이 또 적힌 것(통째로·꼬리만)
     while (lines.length && lines[0].seconds < gap.start + EDGE_NEAR_SEC
@@ -110,16 +117,8 @@ export function gapLines(words, gap, existing, until = gap.end) {
 
     // 시각이 밀린 채 이미 적혀 있는 긴 문장
     const near = existing.filter(l => l.seconds > gap.start - DRIFT_SEC && l.seconds < gap.end + DRIFT_SEC && wordCount(l.text) >= 4);
-    let floor = prev ? prev.seconds : 0;
-    const out = [];
-    for (const l of lines) {
-        const twin = inner.find(x => sameSay(l.text, x.text));
-        if (twin) { floor = Math.max(floor, twin.seconds); continue; } // 이 뒤 문장은 그 문장보다 앞에 놓이지 않는다
-        if (wordCount(l.text) >= 4 && near.some(x => sameSay(l.text, x.text))) continue;
-        if (l.seconds >= floor) out.push(l);
-        else { const ts = stamp(floor); out.push({ ...l, seconds: floor, startSeconds: floor, s: ts, timestamp: ts }); }
-    }
-    return out;
+    return lines.filter(l => !inner.some(x => sameSay(l.text, x.text))
+        && !(wordCount(l.text) >= 4 && near.some(x => sameSay(l.text, x.text))));
 }
 
 /** 새 문장을 시각 자리에 끼운다. 같은 시각이면 있던 문장이 앞. 있던 문장 객체는 그대로 쓴다 */
@@ -180,6 +179,13 @@ export async function relistenGaps(lines, { duration = 0, cut, send, signal = nu
         addedLines.push(...fresh);
         if (until < gap.end) missed.push({ start: Math.max(gap.start, until), end: gap.end, why: broken ? 'fail' : 'over' });
         else if (gap.end === duration) tailOk = true;
+        // 세 단어 넘는 문장의 단어가 전부 길게 늘어났으면 모델이 그동안의 소리를 놓친 모양이다(여행 영상에서 그렇게 91초를 빠뜨렸다)
+        // → '글 없음'이라 하지 않고 '확인 못 함'으로 남긴다
+        for (const l of all) {
+            if (l.solidEnd !== null || wordCount(l.text) < 3) continue;
+            const [start, end] = [Math.max(gap.start, l.seconds), Math.min(until, l.wordEnd)];
+            if (end - start > minSec) missed.push({ start, end, why: 'fail' });
+        }
         if (fresh.length && onPartial) onPartial([...out]);
     }
     // 들었는데 아직 빈 곳 = 말이 없는 곳. 억지로 채우지 않고 비어 있다고만 적는다

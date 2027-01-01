@@ -108,6 +108,7 @@ export const stamp = (sec) => {
     return `${mm}:${ss}`;
 };
 
+const GHOST_WORD_SEC = 5;
 const LEAD_WORD_SEC = 0.3; // 늘어난 첫 단어의 진짜 길이 어림
 
 /**
@@ -129,7 +130,8 @@ function solidEndOf(ws) {
  *  ① 단어가 문장 끝 부호로 끝나면 그 뒤에서 끊는다 ② 다음 단어가 0.7초 넘게 늦게 시작하면 끊는다.
  *  부호만 따로 온 단어는 앞 단어에 붙인다. 문장 시작 = 첫 단어 시작.
  *  fixLead(빈 곳 다시 듣기만 켠다 — 첫 받아쓰기의 시각은 그대로): 첫 단어가 길게 늘어난 문장은 그 단어가 끝나는 때를 시작으로 보고,
- *    그 단어가 숫자뿐이면 헛것이라 뺀다(영화에서 "1"이 18초로 찍힘). 단어가 전부 늘어난 두 단어 이하 문장도 뺀다(앞말의 잘린 꼬리 "Dạ có." 36초).
+ *    그 단어가 숫자뿐이면 헛것이라 뺀다(영화에서 "1"이 18초, 옛 영화 음악에서 "4"가 24초). 단어마다 5초를 넘는 두 단어 이하 문장도 뺀다
+ *    (앞말의 잘린 꼬리 "Dạ có." 36초, 음악만 있는 곳의 "Nein." 97초).
  */
 export function wordsToLines(words, { gap = TRANSCRIBE_SENTENCE_GAP_SEC, hardLimit = 0, fixLead = false } = {}) {
     const ws = words.filter(w => w && w.w && Number.isFinite(w.s) && !(hardLimit > 0 && w.s > hardLimit + 5));
@@ -137,8 +139,8 @@ export function wordsToLines(words, { gap = TRANSCRIBE_SENTENCE_GAP_SEC, hardLim
     let cur = [];
     const long = (w) => w.e - w.s > STRETCHED_WORD_SEC;
     const flush = () => {
-        if (fixLead && cur.length > 1 && cur.length <= 2 && cur.every(long)) cur = [];
-        if (fixLead && cur.length > 1 && long(cur[0]) && /^\p{N}+$/u.test(cur[0].w.trim())) cur = cur.slice(1);
+        if (fixLead && cur.length > 0 && cur.length <= 2 && cur.every(w => w.e - w.s > GHOST_WORD_SEC)) cur = [];
+        if (fixLead && cur.length > 0 && long(cur[0]) && /^\p{N}+$/u.test(cur[0].w.trim())) cur = cur.slice(1);
         if (!cur.length) return;
         let text = '';
         for (const w of cur) {
