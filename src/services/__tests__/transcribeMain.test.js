@@ -1,12 +1,22 @@
 // Transcribe 1을 메인으로 쓰기 전 보완(2027-01-01): 다른 모델에게 한 번 · 마저 듣기(빠진 말 채우기는 utils/__tests__/patchTalk.test.js). 낱말은 모두 지어낸 것이다.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { listenParts } from '../gemini';
+import { listenParts, shareAudio } from '../gemini';
 import { rescuePlaces, rescueLines, rescueNote, restForPlace, replaceNote, relistenGaps, gapCost, gapNotesByIndex, visibleGapNotes } from '../gapRelisten';
 
 const L = (seconds, text) => ({ seconds, text });
 const A = [L(0, 'Âd zụru jix gerẩz wotỳ.'), L(10, 'Fĩx zứzi wỵv jợf jose.'), L(20, 'Qaw wẵrub dộj pốjy.'), L(30, 'Wûg ĭl ziwớ xafaw kĩm.')];
 describe('긴 영상은 20분씩 나눠 두 번 듣기', () => {
+    it('소리는 쓸 때 한 번만 풀어 검사 단계끼리 나눠 쓴다', async () => {
+        let n = 0;
+        const audio = shareAudio('파일', async (f) => { n++; return `${f} 소리`; });
+        expect(n).toBe(0);
+        expect(await Promise.all([audio(), audio()])).toEqual(['파일 소리', '파일 소리']);
+        await audio();
+        expect(n).toBe(1);
+        const hook = readFileSync('src/hooks/useMediaAnalysis.js', 'utf8');
+        expect(hook.match(/signal, audio\b/g)).toHaveLength(3);
+    });
     it('짧으면 한 번에, 길면 나누고, 남는 꼬리는 앞 조각에 붙인다', () => {
         expect(listenParts(660)).toEqual([{ start: 0, end: 660 }]);
         expect(listenParts(1450)).toEqual([{ start: 0, end: 1450 }]);

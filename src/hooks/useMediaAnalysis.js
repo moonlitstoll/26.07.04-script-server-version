@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { mediaStore } from '../utils/MediaStore';
 import { getMediaDuration, sanitizeData } from '../utils/mediaUtils';
-import { extractTranscript, resumeGaps, listenAgain, listenPlaces, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
+import { extractTranscript, resumeGaps, listenAgain, shareAudio, listenPlaces, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
 import { SPEECH_PART_MAX } from '../utils/speechEndParts';
 import { parseCacheEntry, saveCacheEntry, readCacheMeta, clearCacheIncomplete, setCacheGapNotes } from '../utils/cacheUtils';
 import { ANALYSIS_VERSION } from '../services/prompts';
@@ -754,6 +754,7 @@ export const useMediaAnalysis = ({
             return unsavedRef.current.get(fileKey)?.data || parseCacheEntry(`gemini_analysis_${fileKey}`)?.rawData || null;
         };
         const idNow = () => nowOpen()?.id ?? fileId;
+        const audio = shareAudio(fileForAnalysis); // 세 단계가 푼 소리를 나눠 쓴다
         // 검사가 바꾼 대본·표시를 화면과 저장본에 함께 넣는다(next가 없으면 표시만)
         const landLines = (next, notes) => {
             putGapNotes(idNow(), sourceFile, notes);
@@ -767,7 +768,7 @@ export const useMediaAnalysis = ({
             if (signal.aborted || !nowLines()) return [];
             const places = rescuePlaces(nowLines(), heard, gapNotesNow(idNow(), sourceFile), duration);
             if (!places.length) return [];
-            const answers = await askOtherModel(fileForAnalysis, apiKey, places, { totalDuration: duration, signal });
+            const answers = await askOtherModel(fileForAnalysis, apiKey, places, { totalDuration: duration, signal, audio });
             const live = nowLines();
             if (signal.aborted || !live) return [];
             let notes = gapNotesNow(idNow(), sourceFile);
@@ -793,7 +794,7 @@ export const useMediaAnalysis = ({
                 .filter(p => !told.some(n => n.start <= p.end && p.start <= n.end) && !fresh.some(l => l.seconds >= p.start - 5 && l.seconds <= p.end + 5));
             if (!spots.length) return 0;
             const short = spots.filter(p => p.end - p.start <= PATCH_MAX_SEC).sort((a, b) => b.words - a.words).slice(0, Math.max(6, Math.ceil(duration / 60)));
-            const settled = await listenPlaces(fileForAnalysis, apiKey, short, { words, second: heard, modelId: LISTEN_MODEL, totalDuration: duration, signal });
+            const settled = await listenPlaces(fileForAnalysis, apiKey, short, { words, second: heard, modelId: LISTEN_MODEL, totalDuration: duration, signal, audio });
             const live = nowLines();
             if (signal.aborted || !live) return 0;
             const { data, missed, added } = applyFills(live, lines, words, settled.filter(r => r.fill).map(r => ({ ...r.fill, place: r.place })));
@@ -814,7 +815,7 @@ export const useMediaAnalysis = ({
         })();
         const listen = !on.listen || !listensTwice(stage1Model) ? Promise.resolve() : (async () => {
             const { lines: second, holes } = await listenAgain(fileForAnalysis, apiKey, LISTEN_MODEL, {
-                totalDuration: duration, temperature, topP, signal,
+                totalDuration: duration, temperature, topP, signal, audio,
                 antiRecitation, markerChar, markerInterval, realignEnabled,
             });
             const { kept: againLines, holes: odd } = dropForeign(lines, sanitizeData(second || [], duration));

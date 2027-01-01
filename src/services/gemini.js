@@ -1179,6 +1179,15 @@ export async function resumeGaps(file, lines, apiKey, { rest, signal = null, onP
     return fillGaps(lines, audioBlob, apiKey, { totalDuration: rest.duration, signal, onProgress, onGaps, rest });
 }
 
+/**
+ * 소리 풀기를 검사 단계끼리 나눠 쓴다. 92분 영상은 한 번 푸는 데 15~19초라, 두 번 듣기·다른 모델·빠진 말 채우기가 저마다 풀면 세 번 걸린다.
+ * 반환한 함수를 부를 때 한 번만 풀고, 그 함수를 놓으면 메모리도 풀린다.
+ */
+export const shareAudio = (file, extract = extractAudioBlob) => {
+    let p = null;
+    return () => (p ||= extract(file));
+};
+
 // 두 번 듣기에서 한 번에 들려 주는 길이. 3.1 Flash Lite는 한 시간이 넘으면 되풀이에 빠져 끊기고, 이어받을 때마다 남은 소리를 통째로 다시 보냈다
 // (실측 2026-12-30: 2시간 영상 22번 요청 715원에도 끝까지 못 들음). 20분씩이면 끊겨도 그 조각만 다시 받는다. 첫 받아쓰기는 나누지 않는다.
 export const LISTEN_PART_SEC = 1200;
@@ -1196,7 +1205,7 @@ export function listenParts(duration, partSec = LISTEN_PART_SEC) {
  * @returns {Promise<{lines: Array, holes: Array<{start:number,end:number}>}>}
  */
 export async function listenAgain(file, apiKey, modelId, opts = {}) {
-    const { totalDuration = 0, signal = null, antiRecitation = false, markerChar = DEFAULT_RECITATION_MARKER, markerInterval = 2, temperature, topP } = opts;
+    const { totalDuration = 0, signal = null, antiRecitation = false, markerChar = DEFAULT_RECITATION_MARKER, markerInterval = 2, temperature, topP, audio = shareAudio(file) } = opts;
     const parts = listenParts(totalDuration);
     const holes = [];
     if (parts.length === 1) {
@@ -1209,7 +1218,7 @@ export async function listenAgain(file, apiKey, modelId, opts = {}) {
         safetySettings,
     }, { apiVersion: 'v1beta' });
     const stripMarker = antiRecitation ? makeMarkerStripper(markerChar) : null;
-    const audioBlob = await extractAudioBlob(file);
+    const audioBlob = await audio();
     const got = new Array(parts.length).fill(null);
     let cursor = 0;
     const worker = async () => {
@@ -1242,9 +1251,9 @@ export async function listenAgain(file, apiKey, modelId, opts = {}) {
  * 한 곳에 Transcribe 1 한 번(넓게) + 둘째 모델 한 번, 그래도 둘이 같은 말이 없으면 Transcribe 1을 좁게 한 번 더. 한 곳 3~4원.
  * @returns {Promise<Array<{place, fill, left, failed}>>}
  */
-export async function listenPlaces(file, apiKey, places, { words, second, modelId, totalDuration = 0, signal = null } = {}) {
+export async function listenPlaces(file, apiKey, places, { words, second, modelId, totalDuration = 0, signal = null, audio = shareAudio(file) } = {}) {
     if (!places.length) return [];
-    const audioBlob = await extractAudioBlob(file);
+    const audioBlob = await audio();
     const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
         model: resolveModel(modelId),
         generationConfig: { temperature: 0.2, topP: 0.7, maxOutputTokens: 4096, ...disableThinkingConfig(modelId) },
@@ -1295,14 +1304,14 @@ export async function listenPlaces(file, apiKey, places, { words, second, modelI
  * 답이 덜 왔거나 실패한 곳은 lines: null — 이어받지 않는다(값이 몇 배로 늘고, 미심쩍은 답은 어차피 안 쓴다).
  * @returns {Promise<Array<{place, lines: Array|null}>>}
  */
-export async function askOtherModel(file, apiKey, places, { totalDuration = 0, signal = null } = {}) {
+export async function askOtherModel(file, apiKey, places, { totalDuration = 0, signal = null, audio = shareAudio(file) } = {}) {
     if (!places.length) return [];
     const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
         model: RESCUE_MODEL,
         generationConfig: { temperature: 0.2, topP: 0.7, maxOutputTokens: 8192, ...disableThinkingConfig(RESCUE_MODEL) },
         safetySettings,
     }, { apiVersion: 'v1beta' });
-    const audioBlob = await extractAudioBlob(file);
+    const audioBlob = await audio();
     const out = [];
     for (const place of places) {
         if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
