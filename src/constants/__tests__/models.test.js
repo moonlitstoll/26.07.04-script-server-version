@@ -34,7 +34,8 @@ describe('Claude 모델의 자리', () => {
     // 2026-12-10부터 단계마다 목록이 다르다(시험 결과로 고름). 소리를 다루는 1·3단계엔 받아쓰기에서 안전 차단이 난
     // 3.8 Flash가 없고, 2단계엔 4 Hydrogen이 없다. 목록을 바꿀 땐 시험 근거(models.js 머리말)와 이 표를 같이 고친다.
     it('단계별 목록은 정한 대로다', () => {
-        expect(modelIdsForStage('stage1')).toEqual(['gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-transcribe-1']);
+        // 1단계는 Transcribe 1이 추천(맨 위, 2027-01-01 기본값)
+        expect(modelIdsForStage('stage1')).toEqual(['gemini-transcribe-1', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']);
         expect(modelIdsForStage('stage2')).toEqual(['gemini-3.1-flash-lite', 'gemini-3.8-flash', 'claude-sonnet-5-5']);
         // 3단계는 4 Hydrogen이 추천(맨 위). Transcribe 1은 문장 하나 다시 받아쓰기가 약해 뺐다(2026-12-11)
         expect(modelIdsForStage('stage3')).toEqual(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
@@ -47,13 +48,19 @@ describe('Claude 모델의 자리', () => {
         }
     });
 
-    it('4 Hydrogen은 1단계에선 비싼 선택지, 3단계에선 추천(경고 없음)이고 3.1 Flash Lite는 3단계에서 저렴', () => {
+    it('4 Hydrogen은 1단계에선 비싼 선택지, 3단계에선 추천(경고 없음)이고 3.1 Flash Lite는 2단계에서만 추천', () => {
         const h = MODELS.find(m => m.id === 'gemini-4-hydrogen');
         const l = MODELS.find(m => m.id === 'gemini-3.1-flash-lite');
         expect(labelFor(h, 'stage1')).toEqual({ badge: '최고품질', notice: '비쌈 · 약 6배' });
         expect(labelFor(h, 'stage3')).toEqual({ badge: '추천', notice: '' });
-        expect(labelFor(l, 'stage1').badge).toBe('추천');
+        expect(labelFor(l, 'stage1').badge).toBe('저렴');
+        expect(labelFor(l, 'stage2').badge).toBe('추천');
         expect(labelFor(l, 'stage3').badge).toBe('저렴');
+    });
+
+    // 1단계 기본값(useSettings)과 다르다: 여기는 지시문이 필요한 일(대사 끝 찾기 등)이 쓴다
+    it('DEFAULT_MODEL_ID는 3.1 Flash Lite 그대로다', () => {
+        expect(DEFAULT_MODEL_ID).toBe('gemini-3.1-flash-lite');
     });
 
     it('기본 모델은 Gemini이고 세 단계 모두에 있다', () => {
@@ -88,8 +95,8 @@ describe('받아쓰기 전용 모델(Transcribe 1)', () => {
         expect(promptModelFor('gemini-4-hydrogen')).toBe('gemini-4-hydrogen');
         expect(isWordsModel(DEFAULT_MODEL_ID)).toBe(false); // 바꿔 간 곳이 또 받아쓰기 전용이면 안 된다
     });
-    it('표시: 1단계는 약 3.6배', () => {
+    it('표시: 1단계 추천, 값은 3.1 Flash Lite의 약 1.8배(두 번 듣기까지 10분 약 70원 대 40원)', () => {
         const t = MODELS.find(m => m.id === 'gemini-transcribe-1');
-        expect(labelFor(t, 'stage1')).toEqual({ badge: '시각 정확', notice: '약 3.6배' });
+        expect(labelFor(t, 'stage1')).toEqual({ badge: '추천', notice: '약 1.8배' });
     });
 });

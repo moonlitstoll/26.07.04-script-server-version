@@ -4,7 +4,7 @@
 // 설정은 앱 시작 시 단 한 번 읽히므로, 여기서 잘못된 값이 새어 나가면
 // 재생 엔진·출제 로직이 이상한 값을 들고 조용히 오동작한다.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { loadFromStorage, migrateModelChoices, MODEL_MIGRATION_KEY } from '../useSettings';
+import { loadFromStorage, migrateModelChoices, MODEL_MIGRATION_KEY, STAGE1_MIGRATION_KEY } from '../useSettings';
 import { SPEECH_TAIL_PAD, TAIL_PAD_MIN, TAIL_PAD_MAX } from '../../utils/speechSegments';
 import { MODEL_IDS, modelIdsForStage } from '../../constants/models';
 
@@ -18,9 +18,10 @@ beforeEach(() => {
         removeItem: (k) => store.delete(k),
         clear: () => store.clear(),
     });
-    // 2026-12-10 한 번만 옮기기는 아래 따로 시험한다. 나머지 시험은 이미 옮긴 기기(표시 키 있음)로 본다 —
+    // 한 번만 옮기기 둘(2026-12-10, 2027-01-01)은 아래 따로 시험한다. 나머지 시험은 이미 옮긴 기기(표시 키 있음)로 본다 —
     // 안 그러면 첫 loadFromStorage가 저장된 모델 선택을 지워, '골라 둔 모델 유지' 시험이 기본값 우연 일치로 통과한다.
     store.set(MODEL_MIGRATION_KEY, '1');
+    store.set(STAGE1_MIGRATION_KEY, '1');
 });
 
 describe('저장값이 없을 때 — 기본값', () => {
@@ -171,7 +172,7 @@ describe('모델 선택 — 목록에서 빠진 모델이 남지 않게', () => 
             store.set(key, 'claude-sonnet-5-5');
         }
         const cfg = loadFromStorage();
-        expect(cfg.stage1Model).toBe('gemini-3.1-flash-lite');
+        expect(cfg.stage1Model).toBe('gemini-transcribe-1');
         expect(cfg.stage3Model).toBe('gemini-4-hydrogen');
         expect(MODEL_IDS).toContain('claude-sonnet-5-5'); // 전체 목록엔 있어야 설정창이 이름을 그린다
     });
@@ -187,13 +188,13 @@ describe('모델 선택 — 목록에서 빠진 모델이 남지 않게', () => 
 
 // 2026-12-10 목록 정리: 저장된 모델 선택(특히 목록에 남은 Sonnet 5.5)을 한 번만 새 기본값으로 옮긴다.
 describe('모델 선택 한 번만 옮기기 (2026-12-10)', () => {
-    it('예전 기기: 2단계 Sonnet 5.5 등 저장된 선택이 새 기본값(1·2단계 3.1 Flash Lite, 3단계 4 Hydrogen)으로 바뀐다', () => {
+    it('예전 기기: 2단계 Sonnet 5.5 등 저장된 선택이 새 기본값으로 바뀐다', () => {
         store.delete(MODEL_MIGRATION_KEY);
         store.set('miniapp_stage1_model', 'gemini-4-hydrogen');
         store.set('miniapp_stage2_model', 'claude-sonnet-5-5');
         store.set('miniapp_stage3_model', 'gemini-3.1-flash-lite');
         const cfg = loadFromStorage();
-        expect([cfg.stage1Model, cfg.stage2Model, cfg.stage3Model]).toEqual(['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']);
+        expect([cfg.stage1Model, cfg.stage2Model, cfg.stage3Model]).toEqual(['gemini-transcribe-1', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']);
         expect(store.get(MODEL_MIGRATION_KEY)).toBe('1');
     });
 
@@ -224,6 +225,76 @@ describe('모델 선택 한 번만 옮기기 (2026-12-10)', () => {
         });
         expect(migrateModelChoices()).toBe(false);
         expect(loadFromStorage().stage2Model).toBe('gemini-3.1-flash-lite');
+    });
+});
+
+// 2027-01-01 1단계 기본값을 Transcribe 1로 바꿈: 옛 기본값(3.1 Flash Lite)이 저장된 기기만 한 번 옮긴다.
+describe('1단계 기본 모델 한 번만 옮기기 (2027-01-01)', () => {
+    const models = () => { const c = loadFromStorage(); return [c.stage1Model, c.stage2Model, c.stage3Model]; };
+    // 12월에 이미 옮긴 기기(휴대폰)에서 시작한다
+    beforeEach(() => store.delete(STAGE1_MIGRATION_KEY));
+
+    it('새 기기: 1단계 Transcribe 1, 2단계 3.1 Flash Lite, 3단계 4 Hydrogen', () => {
+        store.clear();
+        expect(models()).toEqual(['gemini-transcribe-1', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']);
+    });
+
+    it('1단계에 3.1 Flash Lite가 저장된 기기는 Transcribe 1로 옮긴다', () => {
+        store.set('miniapp_stage1_model', 'gemini-3.1-flash-lite');
+        expect(loadFromStorage().stage1Model).toBe('gemini-transcribe-1');
+    });
+
+    it('옮긴 뒤 3.1 Flash Lite를 다시 고르면 몇 번을 열어도 남는다 (새 기기에서 고른 것도)', () => {
+        for (const first of ['gemini-3.1-flash-lite', null]) {
+            store.clear();
+            if (first) store.set('miniapp_stage1_model', first);
+            loadFromStorage();
+            store.set('miniapp_stage1_model', 'gemini-3.1-flash-lite');
+            loadFromStorage();
+            expect(loadFromStorage().stage1Model, String(first)).toBe('gemini-3.1-flash-lite');
+        }
+    });
+
+    it('1단계에 다른 모델을 고른 기기는 그대로다', () => {
+        store.set('miniapp_stage1_model', 'gemini-4-hydrogen');
+        expect(loadFromStorage().stage1Model).toBe('gemini-4-hydrogen');
+        expect(store.get('miniapp_stage1_model')).toBe('gemini-4-hydrogen');
+    });
+
+    it('2·3단계에 고른 모델과 다른 설정은 3.1 Flash Lite라도 건드리지 않는다', () => {
+        const rest = {
+            miniapp_stage2_model: 'claude-sonnet-5-5', miniapp_stage3_model: 'gemini-3.1-flash-lite',
+            miniapp_gemini_key: 'AIza-xyz', miniapp_listen_twice: 'false', miniapp_drill_difficulty: 'hard',
+        };
+        store.set('miniapp_stage1_model', 'gemini-3.1-flash-lite');
+        for (const [k, v] of Object.entries(rest)) store.set(k, v);
+        expect(models()).toEqual(['gemini-transcribe-1', 'claude-sonnet-5-5', 'gemini-3.1-flash-lite']);
+        for (const [k, v] of Object.entries(rest)) expect(store.get(k), k).toBe(v);
+        store.set('miniapp_stage2_model', 'gemini-3.1-flash-lite');
+        store.delete(STAGE1_MIGRATION_KEY);
+        loadFromStorage();
+        expect(store.get('miniapp_stage2_model')).toBe('gemini-3.1-flash-lite');
+    });
+
+    it('저장소가 꽉 찬 기기에서도 한 번만 옮긴다 (지운 자리에 표시가 들어간다)', () => {
+        store.set('miniapp_stage1_model', 'gemini-3.1-flash-lite');
+        const size = () => [...store].reduce((n, [k, v]) => n + k.length + v.length, 0);
+        const limit = size();
+        localStorage.setItem = (k, v) => {
+            if (size() + k.length + String(v).length > limit) throw new Error('QuotaExceededError');
+            store.set(k, String(v));
+        };
+        expect(loadFromStorage().stage1Model).toBe('gemini-transcribe-1');
+        expect(store.has(STAGE1_MIGRATION_KEY)).toBe(true);
+    });
+
+    it('저장소가 막힌 환경에서도 앱이 뜬다', () => {
+        vi.stubGlobal('localStorage', {
+            getItem: () => null,
+            setItem: () => { throw new Error('blocked'); },
+            removeItem: () => { throw new Error('blocked'); },
+        });
+        expect(loadFromStorage().stage1Model).toBe('gemini-transcribe-1');
     });
 });
 
