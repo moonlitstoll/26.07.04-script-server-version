@@ -106,6 +106,14 @@ describe('값싼 모델이 먼저 듣고, 편이 안 모이면 더 잘 듣는 �
         expect(r.alone.map(i => r.words[i].line)).toEqual([0]); // 못 물었으면 표시로 남긴다
         expect(run(A, ['The red lamp sits near by the door my old window.', A[1]], { quick: A[0], best: A[0] }).alone).toEqual([]);
     });
+    it('다섯 단어 넘게 이어진 말을 한 모델만 들어 안 넣으면, 가장 잘 듣는 모델까지 들었어도 그 앞 문장에 표시한다', () => {
+        const extra = (n) => [A[0], 'Green birds sing above the tower.'.split(' ').slice(0, n).join(' '), A[1]];
+        const heard = { quick: A.join(' '), best: A.join(' ') };
+        const r = run(A, extra(6), heard);
+        expect(r.data.map(d => d.text)).toEqual(A);
+        expect(r.alone.map(i => r.words[i].line)).toEqual([0]);
+        expect(run(A, extra(4), heard).alone).toEqual([]); // 짧은 맞장구까지 다 표시하지는 않는다
+    });
     it('글자가 바뀐 문장에도 한 모델만 말한 낱말의 표시가 남는다', () => {
         const words = wordList([{ seconds: 0, text: A[0] }], null, 9), lines = [{ seconds: 0, text: A[0] }];
         const edits = [{ from: 2, to: 3, raws: ['lamb'], sure: true }];
@@ -192,7 +200,7 @@ describe('둘 다 조용한 빈 곳', () => {
         const both = settleClip(words, c, al, { quick: said, best: said });
         expect(applyEdits(lines, lines, words, both.edits).data.map(d => d.text).join(' ')).toBe(said);
         const one = settleClip(words, c, al, { quick: said });
-        expect([one.edits, one.open, one.alone]).toEqual([[], 6, [8]]);
+        expect([one.edits, one.open, one.alone]).toEqual([[], 6, [7]]); // 7 = 앞 문장의 끝 단어. 빠진 말은 앞 문장의 시간에 있어 거기를 다시 들어야 한다
         expect(settleClip(words, c, al, { quick: A.join(' ') })).toMatchObject({ edits: [], open: 0, alone: [] });
     });
 });

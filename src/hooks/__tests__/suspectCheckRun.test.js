@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({}));
 vi.mock('../../services/gemini', async (orig) => ({
     ...(await orig()),
     extractTranscript: (...a) => api.first(...a), listenAgain: (...a) => api.again(...a), listenPlaces: (...a) => api.places(...a),
-    askOtherModel: (...a) => api.other(...a), shareAudio: () => async () => 'audio',
+    askOtherModel: (...a) => api.other(...a), settleDisputes: (...a) => api.settle(...a), shareAudio: () => async () => 'audio',
     analyzeBatchSentences: async () => { throw new Error('번역은 안 본다'); },
 }));
 vi.mock('../../services/suspectCheck', async (orig) => ({ ...(await orig()), askSuspects: async () => ({ flags: new Map(), failed: 0, usage: { requests: 0, in: 0, out: 0 } }) }));
@@ -54,6 +54,7 @@ beforeEach(() => {
     api.again = vi.fn(async () => ({ lines: SCRIPT, holes: [] }));
     api.places = vi.fn(async (f, k, places) => places.map(place => ({ place, fill: null, left: false, failed: false })));
     api.other = vi.fn(async (f, k, places) => places.map(place => ({ place, lines: [] })));
+    api.settle = vi.fn(async () => ({ clips: [], spots: [], edits: [], alone: [], heard: 0, asked: 0 })); // 갈린 곳이 없다
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
     for (const m of ['log', 'warn', 'error']) vi.spyOn(console, m).mockImplementation(() => {});
 });
@@ -103,6 +104,18 @@ describe('못 했으면 알린다', () => {
         await go();
         expect(told()).toHaveLength(1);
         expect(told()[0]).toMatch(/빈 곳 \d+곳을 다시 듣지 못했어요/);
+    });
+    it('글이 갈린 곳을 절반 넘게 못 들었으면 알리고 대본은 그대로 둔다. 절반은 들었으면 말하지 않는다', async () => {
+        const clip = (start, from, heard) => ({ start, end: start + 2, from, to: from + 1, size: 1, heard });
+        const settled = (...clips) => vi.fn(async () => ({ clips, spots: [], edits: [], alone: [], heard: clips.filter(c => c.heard).length, asked: 0 }));
+        api.settle = settled(clip(0, 1, false), clip(20, 5, false), clip(200, 9, true));
+        const app = await go();
+        expect(api.settle).toHaveBeenCalledTimes(1);
+        expect(told()).toEqual(['두 번 들은 글이 서로 다른 2곳을 다시 듣지 못했어요. 고치지 않고 표시만 남겼어요.']);
+        expect(app.files[0].data.map(d => d.text)).toEqual(SCRIPT.map(l => l.text));
+        api.settle = settled(clip(0, 1, false), clip(200, 9, true));
+        await go();
+        expect(told()).toEqual([]);
     });
     it('사용자가 꺼 두었거나 멈춘 것은 알리지 않는다', async () => {
         api.again = vi.fn(async () => { throw new Error('503'); });

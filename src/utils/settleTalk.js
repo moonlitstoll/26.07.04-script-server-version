@@ -144,6 +144,8 @@ export function seat(A, B) {
 export const VOTE = { first: 1, second: 0.95, quick: 0.9, best: 1.5 };
 // '안 들렸다'는 말했다는 쪽의 절반으로 친다: 잡음·겹친 말은 여러 모델이 함께 놓치지만, 없는 말을 여럿이 똑같이 지어내지는 않는다
 const SILENCE = 0.5;
+// 한 모델이라도 이만큼 이어서 들은 말을 대본에 안 넣으면, 말없이 버리지 않고 표시한다
+const DROP_WORDS = 5;
 
 /**
  * 한 토막의 결론을 낱말 칸마다 투표로 낸다. aligned = alignSecond의 답, heard = { quick?: 글, best?: 글 }(그 토막만 들은 모델들의 글).
@@ -153,7 +155,10 @@ const SILENCE = 0.5;
 export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, blocks }, heard) {
     const out = { edits: [], open: 0, alone: [] };
     // 못 정한 낱말: 비싼 모델에게 물을 까닭이고, 못 물었으면 표시할 까닭이다
-    const unsure = (i, n = 1) => { out.open += n; if (!heard?.best) out.alone.push(i); };
+    const unsure = (i, n = 1, mark = i) => { out.open += n; if (!heard?.best) out.alone.push(mark); };
+    // 문장 첫 단어 앞에서 빠진 말은 앞 문장의 시간에 있다 → 앞 문장에 표시해야 [다시 전사]가 그 말까지 듣는다
+    const ahead = (i) => (i > 0 && words[i]?.line !== words[i - 1].line ? i - 1 : i);
+    const dropped = (i) => { if (!out.alone.includes(ahead(i))) out.alone.push(ahead(i)); };
     const inClip = (i) => i >= clip.from - 1 && i <= clip.to;
     const lo = Math.max(0, clip.from - WINDOW_WORDS), hi = Math.min(words.length, clip.to + WINDOW_WORDS);
     const t0 = all.findIndex(x => x.i >= lo), t1 = all.findLastIndex(x => x.i < hi) + 1;
@@ -200,8 +205,9 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
         if (some.length) {
             const score = count('', before), sum = some.reduce((n, x) => n + VOTE[x.v.id], 0);
             // 안 적은 것끼리 같은 것은 증거가 약하다(잡음 속 말은 여럿이 함께 놓친다) — 누가 두 낱말 넘게 들었으면 물어본다
-            if (inClip(word) && ([...score.values()].every(c => c.who < 2) || (some.length < 2 && some[0].nums.length >= 2))) unsure(word, Math.max(...some.map(x => x.nums.length)));
+            if (inClip(word) && ([...score.values()].every(c => c.who < 2) || (some.length < 2 && some[0].nums.length >= 2))) unsure(word, Math.max(...some.map(x => x.nums.length)), ahead(word));
             if (sum > score.get('').n) cell.gap = closest(some.map(x => ({ ...x, n: VOTE[x.v.id] })));
+            else if (inClip(word) && some.some(x => x.nums.length >= DROP_WORDS)) dropped(word);
         }
         const says = voters.filter(v => v.at[a] !== undefined && v.at[b - 1] !== undefined).map(v => {
             const nums = [];
@@ -251,6 +257,8 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
                     out.edits.push({ from, to, raws, sure: firm });
                 }
                 if (!firm) for (let i = from; i < Math.max(to, from + 1); i++) out.alone.push(i);
+                const kept = toks(splitWords(win === mixed ? mixed.text : win.text), tok).length;
+                if (views.some(v => v.nums.length - kept >= DROP_WORDS)) dropped(from);
             } else if (part.length && views.length) out.alone.push(...part.map(c => c.word));
         }
         n = m + 1; // 못 앞 사이 칸은 이 덩이가 이미 다뤘다
