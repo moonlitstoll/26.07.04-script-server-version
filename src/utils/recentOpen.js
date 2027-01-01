@@ -3,8 +3,9 @@
 //
 // 첫 실행에는 기록이 없으므로, 캐시에 저장된 대본의 마지막 저장 시각(metadata.savedAt)으로 한 번 채운다.
 // 그 뒤로는 작은 이 목록만 읽는다 — 목록 화면이 그릴 때마다 큰 대본 JSON을 전부 파싱하지 않게.
+import { SCRIPT_PREFIX, scriptKeys, readScript } from './scriptStore';
+
 const KEY = 'miniapp_recent_open';
-const CACHE_PREFIX = 'gemini_analysis_';
 
 const write = (map) => {
     try { localStorage.setItem(KEY, JSON.stringify(map)); } catch { /* 가득 차도 정렬만 옛 순서로 남는다 */ }
@@ -13,11 +14,10 @@ const write = (map) => {
 function seedFromCache() {
     const map = {};
     try {
-        for (const k of Object.keys(localStorage)) {
-            if (!k.startsWith(CACHE_PREFIX)) continue;
+        for (const k of scriptKeys()) {
             try {
-                const savedAt = JSON.parse(localStorage.getItem(k))?.metadata?.savedAt;
-                if (Number.isFinite(savedAt)) map[k.slice(CACHE_PREFIX.length)] = savedAt;
+                const savedAt = JSON.parse(readScript(k))?.metadata?.savedAt;
+                if (Number.isFinite(savedAt)) map[k.slice(SCRIPT_PREFIX.length)] = savedAt;
             } catch { /* 깨진 항목은 건너뜀 */ }
         }
     } catch { /* 저장소 접근 불가 */ }

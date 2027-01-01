@@ -93,6 +93,7 @@ import { recoverGate } from './utils/mediaRecover';
 import { lineKey } from './utils/liveMerge';
 import { shouldRestartLine } from './utils/prevRestart';
 import { parseCacheEntry, shouldShowStaleNotice, dismissCacheStale, dismissCacheNoise } from './utils/cacheUtils';
+import { SCRIPT_PREFIX, scriptKeys, scriptStoreNotice, flushScripts } from './utils/scriptStore';
 import { noiseWarningOf } from './utils/noiseWarning';
 
 
@@ -139,7 +140,11 @@ const App = () => {
   const [showTrash, setShowTrash] = useState(false);
   const [trashNonce, setTrashNonce] = useState(0);
   const [confirmState, setConfirmState] = useState(null);
-  const [toastState, setToastState] = useState(null);
+  // 대본 저장 칸을 못 열었거나 못 읽은 대본이 있으면 켜자마자 알린다(utils/scriptStore)
+  const [toastState, setToastState] = useState(() => {
+    const message = scriptStoreNotice();
+    return message ? { message, type: 'error', duration: 15000 } : null;
+  });
 
   const showConfirm = useCallback((opts) => setConfirmState(opts), []);
   // 토스트 자리는 하나. '실행취소' 버튼이 달린 토스트가 떠 있는 동안 뒤따르는 보통 안내(재분석 시작 등)가
@@ -460,7 +465,7 @@ const App = () => {
     const favs = favoritesRef.current;
     const isFav = (id) => favs.includes(id);
     let ids = [];
-    try { ids = Object.keys(localStorage).filter(k => k.startsWith('gemini_analysis_')).map(k => k.slice('gemini_analysis_'.length)); } catch { /* 저장소 접근 불가 */ }
+    try { ids = scriptKeys().map(k => k.slice(SCRIPT_PREFIX.length)); } catch { /* 저장소 접근 불가 */ }
     // 첫 받아쓰기가 아직 안 끝난(빈 곳을 다시 듣는 중인) 대본은 목록에 보여도 아직 틀 수 없다 → 넘어갈 곳에서 뺀다
     ids = ids.filter(id => !stage1RunningIdRef.current?.(id));
     return { order: orderScripts(ids, isFav, readRecent()), isFav };
@@ -820,7 +825,7 @@ const App = () => {
   const trashSize = activeFile?.file?.size || 0;
   const trashItems = useMemo(
     () => (trashName ? getTrash(trashName, trashSize) : []),
-    // trashNonce: 삭제/복구 후 localStorage 재조회를 강제하는 트리거(의도된 의존)
+    // trashNonce: 삭제/복구 후 휴지통 재조회를 강제하는 트리거(의도된 의존)
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [trashName, trashSize, trashNonce]
   );
@@ -1114,7 +1119,7 @@ const App = () => {
   // '새 버전 새로고침' — 작업 중이면 먼저 묻는다. 예전엔 전사 중에 눌러도 바로 새로고침돼 전사가 처음부터 다시 됐다(비용도 다시).
   // 분석(번역·풀이)만 도는 중이면 묻지 않는다 — 묶음마다 저장되고, 다시 열면 남은 문장을 이어서 분석한다.
   const handleUpdateReload = () => {
-    const reload = () => window.location.reload();
+    const reload = () => flushScripts().finally(() => window.location.reload()); // 적히는 중인 대본이 있으면 마저 적고
     const ask = (message) => showConfirm({ message, confirmText: '새로고침', danger: true, onConfirm: reload });
     if (files.some(f => f.isAnalyzing)) {
       ask('지금 받아쓰는 중이에요. 새로고침하면 받아쓰기가 처음부터 다시 되고 비용도 다시 듭니다. 받아쓰기가 끝난 뒤에 눌러도 돼요. 그래도 새로고침할까요?');

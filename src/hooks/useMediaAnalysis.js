@@ -221,16 +221,27 @@ export const useMediaAnalysis = ({
             return next;
         });
     };
+    // 새 저장 칸은 다 적힌 뒤에야 성공을 안다(res.done) → 그때 표시를 지우거나 알린다.
     const persistCache = (fileInfo, data, status, extra) => {
         const res = saveCacheEntry(fileInfo, data, status, extra);
         const key = fileInfo && fileInfo.name ? `${fileInfo.name}_${fileInfo.size}` : null;
+        // 앞서 보관한 부가 정보('끝까지 못 받음' 표시 등)는 이번 저장이 따로 말하지 않으면 그대로 이어 간다
+        const stashNow = () => ({ fileInfo, data, status, extra: { ...(unsavedRef.current.get(key)?.extra || {}), ...(extra || {}) } });
+        if (res?.done) {
+            // 앞 저장이 실패해 보관 중이면 보관본도 지금 내용으로 바꾼다 — 안 바꾸면 적히는 사이 옛 내용을 읽어 이번 변경이 빠진다
+            if (unsavedRef.current.has(key)) unsavedRef.current.set(key, stashNow());
+            res.done.then(r => { if (!r.superseded) settleSave(key, r, stashNow); });
+            return res;
+        }
+        return settleSave(key, res, stashNow);
+    };
+    const settleSave = (key, res, stashNow) => {
         if (res && res.ok) {
             quotaWarnedRef.current = false;
             if (key) markSaved(key, true);
             return res;
         }
-        // 앞서 보관한 부가 정보('끝까지 못 받음' 표시 등)는 이번 저장이 따로 말하지 않으면 그대로 이어 간다
-        if (key && res) markSaved(key, false, { fileInfo, data, status, extra: { ...(unsavedRef.current.get(key)?.extra || {}), ...(extra || {}) } });
+        if (key && res) markSaved(key, false, stashNow());
         if (res && res.reason === 'quota') {
             if (!quotaWarnedRef.current) {
                 quotaWarnedRef.current = true;
@@ -1828,8 +1839,9 @@ export const useMediaAnalysis = ({
             // 게다가 용량 경고는 세션당 1회(quotaWarnedRef)라 두 번째부터는 완전 무음 →
             // 사용자는 '완료'만 보고 대본을 옮겼다가, 돌아와서 감지 결과가 사라진 걸 발견하게 된다.
             // (로컬 캐시가 유일한 영속 경로다. 여기 실패 = 다음 방문에 확실히 유실)
-            const saved = persistCache(targetFile, latestData, status);
+            let saved = persistCache(targetFile, latestData, status);
             if (refreshCacheKeys) refreshCacheKeys();
+            if (saved?.done) saved = await saved.done; // 다 적힌 것을 보고 나서 '완료'라고 한다
             // 클라우드 저장은 CLOUD_ENABLED=false로 꺼져 있어 조용히 early-return 한다.
             // (예전엔 여기 실패 시 빨간 토스트를 띄웠는데, 로컬 저장이 이미 끝난 뒤라 문구가
             //  사실과 반대였고 '감지 완료' 성공 토스트와 동시에 떴다 → 제거. 다른 5개 클라우드
@@ -2525,17 +2537,18 @@ export const useMediaAnalysis = ({
 
     // 저장에 실패했던 대본을 다시 저장한다. 띠의 [다시 저장]과, 다른 대본을 지워 공간이 생겼을 때(silent) 부른다.
     // 대본이 열려 있으면 지금 대본을, 닫혀 있으면 마지막으로 저장하려던 내용을 쓴다.
-    const retryUnsaved = ({ silent = false } = {}) => {
+    const retryUnsaved = async ({ silent = false } = {}) => {
         if (unsavedRef.current.size === 0) return;
         quotaWarnedRef.current = silent; // 직접 눌렀을 때만 실패 안내를 다시 띄운다
-        let saved = 0;
+        const results = [];
         for (const [key, pending] of [...unsavedRef.current]) {
             const open = (filesRef?.current || []).find(p => p.file && `${p.file.name}_${p.file.size}` === key);
             const useLive = open && !open.isAnalyzing && Array.isArray(open.data) && open.data.length > 0;
             const data = useLive ? open.data : pending.data;
             const res = persistCache(pending.fileInfo, data, useLive ? saveStatusOf(data) : pending.status, pending.extra);
-            if (res && res.ok) saved++;
+            results.push(res?.done || res);
         }
+        const saved = (await Promise.all(results)).filter(r => r?.ok).length;
         if (saved > 0) {
             if (refreshCacheKeys) refreshCacheKeys();
             if (showToast) showToast({ message: saved > 1 ? `저장 안 됐던 대본 ${saved}개를 저장했어요.` : '저장 안 됐던 대본을 저장했어요.', type: 'success' });
@@ -2585,7 +2598,7 @@ export const useMediaAnalysis = ({
             const res = persistCache(file, data, stage1StatusOf(data), { incomplete, gapNotes, gapRest: null });
             if (refreshCacheKeys) refreshCacheKeys();
             if (file instanceof Blob) mediaStore.saveFile(file, { name: file.name, size: file.size }).catch(e => console.warn('Failed to save media file to store', e));
-            if (res?.ok && showToast) showToast({ message: '다시 듣기를 멈추고 이미 받은 대본을 남겼어요.', type: 'success' });
+            Promise.resolve(res?.done || res).then(r => { if (r?.ok && showToast) showToast({ message: '다시 듣기를 멈추고 이미 받은 대본을 남겼어요.', type: 'success' }); });
             return;
         }
         setFiles(prev => prev.map(p => p.id === fileId

@@ -13,7 +13,7 @@ export function registerOfflineShell() {
     else window.addEventListener('load', go, { once: true });
 }
 
-// 용량이 모자랄 때 크롬이 이 앱의 영상(IndexedDB)·대본(localStorage)을 말없이 지우지 않게 요청한다.
+// 용량이 모자랄 때 크롬이 이 앱의 영상·대본(둘 다 IndexedDB)을 말없이 지우지 않게 요청한다.
 // 크롬은 묻는 창 없이 스스로 허락/거절한다(설치한 앱은 대개 허락). 거절돼도 예전과 같을 뿐이다.
 export async function requestPersistentStorage() {
     try {

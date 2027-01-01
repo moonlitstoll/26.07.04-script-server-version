@@ -2,12 +2,13 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { mediaStore } from '../utils/MediaStore';
 import { getMediaDuration, sanitizeData, graftSpeechEnds, durationMatters } from '../utils/mediaUtils';
 import { parseCacheEntry } from '../utils/cacheUtils';
+import { SCRIPT_PREFIX as CACHE_PREFIX, scriptKeys, removeScript, onScriptsChanged } from '../utils/scriptStore';
 import { clearTrash, clearTrashById } from '../utils/trashUtils';
 import { settlePrev } from '../utils/liveMerge';
 import { touchRecent, forgetRecent } from '../utils/recentOpen';
 import { listItems as cloudListItems, fetchData as cloudFetchData, deleteItem as cloudDeleteItem, uploadMedia as cloudUploadMedia, saveMeta as cloudSaveMeta, CLOUD_ENABLED } from '../services/cloudSync';
 
-const CACHE_PREFIX = 'gemini_analysis_'; // localStorage 분석 캐시 키 접두사
+const DELETE_FAILED = '대본을 지우지 못했어요. 앱을 껐다가 켠 뒤 다시 지워 주세요.';
 
 // Content-Length 기반으로 진행률을 보고하며 Blob 다운로드.
 // 길이를 모르거나 스트림을 못 읽으면 onProgress(null)로 폴백하고 통째로 받는다.
@@ -68,7 +69,7 @@ export const useMediaCache = ({
     const retryingRef = useRef(false);             // 재업로드 동시 실행 방지
 
     const refreshCacheKeys = useCallback(() => {
-        setCacheKeys(Object.keys(localStorage).filter(k => k.startsWith(CACHE_PREFIX)));
+        setCacheKeys(scriptKeys());
     }, []);
 
     // 로컬에 저장된 영상 id 집합 갱신 (삭제/다운로드 후 호출)
@@ -151,6 +152,7 @@ export const useMediaCache = ({
 
     useEffect(() => {
         refreshCacheKeys();
+        return onScriptsChanged(refreshCacheKeys); // 다른 창에서 저장·삭제했을 때
     }, [refreshCacheKeys]);
 
     // cacheKeys를 ref로 미러링 (retry가 최신값 참조)
@@ -182,8 +184,9 @@ export const useMediaCache = ({
         if (name) {
             try { await mediaStore.deleteFile(name, size); } catch (e) { console.warn("Failed to delete media file:", e); }
         }
+        let gone = null;
         if (localKey) {
-            localStorage.removeItem(localKey);
+            gone = removeScript(localKey); // 기다리는 것은 맨 끝에서 — 아래의 '도는 분석 멈추기'가 늦어지면 안 된다
             setCacheKeys(prev => prev.filter(k => k !== localKey));
         }
         // 그 대본의 휴지통도 같이 지운다 — 안 지우면 같은 파일로 대본을 새로 만들었을 때 옛 대본에서 지운 문장이
@@ -214,6 +217,7 @@ export const useMediaCache = ({
             forgetRecent(`${name}_${size}`);
             setLocalVideoIds(prev => { const n = new Set(prev); n.delete(`${name}_${size}`); return n; });
         }
+        return gone ? await gone : { ok: true };
     };
 
     // \ud074\ub77c\uc6b0\ub4dc(\uc11c\ubc84) \uc81c\uac70 \u2014 \ud655\uc778\ucc3d \uc5c6\uc74c
@@ -239,7 +243,9 @@ export const useMediaCache = ({
         showConfirm({
             message,
             onConfirm: async () => {
-                try { await purgeLocal({ name, size, localKey }); } catch (e) { console.warn('[Delete] \ub85c\uceec \uc81c\uac70 \uc2e4\ud328:', e); }
+                let res = null;
+                try { res = await purgeLocal({ name, size, localKey }); } catch (e) { console.warn('[Delete] \ub85c\uceec \uc81c\uac70 \uc2e4\ud328:', e); }
+                if (res && !res.ok) { showToast({ message: DELETE_FAILED, type: 'error' }); return; }
                 showToast({ message: "\uc774 \uae30\uae30\uc5d0\uc11c \uc0ad\uc81c\ud588\uc2b5\ub2c8\ub2e4", type: "success" });
             }
         });
@@ -273,21 +279,23 @@ export const useMediaCache = ({
                     const entries = await mediaStore.listEntries();
                     // 지운 대본의 휴지통과 '저장 안 됨' 기록도 같이 지운다 — 안 지우면 방금 지운 대본이 자동 재저장으로 되살아난다
                     const forget = (id) => { clearTrashById(id); if (onPurge) onPurge(id); };
+                    const gone = []; // 지운 결과
                     for (const e of entries) {
                         if (!all && !cloudIds.has(e.id)) continue;
                         try { await mediaStore.deleteFile(e.name, e.size); } catch { /* noop */ }
-                        localStorage.removeItem(`${CACHE_PREFIX}${e.id}`);
+                        gone.push(removeScript(`${CACHE_PREFIX}${e.id}`));
                         forget(e.id);
                     }
                     if (all) {
-                        // 영상 없이 대본만 있는 항목도(localStorage에만)
-                        Object.keys(localStorage).filter(k => k.startsWith(CACHE_PREFIX)).forEach(k => {
-                            localStorage.removeItem(k);
+                        // 영상 없이 대본만 있는 항목도
+                        scriptKeys().forEach(k => {
+                            gone.push(removeScript(k));
                             forget(k.slice(CACHE_PREFIX.length));
                         });
                     }
                     setCacheKeys(prev => all ? [] : prev.filter(k => !cloudIds.has(k.replace(CACHE_PREFIX, ''))));
                     await refreshLocalVideos();
+                    if ((await Promise.all(gone)).some(r => !r.ok)) { showToast({ message: DELETE_FAILED, type: 'error' }); return; }
                     showToast({ message: CLOUD_ENABLED ? "이 기기 캐시를 비웠습니다 (클라우드 유지)" : "이 기기의 대본과 영상을 전부 지웠습니다", type: "success" });
                 } catch (e) {
                     console.warn('[Cache] \ub85c\uceec \uc77c\uad04 \ube44\uc6b0\uae30 \uc2e4\ud328:', e);

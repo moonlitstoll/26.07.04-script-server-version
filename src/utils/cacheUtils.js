@@ -4,6 +4,7 @@
  */
 import { getCacheDisplayName } from './cacheStatus';
 import { ANALYSIS_VERSION } from '../services/prompts';
+import { readScript, writeScript, metaOfRaw, isQuotaError } from './scriptStore';
 
 // 캐시 메타데이터가 현재 분석 버전보다 낮으면(=옛 규칙으로 분석됨) 낡음으로 판정.
 // version 필드가 없는 옛 캐시는 0으로 취급 → 낡음.
@@ -18,7 +19,7 @@ export function shouldShowStaleNotice(metadata) {
 }
 
 export function parseCacheEntry(cacheKey) {
-    const cachedStr = localStorage.getItem(cacheKey);
+    const cachedStr = readScript(cacheKey);
     if (!cachedStr) return null;
 
     try {
@@ -39,32 +40,9 @@ export function parseCacheEntry(cacheKey) {
     }
 }
 
-// 용량 초과(QuotaExceededError)를 브라우저별 name/code 차이까지 감안해 판별
-function isQuotaError(e) {
-    if (!e) return false;
-    return e.name === 'QuotaExceededError'
-        || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' // Firefox
-        || e.code === 22 || e.code === 1014
-        || /quota|exceeded/i.test(e.message || '');
-}
-
 // 저장된 대본의 메타데이터만 읽는다. 없으면 null, 옛 형식(메타데이터 없음)이면 {}.
-// 저장할 때마다 부르므로 대본 전체를 풀지 않고 끝에 붙은 메타데이터 조각만 푼다(실패하면 전체를 푼다).
 export function readCacheMeta(cacheKey) {
-    let s = null;
-    try { s = localStorage.getItem(cacheKey); } catch { return null; }
-    if (!s) return null;
-    const at = s.lastIndexOf('"metadata":');
-    if (at > 0) {
-        try {
-            const m = JSON.parse('{' + s.slice(at)).metadata;
-            if (m && typeof m === 'object') return m;
-        } catch { /* 아래에서 전체를 푼다 */ }
-    }
-    try {
-        const p = JSON.parse(s);
-        return (p && typeof p === 'object' && !Array.isArray(p) && p.metadata) || {};
-    } catch { return null; }
+    try { return metaOfRaw(readScript(cacheKey)); } catch { return null; }
 }
 
 // 이 대본이 어느 규칙 버전으로 분석됐는지 = 분석된 문장들 중 가장 옛 버전.
@@ -85,6 +63,8 @@ export function analysisVersionOf(data, stored) {
 }
 
 // 저장 결과를 반환한다: { ok: true } | { ok: false, reason: 'quota'|'error', message }
+// 새 저장 칸(utils/scriptStore)은 다 적힌 뒤에야 성공을 안다 → { ok: true, done }의 done이 나중에 같은 모양의 결과를 준다.
+//   done을 안 보고 '저장됨'이라고 말하지 말 것. { superseded: true }면 그 뒤에 또 저장했다는 뜻(그쪽 결과를 본다).
 // (조용한 실패를 호출부에서 사용자에게 알릴 수 있도록 — util은 UI를 직접 건드리지 않음)
 // extra.incomplete: 전사를 끝까지 못 받은 지점 { at, reason }. 안 넘기면 저장돼 있던 값을 유지, null이면 지운다.
 // extra.gapNotes: 글이 오래 빈 곳 표시(services/gapRelisten). 같은 규칙.
@@ -99,7 +79,7 @@ export function saveCacheEntry(fileInfo, data, status, extra = {}) {
         const gapRest = 'gapRest' in extra ? extra.gapRest : prev?.gapRest;
         const staleDismissed = prev?.staleDismissed; // 노란 줄 닫음 표시 — 편집·분석으로 다시 저장해도 유지
         const noiseDismissed = prev?.noiseDismissed; // '말소리 거의 없음' 경고 닫음 표시 — 같은 이유로 유지
-        localStorage.setItem(cacheKey, JSON.stringify({
+        const done = writeScript(cacheKey, JSON.stringify({
             data,
             metadata: {
                 name: fileInfo.name,
@@ -116,7 +96,7 @@ export function saveCacheEntry(fileInfo, data, status, extra = {}) {
                 ...(noiseDismissed ? { noiseDismissed } : {})
             }
         }));
-        return { ok: true };
+        return done ? { ok: true, done } : { ok: true };
     } catch (e) {
         console.warn("Failed to save cache:", e);
         return { ok: false, reason: isQuotaError(e) ? 'quota' : 'error', message: e.message };
@@ -128,10 +108,10 @@ export function dismissCacheStale(fileInfo) {
     if (!fileInfo || !fileInfo.name) return false;
     const cacheKey = `gemini_analysis_${fileInfo.name}_${fileInfo.size}`;
     try {
-        const p = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        const p = JSON.parse(readScript(cacheKey) || 'null');
         if (!p || Array.isArray(p) || !p.metadata) return false;
         p.metadata.staleDismissed = ANALYSIS_VERSION;
-        localStorage.setItem(cacheKey, JSON.stringify(p));
+        writeScript(cacheKey, JSON.stringify(p));
         return true;
     } catch { return false; }
 }
@@ -141,10 +121,10 @@ export function dismissCacheNoise(fileInfo) {
     if (!fileInfo || !fileInfo.name) return false;
     const cacheKey = `gemini_analysis_${fileInfo.name}_${fileInfo.size}`;
     try {
-        const p = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        const p = JSON.parse(readScript(cacheKey) || 'null');
         if (!p || Array.isArray(p) || !p.metadata) return false;
         p.metadata.noiseDismissed = true;
-        localStorage.setItem(cacheKey, JSON.stringify(p));
+        writeScript(cacheKey, JSON.stringify(p));
         return true;
     } catch { return false; }
 }
@@ -154,10 +134,10 @@ export function clearCacheIncomplete(fileInfo) {
     if (!fileInfo || !fileInfo.name) return false;
     const cacheKey = `gemini_analysis_${fileInfo.name}_${fileInfo.size}`;
     try {
-        const p = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        const p = JSON.parse(readScript(cacheKey) || 'null');
         if (!p || Array.isArray(p) || !p.metadata || !p.metadata.incomplete) return false;
         delete p.metadata.incomplete;
-        localStorage.setItem(cacheKey, JSON.stringify(p));
+        writeScript(cacheKey, JSON.stringify(p));
         return true;
     } catch { return false; }
 }
@@ -167,11 +147,11 @@ export function setCacheGapNotes(fileInfo, notes, rest) {
     if (!fileInfo || !fileInfo.name) return false;
     const cacheKey = `gemini_analysis_${fileInfo.name}_${fileInfo.size}`;
     try {
-        const p = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        const p = JSON.parse(readScript(cacheKey) || 'null');
         if (!p || Array.isArray(p) || !p.metadata) return false;
         if (notes?.length) p.metadata.gapNotes = notes; else delete p.metadata.gapNotes;
         if (rest?.todo?.length) p.metadata.gapRest = rest; else delete p.metadata.gapRest;
-        localStorage.setItem(cacheKey, JSON.stringify(p));
+        writeScript(cacheKey, JSON.stringify(p));
         return true;
     } catch { return false; }
 }

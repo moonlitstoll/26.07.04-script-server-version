@@ -1,3 +1,5 @@
+import { readScript } from './scriptStore';
+
 // 기록 창 배지. running = 이 영상의 전사·분석이 '지금' 돌고 있는가(App이 알려 준다 — 저장본만으로는 모른다).
 // 예전엔 덜 분석된 대본이면 무조건 깜박이는 "ANALYZING"이라, 실패 문장이 남은 채 끝났거나 중간에 멈춘 영상도
 // 계속 진행 중처럼 보였다(2026-10-11 점검 #13: 233/258에서 끝난 영상이 계속 깜박임). 지금은 돌고 있을 때만 깜박이고,
@@ -31,9 +33,24 @@ export function cacheStatusOf(cachedData, { running = false } = {}) {
     return { statusText, badgeColor, progressText };
 }
 
+// 목록은 그릴 때마다 모든 대본의 배지를 묻는다 → 저장된 글자가 그대로면 지난번에 센 것을 다시 쓴다.
+// 대본을 큰 저장 칸으로 옮겨 수십 편이 쌓일 수 있으므로, 매번 전부 풀면 목록이 느려진다.
+const counted = new Map(); // 대본 키 → { raw, slim }
+function slimOf(cacheKey) {
+    const raw = readScript(cacheKey);
+    const hit = counted.get(cacheKey);
+    if (hit && hit.raw === raw) return hit.slim;
+    const p = JSON.parse(raw);
+    const slim = p && Array.isArray(p.data)
+        ? { data: p.data.map(d => ({ isAnalyzed: d.isAnalyzed })), metadata: { status: p.metadata?.status } }
+        : null;
+    if (raw === null) counted.delete(cacheKey); else counted.set(cacheKey, { raw, slim });
+    return slim;
+}
+
 export function getCacheStatus(cacheKey, opts) {
     try {
-        return cacheStatusOf(JSON.parse(localStorage.getItem(cacheKey)), opts);
+        return cacheStatusOf(slimOf(cacheKey), opts);
     } catch (e) {
         console.error("Error parsing history cache:", e);
         return cacheStatusOf(null);
