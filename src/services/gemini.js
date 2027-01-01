@@ -1300,14 +1300,16 @@ export async function listenPlaces(file, apiKey, places, { words, second, modelI
     return out;
 }
 
+/** 노란 줄 [복구]가 듣는 소리의 범위(초) */
+export const hearRange = (place, totalDuration = 0) => ({ start: Math.max(0, place.start - PATCH_WIDE_SEC), end: Math.min(totalDuration || Infinity, place.end + PATCH_WIDE_SEC) });
+
 /**
  * [복구] 사용자가 누른 노란 줄 한 곳을 Transcribe 1로 한 번만 다시 듣는다(한 곳 2~3원). 대본에 넣지 않고 들은 문장만 돌려준다 — 바꿀지는 사용자가 고른다.
  * 못 들었거나 답이 덜 왔으면 오류.
  */
 export async function hearPlace(file, apiKey, place, { totalDuration = 0, signal = null } = {}) {
-    const from = Math.max(0, place.start - PATCH_WIDE_SEC);
-    const sec = Math.min(totalDuration || Infinity, place.end + PATCH_WIDE_SEC) - from;
-    const part = await blobToGeminiPart(await extractSegmentWav(await extractAudioBlob(file), from, sec), apiKey);
+    const { start: from, end } = hearRange(place, totalDuration);
+    const part = await blobToGeminiPart(await extractSegmentWav(await extractAudioBlob(file), from, end - from), apiKey);
     const r = await transcribeWords(part, apiKey, { modelId: GAP_MODEL, offset: from, signal });
     if (r.finishReason !== 'STOP' || r.restarted) throw new Error(`답이 덜 옴(끝 사유 ${r.finishReason})`);
     return wordsToLines(r.words, { hardLimit: totalDuration, fixLead: true });

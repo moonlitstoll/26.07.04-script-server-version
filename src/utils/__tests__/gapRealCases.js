@@ -1,0 +1,112 @@
+// 진짜 답에서 꺼낸 낱말 시각(2027-01-01 검토에서 걸린 곳). heard = 낱말@시작~끝
+export const REAL = {
+    efilm: {
+        note: { start: 4363.84, end: 4380.38 },
+        data: [
+            [4352.46, "There."],
+            [4357.76, "In the right place."],
+            [4363.2, "At the right time."],
+            [4376.26, "Another."],
+            [4379.46, "Strike team's moving out."],
+            [4381.22, "Copy that."],
+            [4387.46, "I want a status report on the target right now."],
+        ],
+        heard: "In@4357.8~4357.85 the@4357.8~4358 right@4358~4358.2 place@4358.2~4358.55 and@4363.2~4363.3 the@4363.3~4363.5 right@4363.5~4363.85 time.@4363.9~4364.25 Brother.@4370.4~4370.75 Strike@4381.3~4381.4 team's@4381.4~4381.5 moving@4381.5~4381.6 out.@4381.6~4381.65 Copy@4381.6~4381.65 that.@4381.6~4381.95 I@4387.4~4387.6 want@4387.6~4387.8 a@4387.8~4387.85 status@4387.8~4388.15 report.@4388.3~4388.65",
+    },
+    elong6231: {
+        note: { start: 6231.58, end: 6233.62 },
+        data: [
+            [6222.66, "They're willing to appease Hitler, and they're not willing to appease Stalin in that situation."],
+            [6226.3, "Well, they're not willing to appease anybody by that stage, that's the point."],
+            [6229.42, "Well, they appeased Hitler because They did with the but there's a now there's a bottom line, you know, which is which is Poland."],
+            [6235.98, "You know, so it's changed."],
+            [6237.3, "That's why."],
+            [6238.3, "Right."],
+            [6238.9, "Right."],
+            [6239.02, "But anyway, the bottom line is they don't you know, there is a there is a a reluctance on the part of the French and the British to negotiate with the Soviet Union because they're communists."],
+        ],
+        heard: "willing@6226.74~6226.98 to@6226.98~6227.06 appease@6227.06~6227.38 anybody@6227.38~6227.7 by@6227.7~6227.86 that@6227.86~6227.98 stage,@6227.98~6228.3 that's@6228.3~6228.42 the@6228.42~6228.58 point.@6228.58~6229.42 Well,@6229.42~6229.54 they@6229.54~6229.7 appeased@6229.7~6230.26 Hitler@6230.26~6231.22 because@6231.22~6231.38 they@6231.38~6231.4 took@6231.4~6231.43 so@6231.43~6231.44 much.@6231.44~6231.46 They@6231.46~6231.54 did,@6231.54~6232.42 but@6232.42~6232.7 there's@6232.7~6232.9 a@6232.9~6233.02 now@6233.02~6233.46 there's@6233.46~6233.62 a@6233.62~6233.74 bottom@6233.74~6233.98 line,@6233.98~6234.26 you@6234.26~6234.34 know,@6234.34~6234.5 which@6234.5~6234.74 is@6234.74~6235.02 which@6235.02~6235.3 is@6235.3~6235.54 Poland.@6235.54~6235.98 You@6235.98~6236.06 know,@6236.06~6236.22 so@6236.22~6236.34 it's@6236.34~6236.58 changed.@6236.58~6237.3 That's@6237.3~6237.7 Right.@6237.7~6238.26 Right.@6238.26~6238.5",
+    },
+    elong9965: {
+        note: { start: 9965.9, end: 9967.26 },
+        data: [
+            [9958.54, "It the the attrition it's it's suffered in 1941, it's winning itself to death in 1941."],
+            [9965.1, "So it's having these huge great encirclement of Kiev in September 1941, you know, capturing a further kind of best part of 700,000 Red Army troops, etc., etc."],
+            [9974.98, "But in the process of doing that, it is constantly being attrited."],
+        ],
+        heard: "in@9957.06~9957.18 a@9957.18~9957.26 really@9957.26~9957.46 bad@9957.46~9957.62 way,@9957.62~9957.86 too.@9957.86~9958.54 It@9958.54~9958.86 the@9958.86~9959.02 the@9959.02~9959.18 the@9959.18~9959.38 attrition@9959.38~9959.94 it's@9959.94~9960.22 it's@9960.22~9960.5 suffered@9960.5~9961.02 in@9961.02~9961.18 1941,@9961.18~9962.26 it's@9962.26~9962.66 winning@9962.66~9963.02 itself@9963.02~9963.42 to@9963.42~9963.58 death@9963.58~9964.18 in@9964.18~9964.34 1941.@9964.34~9965.1 So@9965.1~9965.22 it's@9965.22~9965.38 having@9965.38~9965.58 these@9965.58~9965.74 huge@9965.74~9965.9 great@9965.9~9966.1 encirclements,@9966.1~9966.54 like@9966.54~9966.66 the@9966.66~9966.74 encirclement@9966.74~9967.1 of@9967.1~9967.26 Kiev@9967.26~9967.86 in@9967.86~9968.14 September@9968.14~9968.58 1941,@9968.58~9969.74 you@9969.74~9969.86 know,@9969.86~9970.18 capturing@9970.18~9970.54 a@9970.54~9970.62 further@9970.62~9970.9 kind@9970.9~9971.02 of@9971.02~9971.14 best@9971.14~9971.3 part@9971.3~9971.46 of@9971.46~9971.54 700,000@9971.54~9972.58 Red@9972.58~9972.9 Army@9972.9~9973.14 troops,@9973.14~9973.46 etc.,@9973.46~9973.82 etc.@9973.82~9974.98 But@9974.98~9975.14 in@9975.14~9975.26 the@9975.26~9975.38 process@9975.38~9975.7 of@9975.7~9975.78 doing@9975.78~9975.94 that,@9975.94~9976.06 he@9976.06~9976.18",
+    },
+    vnar6395: {
+        note: { start: 6395.24, end: 6404.2 },
+        data: [
+            [6388.2, "Nó đã cắn ba người."],
+            [6389.24, "Chó sợ hãi mới cắn bừa."],
+            [6391.48, "Chó tin tưởng, anh chỉ biết vẫy đuôi, mày không cần sợ."],
+            [6394.96, "Tao không vào."],
+            [6404.08, "Hai ngày rồi."],
+            [6405, "Chữa đi, tôi muốn xem cô chữa thế nào."],
+        ],
+        heard: "Cháu@6391.52~6391.72 tin@6391.72~6391.84 tưởng@6391.84~6392.28 anh@6392.28~6392.48 chỉ@6392.48~6392.6 biết@6392.6~6392.8 vẫy@6392.8~6392.96 đuôi,@6392.96~6393.28 mày@6393.28~6393.48 không@6393.48~6393.6 cần@6393.6~6393.76 sợ.@6393.76~6395 Tao@6395~6395.12 không@6395.12~6395.28 vào.@6395.28~6404.04 Hai@6404.04~6404.2 ngày@6404.2~6404.36 rồi,@6404.36~6405 chữa@6405~6405.28 đi,@6405.28~6405.56 tôi@6405.56~6405.72 muốn@6405.72~6405.88 xem@6405.88~6406.08 cô@6406.08~6406.2 chữa@6406.2~6406.32 thế@6406.32~6406.48 nào.@6406.48~6407.6",
+    },
+    vnar7992: {
+        note: { start: 7992.78, end: 8006.34 },
+        data: [
+            [7989.38, "Sao anh biết?"],
+            [7991.4, "Vì bố anh bị mẹ anh thu phục như vậy."],
+            [8006.34, "Mất cả chiều đi đâu?"],
+            [8009.94, "Đến bảo tàng mỹ thuật một chuyến."],
+        ],
+        heard: "Sean@7989.26~7989.62 biết.@7989.62~7991.22 Vì@7991.22~7991.5 bố@7991.5~7991.66 anh@7991.66~7991.82 bị@7991.82~7991.98 mẹ@7991.98~7992.14 anh@7992.14~7992.3 thu@7992.3~7992.42 phục@7992.42~7992.62 như@7992.62~7992.74 vậy.@7992.74~8006.3 Mất@8006.3~8006.58 tích@8006.58~8006.7 cả@8006.7~8006.94 chiều,@8006.94~8007.22 đi@8007.22~8007.38 đâu?@8007.38~8007.5 Đến@8009.86~8010.06 bảo@8010.06~8010.22 tàng@8010.22~8010.42 mỹ@8010.42~8010.54 thuật@8010.54~8010.74 một@8010.74~8010.9 chuyến.@8010.9~8014.3 Anh@8014.3~8014.46 ấy@8014.46~8014.58 cầu@8014.58~8014.78 hôn@8014.78~8014.94 rồi.@8014.94~8015.14",
+    },
+    banging: {
+        note: { start: 944.28, end: 951.08 },
+        data: [
+            [938.28, "Yeah, sup, mate."],
+            [939.52, "It's like a lion brew."],
+            [941.64, "Ah, that's a lion brew of Glasgow."],
+            [944.08, "That's like lucky."],
+            [946.12, "Yeah."],
+            [947.68, "That's It's banging."],
+            [950, "It's banging."],
+            [950.9, "It's banging."],
+            [952.4, "Ah, it's banging, mate."],
+            [953.64, "Yeah."],
+            [955.68, "It's pure class."],
+        ],
+        heard: "What@937.52~937.55 are@937.55~937.58 you@937.58~937.6 doing@937.6~937.88 drinking?@937.88~939.52 It's@939.52~939.84 like@939.84~940 lion@940~940.36 brew.@940.36~944.08 That's@944.08~944.36 like@944.36~949.68 It's@949.68~955.92 pure@955.92~956.08 class.@956.08~957.76 Yeah.@957.76~959.32 What@959.32~959.48 did@959.48~959.6 you@959.6~959.68 say?@959.68~959.76",
+    },
+    married: {
+        note: { start: 503.3, end: 508.46 },
+        data: [
+            [498.8, "Pat, shut the fuck up."],
+            [501.62, "I just I'm I'm married so you know."],
+            [504.18, "You're no married."],
+            [508.18, "I'd rather look like you and have money and dollars."],
+            [511.02, "In your hands."],
+        ],
+        heard: "Fat,@498.94~499.22 shut@499.22~499.54 the@499.54~499.98 fuck@499.98~500.58 up.@500.58~501.94 I'm@501.94~502.26 I'm@502.26~502.7 married,@502.7~503.06 so@503.06~504.14 You're@504.14~504.34 no@504.34~504.58 married.@504.58~508.18 I'd@508.18~508.46 rather@508.46~508.82 look@508.82~508.98 like@508.98~509.18 you@509.18~509.38 and@509.38~509.58 have@509.58~509.82 money@509.82~510.34 and@510.34~510.62 dollar.@510.62~510.98",
+    },
+    cut: {
+        note: { start: 690.08, end: 697.64 },
+        data: [
+            [688.2, "Woo!"],
+            [688.8, "A headbutt."],
+            [690.08, "Wow."],
+            [691.28, "You know."],
+            [696.76, "You there's some sentences you're saying I'm like straining to understand."],
+            [701.6, "And the intonation is genuinely different."],
+            [703.16, "So even if all the words are recognizable English words, it's still there's still things that you could say like we say police."],
+        ],
+        heard: "Woo!@688.2~688.36 A@688.36~688.92 headbutt.@688.92~690.08 Wow.@690.08~691.28 You@691.28~691.36 know,@691.36~692.08 so@692.08~696.76 You@696.76~697.04 There's@697.04~697.44 There's@697.44~697.64 some@697.64~697.84 sentences@697.84~698.24 you're@698.24~698.4 saying@698.4~698.64 I'm@698.64~698.8 like@698.8~699.76 straining@699.76~700.4 to@700.4~700.56 understand@700.56~701.6 and@701.6~701.72 the@701.72~701.84 intonation@701.84~702.36 is@702.36~702.44",
+    },
+    stuck: {
+        note: { start: 61.2, end: 62.6 },
+        data: [
+            [51.4, "Well, you were you were saying at the time you saw the mowing machine first, it it made a tremendous impression on you."],
+            [57.48, "It did, because it What was the the reaction of the people at that time to the mowing machine, Mr."],
+            [66.96, "Fitzpatrick?"],
+            [67.1, "A great many wasn't minding it and couldn't afford it, but more of them got at it."],
+        ],
+        heard: "At@53.04~53.16 the@53.16~53.28 time@53.28~53.52 you@53.52~53.64 saw@53.64~53.92 the@53.92~54.04 mowing@54.04~54.36 machine@54.36~55 first,@55~55.6 it@55.6~55.84 it@55.84~56.08 made@56.08~56.24 a@56.24~56.32 tremendous@56.32~56.8 impression@56.8~57.16 on@57.16~57.28 you.@57.28~57.48 It@57.48~57.64 did,@57.64~58.28 because@58.28~58.56 it@58.56~59.76 how@59.76~59.96 could@59.96~60.12 it@60.12~60.24 be@60.24~60.36 done@60.36~60.6 at@60.6~60.76 all?@60.76~62.4 What@62.4~62.6 was@62.6~62.76 the@62.76~63.12 the@63.12~63.48 reaction@63.48~64.28 of@64.28~64.48 the@64.48~65.08 people@65.08~65.48 at@65.48~65.64 that@65.64~65.88 time@65.88~66.08 to@66.08~66.2 the@66.2~66.32 mowing@66.32~66.56 machine?@66.56~67.16",
+    },
+};

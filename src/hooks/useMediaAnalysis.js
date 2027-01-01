@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { mediaStore } from '../utils/MediaStore';
 import { getMediaDuration, sanitizeData } from '../utils/mediaUtils';
-import { extractTranscript, resumeGaps, listenAgain, shareAudio, listenPlaces, hearPlace, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
+import { extractTranscript, resumeGaps, listenAgain, shareAudio, listenPlaces, hearPlace, hearRange, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
 import { SPEECH_PART_MAX } from '../utils/speechEndParts';
 import { parseCacheEntry, saveCacheEntry, readCacheMeta, clearCacheIncomplete, setCacheGapNotes } from '../utils/cacheUtils';
 import { ANALYSIS_VERSION } from '../services/prompts';
@@ -24,7 +24,7 @@ import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdop
 import { askSuspects, applySuspectMarks, checkFailNotice, listensTwice, LISTEN_MODEL } from '../services/suspectCheck';
 import { wordList, patchPlaces, quietPlaces, needsNote, applyFills, dropForeign, PATCH_MAX_SEC } from '../utils/patchTalk';
 import { listenFlagsCovered, canCompare } from '../utils/transcriptDiff';
-import { choiceItems, pickedBlocks, gapChoice } from '../utils/retranscribeChoice';
+import { choiceItems, pickedBlocks, gapPlan } from '../utils/retranscribeChoice';
 
 // 저장 안내의 용량 글자. 예전 toFixed(0)은 1MB 미만이 "(0MB)"로 나와 고장처럼 읽혔다.
 const mbText = (bytes) => bytes < 1048576
@@ -2408,14 +2408,14 @@ export const useMediaAnalysis = ({
             }
         }
         const isOpen = () => Array.isArray(liveEntry(fileId)?.data);
-        const choice = isOpen() ? gapChoice(live(), heardGapRef.current.get(heardKey), shown) : null;
+        const { choice, stuck } = isOpen() ? gapPlan(live(), heardGapRef.current.get(heardKey), shown, hearRange(shown, duration)) : { choice: null, stuck: false };
         if (isOpen() && !choice) {
             heardGapRef.current.delete(heardKey);
             fail();
-            tell('새로 찾은 말이 없어요.');
+            tell(stuck ? '새로 들린 말이 있는데 넣을 자리가 분명하지 않아 바꾸지 않았어요.' : '새로 찾은 말이 없어요.');
             return;
         }
-        const pick = !choice ? 'away' : chooseGap ? await chooseGap({ fileId, note: shown, oldLines: choice.oldLines, newLines: choice.newLines }) : null;
+        const pick = !choice ? 'away' : chooseGap ? await chooseGap({ fileId, note: shown, oldLines: choice.oldLines, newLines: choice.newLines, hear: choice.hear }) : null;
         if (pick === 'away') {
             fail();
             if (isOpen() || parseCacheEntry(`gemini_analysis_${fileKey}`)) tell('다른 대본을 보고 있어 아무것도 안 바꿨어요. 그 대본에서 [복구]를 다시 누르면 들은 글이 나와요.');
@@ -2444,12 +2444,16 @@ export const useMediaAnalysis = ({
         // 글이 똑같은 문장은 번역을 이어 쓴다(또 만들지 않는다). 시각은 다시 들은 것으로 — 옛 시각을 두면 창에서 본 순서와 달라질 수 있다
         const left = indicesInRange(before, from, to).map(i => before[i]); // 글이 없어지는 문장
         const moved = [];
-        const fresh = choice.fresh.map(l => {
+        let lastSec = -Infinity;
+        const fresh = choice.fresh.map((l, k) => {
             const at = left.findIndex(d => d.text === l.text && Math.abs(d.seconds - l.seconds) < 2);
-            if (at < 0) return l;
+            if (at < 0) { lastSec = l.seconds; return l; }
             const [same] = left.splice(at, 1);
-            if (Math.abs(same.seconds - l.seconds) < 0.3) return same; // 들을 때마다 생기는 흔들림
+            // 들을 때마다 생기는 흔들림이면 옛 시각 그대로 — 창에서 본 순서가 달라지지 않을 때만
+            const nextSec = choice.fresh[k + 1]?.seconds ?? Infinity;
+            if (Math.abs(same.seconds - l.seconds) < 0.3 && same.seconds >= lastSec && same.seconds < nextSec) { lastSec = same.seconds; return same; }
             moved.push(same);
+            lastSec = l.seconds;
             return withStart(withoutSpeechEnd(same), l.seconds);
         });
         const added = sanitizeData(fresh.filter(l => !before.includes(l)), duration);

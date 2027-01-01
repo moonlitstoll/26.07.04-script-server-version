@@ -583,7 +583,7 @@ const App = () => {
   const [retxChoice, setRetxChoice] = useState(null); // { fileId, items, resolve }
   const chooseRetranscribe = useCallback((payload) => new Promise(resolve => setRetxChoice({ ...payload, resolve })), []);
   // 노란 줄 [복구]로 다시 들은 글을 보고 고르는 창(2027-01-01). 그 대본을 보고 있을 때만 띄운다 — 다른 대본 위에 뜨면 엉뚱한 글을 고르게 된다
-  const [gapPick, setGapPick] = useState(null); // { fileId, note, oldLines, newLines, resolve }
+  const [gapPick, setGapPick] = useState(null); // { fileId, note, oldLines, newLines, hear, resolve }
   const chooseGap = useCallback((payload) => (activeFileRef.current?.id === payload.fileId
     ? new Promise(resolve => setGapPick({ ...payload, resolve })) : Promise.resolve('away')), []);
   useEffect(() => {
@@ -1802,7 +1802,7 @@ const App = () => {
           oldLines={gapPick.oldLines}
           newLines={gapPick.newLines}
           preview={gapPreview}
-          sound={gapSound(gapPick.note)}
+          sound={{ ...gapSound(gapPick.hear), name: gapPick.note.start }}
           onDone={(pick) => { gapPick.resolve(pick); setGapPick(null); }}
         />
       )}

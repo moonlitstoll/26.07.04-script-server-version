@@ -156,6 +156,31 @@ describe('복구', () => {
         toasts[0].action.onClick();
         expect(app.files[0].data.map(d => [d.seconds, d.text, d.translation])).toEqual(before.map(d => [d.seconds, d.text, d.translation]));
     });
+    it('끝 문장이 표시 밖에 다르게 들려도 저장본에서 사라지지 않고, 창에 보인 글 그대로 들어간다', async () => {
+        // 표시 끝(104.4) 뒤인 105초에 'wemik'이 'wemika'로 들렸다
+        answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), NEW, L(105, 'Gabu nolde tirsa wemika.'));
+        pick = () => 'new';
+        await press();
+        const want = ['Zoka mivu talen ropi.', 'Hanu keto velim dosa.', 'Sibu rolan feku mida.', 'Gabu nolde tirsa wemika.', 'Pari luno bexa wopel girat.', 'Bexa.'];
+        expect(texts()).toEqual(want);
+        expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(want);
+        const seen = shownChoices[0].newLines.map(l => l.words.map(w => w.text).join(' '));
+        expect(want.join('|')).toContain(seen.join('|'));
+        expect(shownChoices[0].hear.end).toBeGreaterThan(105.5); // [소리 듣기]가 창에 보이는 끝 문장까지 들려준다
+    });
+    it('새 말은 들렸는데 넣을 자리가 분명하지 않으면 창 없이 알리고 대본과 줄을 그대로 둔다', async () => {
+        // 들은 소리(86.2초부터)의 앞 끝에 긴 문장이 걸쳐 있고, 맞는 말이 하나도 없다
+        const long = { ...app.files[0].data[0], seconds: 80, s: '01:20.00', timestamp: '01:20.00', text: Array(18).fill('Nemi').join(' '), o: undefined };
+        app.set([{ ...app.files[0], data: [long, ...app.files[0].data] }]);
+        saveCacheEntry(app.files[0].file, app.files[0].data, 'completed', { gapNotes: [MAYBE, OTHER] });
+        answer = () => [L(87, 'Feku dila.'), L(97, 'Osan deli ruta pelo.'), L(106, 'Mida.')];
+        const before = app.files[0].data;
+        await press();
+        expect(shownChoices).toEqual([]);
+        expect(toasts.map(t => t.message)).toEqual(['새로 들린 말이 있는데 넣을 자리가 분명하지 않아 바꾸지 않았어요.']);
+        untouched(before);
+        expect(notes()).toEqual([[MAYBE, OTHER], [MAYBE, OTHER]]);
+    });
     it('그대로 두면 대본은 같고 그 표시만 없어진다(저장본도). 실행취소하면 표시가 돌아온다', async () => {
         answer = () => SAID;
         pick = () => 'old';
