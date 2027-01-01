@@ -13,7 +13,8 @@ import {
 import { clipWindowForDetection } from "../utils/speechSegments";
 import { planSpeechEndParts, runSpeechEndParts } from "../utils/speechEndParts";
 import { waitUntilOnline, isOffline } from "../utils/online";
-import { isLeakedFrom, formatStamp } from "../utils/sentenceEdit";
+import { isLeakedFrom, formatStamp, splitWords } from "../utils/sentenceEdit";
+import { extrasIn, settlePlace, heardNear, PATCH_PAD_SEC, PATCH_WIDE_SEC } from "../utils/patchTalk";
 import { pullLateLines } from "../utils/retranscribeTime";
 import { analyzeIntraLineRepetition } from "../utils/languageUtils";
 import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFragments } from "../utils/sentenceSplitter";
@@ -1234,6 +1235,59 @@ export async function listenAgain(file, apiKey, modelId, opts = {}) {
     await Promise.all(Array.from({ length: Math.min(LISTEN_CONCURRENCY, parts.length) }, worker));
     if (got.every(g => !g)) throw new Error('두 번 듣기 답을 하나도 못 받음');
     return { lines: got.flatMap(g => g || []).sort((a, b) => a.seconds - b.seconds), holes };
+}
+
+/**
+ * [빠진 말 채우기] 둘째 글에만 말이 더 있는 자리(utils/patchTalk#patchPlaces)를 짧게 잘라 다시 듣는다.
+ * 한 곳에 Transcribe 1 한 번(넓게) + 둘째 모델 한 번, 그래도 둘이 같은 말이 없으면 Transcribe 1을 좁게 한 번 더. 한 곳 3~4원.
+ * @returns {Promise<Array<{place, fill, left, failed}>>}
+ */
+export async function listenPlaces(file, apiKey, places, { words, second, modelId, totalDuration = 0, signal = null } = {}) {
+    if (!places.length) return [];
+    const audioBlob = await extractAudioBlob(file);
+    const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
+        model: resolveModel(modelId),
+        generationConfig: { temperature: 0.2, topP: 0.7, maxOutputTokens: 4096, ...disableThinkingConfig(modelId) },
+        safetySettings,
+    }, { apiVersion: 'v1beta' });
+    const hear = async (place, pad, asWords) => {
+        const from = Math.max(0, place.start - pad);
+        const sec = Math.min(totalDuration || Infinity, place.end + pad) - from;
+        try {
+            const part = await blobToGeminiPart(await extractSegmentWav(audioBlob, from, sec), apiKey);
+            let heard;
+            if (asWords) heard = (await transcribeWords(part, apiKey, { offset: from, signal })).words.map(w => ({ raw: w.w, s: w.s }));
+            else {
+                const lines = await transcribeStream(model, [part, buildStage1Prompt(sec, false)], { segDuration: sec, offset: from, hardLimit: totalDuration, signal });
+                if (lines.dupDropped >= 2) return null; // 같은 말을 되풀이한 답
+                heard = lines.flatMap(l => splitWords(l.text).map((raw, i) => ({ raw, s: i ? undefined : l.seconds })));
+            }
+            return { model: asWords ? 'words' : 'text', fresh: true, extras: extrasIn(words, place, heard, pad) };
+        } catch (err) {
+            if (err?.name === 'AbortError') throw err;
+            console.warn(`[빠진 말] ${formatTime(place.start)} 듣기 실패:`, err?.message || err);
+            return null;
+        }
+    };
+    const out = new Array(places.length);
+    let cursor = 0;
+    const worker = async () => {
+        while (cursor < places.length) {
+            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            const k = cursor++;
+            const place = places[k];
+            const got = await Promise.all([hear(place, PATCH_WIDE_SEC, true), hear(place, PATCH_PAD_SEC, false)]);
+            const known = { model: 'text', fresh: false, extras: extrasIn(words, place, heardNear(second, place)) };
+            let r = settlePlace([...got.filter(Boolean), known]);
+            if (!r.fill && known.extras.length + (got[1]?.extras.length || 0) > 0) {
+                got.push(await hear(place, PATCH_PAD_SEC, true));
+                r = settlePlace([got[2], got[0], got[1], known].filter(Boolean));
+            }
+            out[k] = { place, ...r, failed: got.every(g => !g) };
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, places.length) }, worker));
+    return out;
 }
 
 /**

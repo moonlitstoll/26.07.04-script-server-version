@@ -143,9 +143,11 @@ export function wordsToLines(words, { gap = TRANSCRIBE_SENTENCE_GAP_SEC, hardLim
         if (fixLead && cur.length > 0 && long(cur[0]) && /^\p{N}+$/u.test(cur[0].w.trim())) cur = cur.slice(1);
         if (!cur.length) return;
         let text = '';
+        const spans = []; // 글의 단어마다 [시작, 끝]
         for (const w of cur) {
-            if (text && PUNCT_ONLY.test(w.w)) text += w.w;
-            else text = text ? `${text} ${w.w}` : w.w;
+            const e = Number.isFinite(w.e) ? w.e : w.s;
+            if (text && PUNCT_ONLY.test(w.w)) { text += w.w; spans[spans.length - 1][1] = e; }
+            else { text = text ? `${text} ${w.w}` : w.w; spans.push([w.s, e]); }
         }
         text = text.trim();
         if (text && !PUNCT_ONLY.test(text)) {
@@ -157,6 +159,7 @@ export function wordsToLines(words, { gap = TRANSCRIBE_SENTENCE_GAP_SEC, hardLim
                 text, translation: '', a: '', isAnalyzed: false,
                 wordEnd: cur[cur.length - 1].e, // 마지막 단어 끝(다시 받아쓰기의 겹침 판정용 — 저장 때 sanitizeData가 뗀다)
                 solidEnd, // 믿을 수 있는 말 끝(빈 곳 찾기용 — 저장 때 뗀다)
+                spans, // 단어 시각(빠진 말 찾기용, utils/patchTalk — 저장 때 뗀다)
             });
         }
         cur = [];

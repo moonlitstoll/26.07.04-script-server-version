@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { mediaStore } from '../utils/MediaStore';
 import { getMediaDuration, sanitizeData } from '../utils/mediaUtils';
-import { extractTranscript, resumeGaps, listenAgain, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
+import { extractTranscript, resumeGaps, listenAgain, listenPlaces, askOtherModel, analyzeBatchSentences, retranscribeSegments, deduplicateOverlap, detectSpeechEnds, detectSpeechEndsByClips, detectSpeechEndsInParts } from '../services/gemini';
 import { SPEECH_PART_MAX } from '../utils/speechEndParts';
 import { parseCacheEntry, saveCacheEntry, readCacheMeta, clearCacheIncomplete, setCacheGapNotes } from '../utils/cacheUtils';
 import { ANALYSIS_VERSION } from '../services/prompts';
@@ -22,7 +22,7 @@ import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
 import { askSuspects, applySuspectMarks, listensTwice, LISTEN_MODEL } from '../services/suspectCheck';
-import { missingTalk } from '../utils/missingTalk';
+import { wordList, patchPlaces, needsNote, applyFills, dropForeign, PATCH_MAX_SEC } from '../utils/patchTalk';
 import { listenFlagsCovered } from '../utils/transcriptDiff';
 import { choiceItems, pickedBlocks } from '../utils/retranscribeChoice';
 
@@ -709,14 +709,14 @@ export const useMediaAnalysis = ({
     // ①따로 묻기(3.8 Flash, 글자만) ②두 번 듣기(3.1 Flash Lite로 소리를 한 번 더 받아써 두 단어 이상 다른 문장).
     // 결과는 문장의 suspectMark로 '지금 대본'에 넣는다(그사이 지우거나 고친 문장은 건너뜀). 실패해도 대본은 그대로다 — 딱지만 덜 붙는다.
     // 두 번 듣기는 1단계가 3.1 Flash Lite나 Transcribe 1일 때만 한다(listensTwice): 재어 본 짝이 이 둘뿐이다.
-    // 1단계가 Transcribe 1이면 두 가지를 더 한다(2027-01-01): ①둘째 글에만 있는 말덩이를 '빠진 말이 있을 수 있어요' 줄로 알린다
-    // ②Transcribe 1이 못 적었는데 말이 있어 보이는 곳만 다른 모델에게 한 번 들려 준다(gapRelisten#rescuePlaces).
+    // 1단계가 Transcribe 1이면 두 가지를 더 한다(2027-01-01): ①30초 넘게 비었는데 말이 있어 보이는 곳을 다른 모델에게 한 번 들려 준다(gapRelisten#rescuePlaces)
+    // ②둘째 글에만 말이 더 있는 자리를 짧게 다시 들어, 두 모델이 같은 말이라고 하면 채우고 아니면 '빠진 말이 있을 수 있어요'로 알린다(utils/patchTalk).
     // 반환 = 다른 모델이 들어 새로 넣은 문장 수(부르는 쪽이 번역을 잇는다)
     // 둘 다 설정에서 끌 수 있다(2027-01-01). 받아쓰기는 몇 분 걸리므로 검사를 시작하는 그 순간의 설정을 본다.
     const checkOnRef = useRef({});
     useLayoutEffect(() => { checkOnRef.current = { ask: askSuspectsEnabled, listen: listenTwiceEnabled }; });
     const suspectCtrlRef = useRef(new Map()); // `이름_크기` → 도는 검사의 중단 스위치(같은 파일을 새로 받아쓰거나 대본을 지우면 멈춘다)
-    const runSuspectCheck = async (fileId, sourceFile, fileForAnalysis, lines, duration, filled = new Set()) => {
+    const runSuspectCheck = async (fileId, sourceFile, fileForAnalysis, lines, duration, filled = new Set(), spansOf = null) => {
         const on = checkOnRef.current;
         let rescued = 0;
         if (!on.ask && !on.listen) return rescued;
@@ -753,15 +753,24 @@ export const useMediaAnalysis = ({
             if (entry) return Array.isArray(entry.data) && !entry.isAnalyzing ? entry.data : null;
             return unsavedRef.current.get(fileKey)?.data || parseCacheEntry(`gemini_analysis_${fileKey}`)?.rawData || null;
         };
-        // 둘째 글(heard)에만 있는 말 알리기 + 말이 있어 보이는 빈 곳을 다른 모델에게 묻기
-        const lookForMissing = async (firstLines, heard) => {
-            const id = () => nowOpen()?.id ?? fileId;
-            if (signal.aborted || !nowLines()) return;
-            const places = rescuePlaces(nowLines(), heard, gapNotesNow(id(), sourceFile), duration);
-            const answers = places.length ? await askOtherModel(fileForAnalysis, apiKey, places, { totalDuration: duration, signal }) : [];
+        const idNow = () => nowOpen()?.id ?? fileId;
+        // 검사가 바꾼 대본·표시를 화면과 저장본에 함께 넣는다(next가 없으면 표시만)
+        const landLines = (next, notes) => {
+            putGapNotes(idNow(), sourceFile, notes);
+            if (!next) return;
+            if (nowOpen()) commitData(idNow(), next);
+            persistCache(sourceFile, next, saveStatusOf(next));
+            if (refreshCacheKeys) refreshCacheKeys();
+        };
+        // ① 말이 있어 보이는 30초 넘는 빈 곳을 다른 모델에게 묻는다. 반환 = 넣은 문장
+        const askPlaces = async (heard) => {
+            if (signal.aborted || !nowLines()) return [];
+            const places = rescuePlaces(nowLines(), heard, gapNotesNow(idNow(), sourceFile), duration);
+            if (!places.length) return [];
+            const answers = await askOtherModel(fileForAnalysis, apiKey, places, { totalDuration: duration, signal });
             const live = nowLines();
-            if (signal.aborted || !live) return;
-            let notes = gapNotesNow(id(), sourceFile);
+            if (signal.aborted || !live) return [];
+            let notes = gapNotesNow(idNow(), sourceFile);
             const fresh = [];
             for (const { place, lines: answer } of answers) {
                 const heardNew = rescueLines(answer, place, [...live, ...fresh]);
@@ -770,18 +779,33 @@ export const useMediaAnalysis = ({
                 fresh.push(...add.map(l => ({ ...l, suspectMark: { t: l.text, w: [], by: ['rescue'] } })));
                 notes = rescueNote(notes, place, heardNew && add, duration);
             }
-            const maybe = missingTalk(firstLines, heard)
-                .filter(m => !notes.some(n => n.start <= m.end && m.start <= n.end) && !fresh.some(l => l.seconds >= m.start - 5 && l.seconds <= m.end + 5))
-                .map(m => ({ start: m.start, end: m.end, why: 'maybe', had: live.filter(d => d.seconds > m.start + 1 && d.seconds < m.end - 1).length }));
-            console.log(`[딱지] 빠진 말 알림 ${maybe.length}곳, 다른 모델에게 ${places.length}곳 물어 ${fresh.length}문장 넣음`);
-            if (!maybe.length && !answers.length) return;
-            putGapNotes(id(), sourceFile, [...notes, ...maybe].sort((a, b) => a.start - b.start));
-            if (!fresh.length) return;
-            const next = insertLines(live, fresh);
-            if (nowOpen()) commitData(id(), next);
-            persistCache(sourceFile, next, saveStatusOf(next));
-            if (refreshCacheKeys) refreshCacheKeys();
-            rescued = fresh.length;
+            console.log(`[딱지] 다른 모델에게 ${places.length}곳 물어 ${fresh.length}문장 넣음`);
+            landLines(fresh.length ? insertLines(live, fresh) : null, notes);
+            return fresh;
+        };
+        // ② 둘째 글에만 말이 더 있는 자리를 짧게 다시 듣고 채우거나 알린다. 위에서 이미 다룬 자리는 뺀다.
+        // 1분에 한 곳까지만 듣고(말이 많이 빠진 곳부터) 나머지는 알리기만 한다. 반환 = 채운 곳 수
+        const patchMissing = async (firstLines, heard, fresh) => {
+            if (signal.aborted || !nowLines()) return 0;
+            const words = wordList(firstLines, lines.map(spansOf || (() => null)), duration);
+            const told = gapNotesNow(idNow(), sourceFile);
+            const spots = patchPlaces(words, heard)
+                .filter(p => !told.some(n => n.start <= p.end && p.start <= n.end) && !fresh.some(l => l.seconds >= p.start - 5 && l.seconds <= p.end + 5));
+            if (!spots.length) return 0;
+            const short = spots.filter(p => p.end - p.start <= PATCH_MAX_SEC).sort((a, b) => b.words - a.words).slice(0, Math.max(6, Math.ceil(duration / 60)));
+            const settled = await listenPlaces(fileForAnalysis, apiKey, short, { words, second: heard, modelId: LISTEN_MODEL, totalDuration: duration, signal });
+            const live = nowLines();
+            if (signal.aborted || !live) return 0;
+            const { data, missed, added } = applyFills(live, lines, words, settled.filter(r => r.fill).map(r => ({ ...r.fill, place: r.place })));
+            const tell = new Set([
+                ...spots.filter(p => !short.includes(p) && !p.known),
+                ...settled.filter(r => needsNote(r.place, r) || (r.failed && !r.place.known)).map(r => r.place),
+                ...missed.map(f => f.place),
+            ]);
+            const maybe = [...tell].map(p => ({ start: p.start, end: p.end, why: 'maybe', had: data.filter(d => d.seconds > p.start + 1 && d.seconds < p.end - 1).length }));
+            console.log(`[딱지] 빠진 말 의심 ${spots.length}곳 중 ${short.length}곳 다시 들어 ${added}곳 채움, 알림 ${maybe.length}곳`);
+            if (maybe.length || added) landLines(added ? data : null, [...gapNotesNow(idNow(), sourceFile), ...maybe].sort((a, b) => a.start - b.start));
+            return added;
         };
         const ask = !on.ask ? Promise.resolve() : (async () => {
             const r = await askSuspects(texts, apiKey, { signal });
@@ -793,7 +817,8 @@ export const useMediaAnalysis = ({
                 totalDuration: duration, temperature, topP, signal,
                 antiRecitation, markerChar, markerInterval, realignEnabled,
             });
-            const againLines = sanitizeData(second || [], duration);
+            const { kept: againLines, holes: odd } = dropForeign(lines, sanitizeData(second || [], duration));
+            holes.push(...odd);
             if (againLines.length === 0) return;
             // 다시 받아쓴 글이 끝까지 오지 않았으면 그 뒤 문장은 견주지 않는다(견줄 글이 없어 전부 딱지가 붙던 문제)
             const firstLines = lines.map(d => ({ seconds: Number(d.seconds) || 0, text: d.text || '' }));
@@ -801,7 +826,11 @@ export const useMediaAnalysis = ({
             // 빈 곳에서 다시 들어 넣은 문장은 뺀다 — 같은 모델이 또 빠뜨린 것이라 '다르게 들었다'가 아니다
             land(flags.filter(at => !filled.has(lines[at]) && !holes.some(h => firstLines[at].seconds > h.start - 5 && firstLines[at].seconds < h.end)).map(at => ({ at, words: [], by: 'listen' })),
                 `두 번 듣기(${againLines.length}문장과 견줌, ${Math.round(until)}초까지 ${compared}/${lines.length}문장)`);
-            if (isWordsModel(stage1Model)) await lookForMissing(firstLines, againLines);
+            if (isWordsModel(stage1Model)) {
+                const fresh = await askPlaces(againLines);
+                rescued += fresh.length;
+                rescued += await patchMissing(firstLines, againLines, fresh);
+            }
         })();
         const settled = await Promise.allSettled([ask, listen]);
         for (const r of settled) {
@@ -896,7 +925,9 @@ export const useMediaAnalysis = ({
         // incomplete = 끝까지 못 받은 지점 { at, reason }(없으면 null). 안내는 12초 뒤 사라지므로 호출부가 대본에 표시를 남긴다.
         // 이어 듣기가 시작도 못 했으면(소리를 못 꺼냄) 있던 표시를 그대로 둔다
         const gapNotes = gaps ? gaps.notes : resume?.gapNotes;
-        return { data, incomplete, gapNotes: gapNotes?.length ? gapNotes : null, filled };
+        // 단어 시각(Transcribe 1). 저장하지 않고 이번 검사에서만 쓴다
+        const spans = new Map((Array.isArray(rawData) ? rawData : []).filter(d => d.spans).map(d => [keyOf(d), d.spans]));
+        return { data, incomplete, gapNotes: gapNotes?.length ? gapNotes : null, filled, spansOf: (d) => spans.get(keyOf(d)) || null };
     };
 
     // Stage1 전사 → 캐시/클라우드 저장 → Stage2 분석까지, 한 파일의 전체 파이프라인.
@@ -974,7 +1005,7 @@ export const useMediaAnalysis = ({
                 .catch(storageError => console.warn("Failed to save media file to store", storageError)));
 
         stopIfCancelled(); // 바로 아래 runStage1이 중단 채널을 만든다 — 그 뒤로는 '전사 중단'이 채널을 끊는다
-        const { data, incomplete, gapNotes, filled } = await runStage1(fileId, fileForAnalysis, duration, sourceFile, { resume, onFirst: saveMediaOnce });
+        const { data, incomplete, gapNotes, filled, spansOf } = await runStage1(fileId, fileForAnalysis, duration, sourceFile, { resume, onFirst: saveMediaOnce });
 
         // 끝까지 못 받았으면 그 지점을 대본에 남긴다(화면 띠 + 저장) — 예전엔 12초 안내가 지나가면 '완료된 대본'과 구별이 안 됐다
         setFiles(prev => prev.map(p => p.id === fileId ? { ...p, data, isAnalyzing: false, incomplete: incomplete || null, gapNotes } : p));
@@ -991,7 +1022,7 @@ export const useMediaAnalysis = ({
         // 이 분석이 다시 시도·홈 → 다시 열기·편집으로 끊기면 아무 표시 없이 영영 안 찾았다.
         const stage2Promise = runStage2(fileId, sourceFile, data, apiKey, stage2Model);
         // 딱지 늘리기 검사(번역과 함께 뒤에서). 실패·중단은 안에서 삼킨다
-        const checkPromise = runSuspectCheck(fileId, sourceFile, fileForAnalysis, data, duration, filled)
+        const checkPromise = runSuspectCheck(fileId, sourceFile, fileForAnalysis, data, duration, filled, spansOf)
             .then(async (rescued) => { // 새로 넣은 문장의 번역은 지금 도는 번역이 끝난 뒤에 잇는다(같은 문장을 두 번 번역하지 않게)
                 if (!rescued) return;
                 await stage2Promise.catch(() => {});

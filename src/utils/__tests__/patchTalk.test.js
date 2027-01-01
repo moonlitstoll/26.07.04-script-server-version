@@ -1,0 +1,128 @@
+// 통째로 빠지는 말 찾아 채우기(2027-01-01). 낱말은 모두 지어낸 것이다.
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { wordList, patchPlaces, extrasIn, settlePlace, agreedRun, needsNote, applyFills, heardNear, dropForeign } from '../patchTalk';
+import { wordsToLines } from '../../services/transcribe1';
+
+const L = (seconds, text) => ({ seconds, text });
+const A = [L(0, 'Âd zụru jix gerẩz wotỳ.'), L(10, 'Fĩx zứzi wỵv jợf jose.'), L(20, 'Qaw wẵrub dộj pốjy.'), L(30, 'Wûg ĭl ziwớ xafaw kĩm.')];
+const LOST = 'bặq rũn tởv sẳm lốx quĩp hẹz đãk mỗf yựt nèg'; // 11단어
+const W = (lines) => wordList(lines);
+const heard = (t, s = 12) => t.split(' ').map((raw, i) => ({ raw, s: s + i * 0.3 }));
+const lis = (model, extras, fresh = true) => ({ model, extras, fresh });
+
+describe('빠진 자리 찾기', () => {
+    it('문장째 빠진 말: 시각이 몇 분 어긋나 있어도 글의 앞뒤로 자리를 찾는다', () => {
+        const B = [A[0], A[1], L(300, `${LOST}.`), A[2], A[3]].map((l, i) => L(l.seconds + i * 60, l.text));
+        const [p, ...rest] = patchPlaces(W(A), B);
+        expect(rest).toEqual([]);
+        expect(p).toMatchObject({ words: 11, known: false });
+        expect(p.start).toBeGreaterThan(10); expect(p.start).toBeLessThan(14);
+        expect(p.end).toBeGreaterThan(20); expect(p.end).toBeLessThan(21);
+    });
+    it('문장 가운데 세 단어도 찾고, 두 단어는 안 찾는다', () => {
+        const mid = (x) => [A[0], L(10, `Fĩx zứzi ${x} wỵv jợf jose.`), A[2], A[3]];
+        expect(patchPlaces(W(A), mid('bặq rũn tởv'))).toHaveLength(1);
+        expect(patchPlaces(W(A), mid('bặq rũn'))).toEqual([]);
+    });
+    it('빠진 말 속의 한 단어가 우연히 대본과 같아도 한 자리로 본다', () => {
+        const B = [A[0], L(10, 'Fĩx zứzi bặq rũn wỵv tởv sẳm wỵv jợf jose.'), A[2], A[3]];
+        expect(patchPlaces(W(A), B)).toMatchObject([{ words: 5 }]);
+    });
+    it('맨 앞·맨 끝에 덧붙은 말, 되풀이 헛말, 숫자를 글자로 푼 것은 자리가 아니다', () => {
+        expect(patchPlaces(W(A), [L(0, LOST), ...A])).toEqual([]);
+        expect(patchPlaces(W(A), [...A, L(40, LOST)])).toEqual([]);
+        expect(patchPlaces(W(A), [A[0], A[1], ...Array.from({ length: 6 }, (_, i) => L(12 + i, 'rũn tởv sẳm lốx.')), A[2], A[3]])).toEqual([]);
+        expect(patchPlaces(W([L(0, 'Zorp wug 112 blick dax fep.')]), [L(0, 'Zorp wug one hundred and twelve blick dax fep.')])).toEqual([]);
+        expect(patchPlaces(W(A), [])).toEqual([]);
+        expect(patchPlaces(W(A), A)).toEqual([]);
+    });
+    it('대본 다른 곳에 이미 있는 말은 known — 다시 들은 쪽에 없으면 알리지 않는다', () => {
+        const far = [...A, L(400, 'Bặq rũn tởv sẳm.'), L(410, 'Syw jŷzi kẻb.')];
+        const [found] = patchPlaces(W(far), [A[0], A[1], L(15, 'Bặq rũn tởv sẳm.'), A[2], A[3], L(410, 'Syw jŷzi kẻb.')]);
+        const p = { ...found, words: 12 };
+        expect(p.known).toBe(true);
+        expect(needsNote(p, { fill: null, left: false })).toBe(false);
+        expect(needsNote({ ...p, known: false }, { fill: null, left: false })).toBe(true);
+    });
+});
+
+describe('두 듣기가 같은 말이라고 할 때만 채운다', () => {
+    const words = W(A);
+    const place = patchPlaces(words, [A[0], A[1], L(15, LOST), A[2], A[3]])[0];
+    const ex = (mid) => extrasIn(words, place, heard(`wỵv jợf jose. ${mid} Qaw wẵrub dộj`));
+    it('다시 들은 글에서 대본보다 더 있는 말만 뽑는다', () => {
+        expect(ex('Bặq rũn tởv.')).toMatchObject([{ lost: 0, words: [{ raw: 'Bặq' }, { raw: 'rũn' }, { raw: 'tởv.' }] }]);
+        expect(words[ex('Bặq rũn tởv.')[0].at].raw).toBe('jose.');
+        expect(ex('')).toEqual([]);
+        expect(extrasIn(words, place, heard('Bặq rũn tởv sẳm.'))).toEqual([]); // 앞뒤가 안 맞물리면 어디 말인지 모른다
+    });
+    it('서로 다른 모델이 같이 적은 만큼만 채운다. 같은 모델 둘, 한쪽만 적은 말은 안 채우고 알린다', () => {
+        const same = settlePlace([lis('words', ex('Bặq rũn tởv sẳm lốx.')), lis('text', ex('Kẻo mừng nụv tởv sẳm lốx.'))]);
+        expect(same.fill.words.map(w => w.raw)).toEqual(['tởv', 'sẳm', 'lốx.']);
+        expect(settlePlace([lis('words', ex('Bặq rũn tởv sẳm.')), lis('words', ex('Bặq rũn tởv sẳm.'))])).toMatchObject({ fill: null, left: true });
+        expect(settlePlace([lis('words', ex('Bặq rũn tởv sẳm.')), lis('text', [])])).toMatchObject({ fill: null, left: true });
+        expect(settlePlace([lis('words', ex('Bặq rũn tởv sẳm.')), lis('text', ex('Kẻo mừng nụv hẹz.'))])).toMatchObject({ fill: null, left: true });
+    });
+    it('긴 둘째 글만 적고 다시 들은 쪽에는 없으면 left가 아니다(지어낸 말)', () => {
+        expect(settlePlace([lis('words', []), lis('text', ex('Bặq rũn tởv sẳm.'), false)])).toEqual({ fill: null, left: false });
+    });
+    it('한 단어까지는 달라도 이어 보고, 둘이 다르면 끊는다', () => {
+        const x = { words: 'a b c d x e f g h'.split(' ').map(w => ({ w })) };
+        expect(agreedRun(x, { words: 'a b c d y e f g h'.split(' ').map(w => ({ w })) })).toMatchObject({ from: 0, to: 9, same: 8 });
+        expect(agreedRun(x, { words: 'a b c d y z q e f g'.split(' ').map(w => ({ w })) })).toMatchObject({ from: 0, to: 4, same: 4 });
+        expect(agreedRun(x, { words: 'a b y z q'.split(' ').map(w => ({ w })) })).toBe(null);
+    });
+});
+
+describe('대본에 넣기 — 있던 단어는 그대로', () => {
+    const fill = (words, at, text, s) => ({ at, words: text.split(' ').map(raw => ({ raw })), s, place: { start: 0, end: 1 } });
+    const all = (d) => d.map(x => x.text).join(' ').split(' ');
+    it('문장 사이면 새 문장, 문장 가운데면 끼워 넣고 번역을 비운다', () => {
+        const live = A.map(l => ({ ...l, translation: '번역', analysis: 'x', isAnalyzed: true, speechEnd: 9 }));
+        const words = W(A);
+        const r = applyFills(live, A, words, [fill(words, 9, 'Bặq rũn tởv.', 14), fill(words, 11, 'sẳm lốx quĩp')]);
+        expect(r.added).toBe(2);
+        expect(r.data.map(d => d.text)).toEqual([A[0].text, A[1].text, 'Bặq rũn tởv.', 'Qaw wẵrub sẳm lốx quĩp dộj pốjy.', A[3].text]);
+        expect(r.data[2]).toMatchObject({ seconds: 14, s: '00:14.00', o: 'Bặq rũn tởv.', isAnalyzed: false, suspectMark: { by: ['rescue'] } });
+        expect(r.data[3]).toMatchObject({ seconds: 20, o: r.data[3].text, isAnalyzed: false, translation: '', analysis: '' });
+        expect(r.data[3]).not.toHaveProperty('speechEnd');
+        expect(r.data[0]).toBe(live[0]);
+        for (const w of all(A)) expect(all(r.data)).toContain(w);
+    });
+    it('두 사람 말이 한 문장으로 붙어 있었으면 거기서 나눈다', () => {
+        const one = [L(5, 'Kẻo mừng nụv Qaw wẵrub dộj pốjy.')];
+        const words = wordList(one, [[[5, 5.3], [5.3, 5.6], [5.6, 9], [9, 9.3], [9.3, 9.6], [9.6, 9.9], [9.9, 10.2]]]);
+        const r = applyFills(one, one, words, [fill(words, 2, 'bặq rũn tởv sẳm.')]);
+        expect(r.data.map(d => [d.seconds, d.text])).toEqual([[5, 'Kẻo mừng nụv bặq rũn tởv sẳm.'], [9, 'Qaw wẵrub dộj pốjy.']]);
+    });
+    it('그사이 고치거나 지운 문장에는 넣지 않고 missed로 돌려준다', () => {
+        const words = W(A), f = fill(words, 11, 'sẳm lốx quĩp');
+        const live = A.map((l, i) => (i === 2 ? { ...l, text: 'Qaw pốjy.' } : l));
+        expect(applyFills(live, A, words, [f])).toMatchObject({ added: 0, missed: [f], data: live });
+    });
+});
+
+it('단어 시각은 글의 단어와 수가 맞는다(부호만 따로 온 단어는 앞 단어에 붙는다)', () => {
+    const [l] = wordsToLines([{ w: 'Kẻo', s: 1, e: 1.2 }, { w: ',', s: 1.2, e: 1.3 }, { w: 'nụv.', s: 1.3, e: 1.9 }]);
+    expect(l.text).toBe('Kẻo, nụv.');
+    expect(l.spans).toEqual([[1, 1.3], [1.3, 1.9]]);
+    expect(wordList([l], [l.spans])[1]).toMatchObject({ raw: 'nụv.', s: 1.3, e: 1.9 });
+});
+
+it('둘레의 둘째 글만 고른다', () => {
+    expect(heardNear([L(5, 'a b'), L(200, 'c d'), L(400, 'e')], { start: 200, end: 210 }).map(h => h.raw)).toEqual(['c', 'd']);
+});
+
+it('둘째 모델이 다른 나라 글자로만 적은 구간은 빼고 견줄 수 없는 곳으로 돌려준다', () => {
+    const r = dropForeign(A, [A[0], L(10, '這是一隻貓'), L(15, '謝謝你'), A[2], L(30, '再見')]);
+    expect(r.kept).toEqual([A[0], A[2]]);
+    expect(r.holes).toEqual([{ start: 10, end: 20 }, { start: 30, end: Infinity }]);
+    expect(dropForeign(A, A)).toEqual({ kept: A, holes: [] });
+});
+
+it('배선: Transcribe 1일 때만, 다른 모델에게 물은 뒤에 채운다', () => {
+    const src = readFileSync(new URL('../../hooks/useMediaAnalysis.js', import.meta.url), 'utf8');
+    expect(src).toMatch(/if \(isWordsModel\(stage1Model\)\) \{\s+const fresh = await askPlaces\(againLines\);[\s\S]{0,90}rescued \+= await patchMissing\(firstLines, againLines, fresh\);/);
+    expect(src).toMatch(/dropForeign\(lines, sanitizeData\(second/);
+});

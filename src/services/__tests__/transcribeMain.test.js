@@ -1,34 +1,11 @@
-// Transcribe 1을 메인으로 쓰기 전 보완(2027-01-01): 둘째 글에만 있는 말 알리기 · 다른 모델에게 한 번 · 마저 듣기. 낱말은 모두 지어낸 것이다.
+// Transcribe 1을 메인으로 쓰기 전 보완(2027-01-01): 다른 모델에게 한 번 · 마저 듣기(빠진 말 채우기는 utils/__tests__/patchTalk.test.js). 낱말은 모두 지어낸 것이다.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { listenParts } from '../gemini';
-import { missingTalk } from '../../utils/missingTalk';
 import { rescuePlaces, rescueLines, rescueNote, restForPlace, replaceNote, relistenGaps, gapCost, gapNotesByIndex, visibleGapNotes } from '../gapRelisten';
 
 const L = (seconds, text) => ({ seconds, text });
 const A = [L(0, 'Âd zụru jix gerẩz wotỳ.'), L(10, 'Fĩx zứzi wỵv jợf jose.'), L(20, 'Qaw wẵrub dộj pốjy.'), L(30, 'Wûg ĭl ziwớ xafaw kĩm.')];
-const LOST = 'bặq rũn tởv sẳm lốx quĩp hẹz đãk mỗf yựt nèg';           // 11단어
-describe('둘째 글에만 있는 말', () => {
-    it('앞뒤가 맞물린 자리의 긴 말덩이만 알린다 — 시각이 몇 분 어긋나 있어도 자리는 대본의 앞뒤 문장', () => {
-        const B = [A[0], A[1], L(300, `${LOST}.`), A[2], A[3]].map((l, i) => L(l.seconds + i * 60, l.text));
-        expect(missingTalk(A, B)).toEqual([{ start: 10, end: 20, words: 11 }]);
-    });
-    it('아홉 단어면 알리지 않는다(표시가 너무 많아진다)', () => {
-        expect(missingTalk(A, [A[0], A[1], L(15, LOST.split(' ').slice(0, 9).join(' ')), A[2], A[3]])).toEqual([]);
-    });
-    it('맨 앞·맨 끝에 덧붙은 말, 대본 다른 곳에 이미 있는 말, 되풀이 헛말은 알리지 않는다', () => {
-        expect(missingTalk(A, [L(0, LOST), ...A])).toEqual([]);
-        expect(missingTalk(A, [...A, L(40, LOST)])).toEqual([]);
-        const far = [...A, L(400, LOST), L(410, 'Syw jŷzi kẻb.')];
-        expect(missingTalk(far, [A[0], A[1], L(15, LOST), A[2], A[3], L(400, LOST), L(410, 'Syw jŷzi kẻb.')])).toEqual([]);
-        expect(missingTalk(A, [A[0], A[1], ...Array.from({ length: 6 }, (_, i) => L(12 + i, 'rũn tởv sẳm lốx.')), A[2], A[3]])).toEqual([]);
-    });
-    it('둘째 글이 없거나 같으면 빈 목록', () => {
-        expect(missingTalk(A, [])).toEqual([]);
-        expect(missingTalk(A, A)).toEqual([]);
-    });
-});
-
 describe('긴 영상은 20분씩 나눠 두 번 듣기', () => {
     it('짧으면 한 번에, 길면 나누고, 남는 꼬리는 앞 조각에 붙인다', () => {
         expect(listenParts(660)).toEqual([{ start: 0, end: 660 }]);
@@ -126,10 +103,11 @@ describe('표시 줄과 배선', () => {
     const hook = read('src/hooks/useMediaAnalysis.js');
     it('다른 모델·빠진 말 찾기는 두 번 듣기 스위치 안에서만, 1단계가 Transcribe 1일 때만', () => {
         const check = hook.slice(hook.indexOf('const runSuspectCheck'), hook.indexOf('const runStage1 ='));
-        expect(check.match(/lookForMissing\(/g)).toHaveLength(1);
-        expect(check.indexOf('await lookForMissing(')).toBeGreaterThan(check.indexOf('const listen = !on.listen ||'));
-        expect(check).toMatch(/if \(isWordsModel\(stage1Model\)\) await lookForMissing\(/);
+        expect(check.match(/await (askPlaces|patchMissing)\(/g)).toHaveLength(2);
+        expect(check.indexOf('await askPlaces(')).toBeGreaterThan(check.indexOf('const listen = !on.listen ||'));
+        expect(check).toMatch(/if \(isWordsModel\(stage1Model\)\) \{\s+const fresh = await askPlaces\(/);
         expect(hook.match(/askOtherModel\(/g)).toHaveLength(1);
+        expect(hook.match(/listenPlaces\(/g)).toHaveLength(1);
     });
     it('다른 모델에는 한 곳에 요청 한 번(이어받기 없음)', () => {
         const g = read('src/services/gemini.js');
