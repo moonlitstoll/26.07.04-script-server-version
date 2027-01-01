@@ -244,11 +244,11 @@ describe('다시 듣고 끼우기', () => {
         const r = await relistenGaps(first, { duration: B.meal.duration, cut: async () => ({}), send: async () => ({ words: W(B.meal.answers[0].words), finishReason: 'STOP', restarted: false }) });
         expect(r.notes.map(n => [gapRangeText(n), n.why])).toEqual([['7:40~17:21', 'moved'], ['17:36~18:04', 'over']]);
     });
-    it('듣는 도중에도 지금 멈추면 남길 대본을 알려 준다 — 아직 안 들은 곳은 확인 못 함', async () => {
+    it('듣는 도중에도 지금 멈추면 남길 대본을 알려 준다 — 아직 안 들은 곳은 못 들은 곳(over)', async () => {
         const first = [line(1, 'Xin chào.'), line(200, 'Cảm ơn.'), line(400, 'Tạm biệt.')];
         const steps = [];
         await relistenGaps(first, { duration: 402, cut: async () => ({}), onStep: s => steps.push(s), send: async (_, from) => ({ words: from < 100 ? W([['Một', 100, 100.3], ['hai.', 100.3, 100.6]]) : [], finishReason: 'STOP', restarted: false }) });
-        expect(steps.map(s => [s.lines.length, s.notes.map(n => n.why)])).toEqual([[3, ['fail', 'fail']], [4, ['fail']]]);
+        expect(steps.map(s => [s.lines.length, s.notes.map(n => n.why)])).toEqual([[3, ['over', 'over']], [4, ['over']]]);
         expect(steps[0].lines).toBe(first);
     });
     it('중단하면 그대로 중단된다', async () => {
@@ -307,13 +307,15 @@ describe('배선 (소스 단정)', () => {
         const hook = read('../../hooks/useMediaAnalysis.js');
         const check = hook.slice(hook.indexOf('const runSuspectCheck'), hook.indexOf('const runStage1 ='));
         expect(check).not.toMatch(/onGaps/);
-        expect(hook.slice(hook.indexOf('const runStage1Inner'), hook.indexOf('const runFullAnalysis ='))).toMatch(/onGaps: \(r\)/);
+        const first = hook.slice(hook.indexOf('const runStage1Inner'), hook.indexOf('const runFullAnalysis ='));
+        expect(first).toMatch(/await extractTranscript\(/);
+        expect(first).toMatch(/\n\s*onGaps,\r?\n/);
         expect(read('../gemini.js').match(/return await fillGaps\(/g)).toHaveLength(3);
     });
     it('다시 듣는 중에 중단하면 받은 대본을 저장하고, 번역은 저절로 시작하지 않는다', () => {
         const hook = readFileSync('src/hooks/useMediaAnalysis.js', 'utf8').replace(/\r\n/g, '\n');
         const cancel = hook.slice(hook.indexOf('const cancelStage1 = '), hook.indexOf('const onDragOver = '));
-        expect(cancel).toContain("persistCache(file, data, 'extracted', { incomplete, gapNotes })");
+        expect(cancel).toContain("persistCache(file, data, stage1StatusOf(data), { incomplete, gapNotes, gapRest: null })");
         expect(cancel).toContain("markPaused(fileId, true, 'user')");
         expect(cancel).not.toMatch(/runStage2\(|resumeAnalysis\(/);
         expect(hook).toContain("filter(([, why]) => why === 'net')");
@@ -321,6 +323,6 @@ describe('배선 (소스 단정)', () => {
     it('설정에서 끄면 검사 요청을 만들지 않는다', () => {
         const hook = read('../../hooks/useMediaAnalysis.js');
         expect(hook).toMatch(/const ask = !on\.ask \? Promise\.resolve\(\)/);
-        expect(hook).toMatch(/const listen = !on\.listen \|\| stage1Model !== LISTEN_MODEL \? Promise\.resolve\(\)/);
+        expect(hook).toMatch(/const listen = !on\.listen \|\| !listensTwice\(stage1Model\) \? Promise\.resolve\(\)/);
     });
 });

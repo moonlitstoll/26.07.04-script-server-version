@@ -11,8 +11,13 @@
 // 결과는 문장의 suspectMark = { t: 그때 문장 글자, w: [의심 단어], by: ['ask'|'listen'] }에 담는다.
 // 글자(t)를 같이 적어 두는 이유: 문장을 고치거나 다시 전사하면 글자가 바뀌어 딱지가 저절로 사라져야 한다.
 
+import { isWordsModel } from '../constants/models';
+
 export const ASK_MODEL = 'gemini-3.8-flash';
+// 두 번째로 듣는 모델. 2027-05-07에 없어지므로 그 전에 여기 한 줄만 바꾼다(새 모델로 표시 수를 다시 재고 바꿀 것)
 export const LISTEN_MODEL = 'gemini-3.1-flash-lite';
+/** 이 1단계 모델로 받아쓴 대본을 한 번 더 들어 볼지 — 표시의 맞음·헛표시를 재어 본 짝만 */
+export const listensTwice = (stage1Model) => stage1Model === LISTEN_MODEL || isWordsModel(stage1Model);
 export const ASK_BATCH = 25;      // 2단계 번역과 같은 묶음 크기
 export const ASK_CONTEXT = 5;     // 앞뒤 참고 문장
 const ASK_CONCURRENCY = 3;

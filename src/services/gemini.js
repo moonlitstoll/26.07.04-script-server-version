@@ -20,7 +20,7 @@ import { splitMergedSentences, splitIntoSentences, groupSentences, mergeTinyFrag
 import Anthropic from "@anthropic-ai/sdk";
 import { GEMINI_MODEL_IDS as VALID_MODELS, DEFAULT_MODEL_ID, getThinkingLevel, isClaudeModel, isWordsModel, promptModelFor } from "../constants/models";
 import { transcribeWords, wordsToLines, linesForWindow, wordsReceiver } from "./transcribe1";
-import { relistenGaps, GAP_MODEL } from "./gapRelisten";
+import { relistenGaps, GAP_MODEL, RESCUE_MODEL } from "./gapRelisten";
 import { sentenceSim, trimBoundaryOverlap } from "../utils/textOverlap";
 
 // 소리를 보내는 경로(전사·재전사·감지)의 모델 확정. Claude ID는 목록에 없어 기본 Gemini로 폴백된다.
@@ -1148,12 +1148,12 @@ export async function retranscribeSegments(file, apiKey, modelId = DEFAULT_MODEL
 
 // [빈 곳 다시 듣기] 받아쓰기가 끝난 줄들에서 오래 빈 곳만 잘라 한 번 더 듣고 끼운다(규칙·한도는 gapRelisten.js).
 // 여기서 무엇이 잘못돼도 받아쓴 대본은 그대로 돌려준다 — 중단(AbortError)만 위로 던진다.
-async function fillGaps(lines, audioBlob, apiKey, { totalDuration, signal, onProgress, tailHeard = false, onGaps }) {
+async function fillGaps(lines, audioBlob, apiKey, { totalDuration, signal, onProgress, tailHeard = false, onGaps, rest = null }) {
     if (!onGaps) return lines;
     try {
         const r = await relistenGaps(lines, {
-            duration: totalDuration, signal, tailHeard, onPartial: onProgress,
-            onStep: (r) => onGaps({ ...r, done: false }), // 첫 대본은 이미 다 왔다 — 여기서 중단해도 남길 수 있게 알린다
+            duration: totalDuration, signal, tailHeard, rest, onPartial: onProgress,
+            onStep: (r) => onGaps({ ...r, done: false }), // 첫 대본은 이미 다 왔다 — 부르는 쪽이 여기서 저장한다
             cut: async (from, sec) => blobToGeminiPart(await extractSegmentWav(audioBlob, from, sec), apiKey),
             send: (part, offset) => transcribeWords(part, apiKey, { modelId: GAP_MODEL, offset, signal }),
         });
@@ -1164,6 +1164,48 @@ async function fillGaps(lines, audioBlob, apiKey, { totalDuration, signal, onPro
         console.warn('[빈 곳] 다시 듣기 실패(대본은 그대로):', err?.message || err);
         return lines;
     }
+}
+
+/**
+ * [이어 듣기] 첫 대본은 저장돼 있고 빈 곳을 다시 듣다가 앱이 꺼진 경우: 받아쓰기는 다시 하지 않고 남은 곳(rest)만 듣는다.
+ */
+export async function resumeGaps(file, lines, apiKey, { rest, signal = null, onProgress = null, onGaps }) {
+    if (!apiKey) throw new Error("API Key is required");
+    const audioBlob = await extractAudioBlob(file);
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return fillGaps(lines, audioBlob, apiKey, { totalDuration: rest.duration, signal, onProgress, onGaps, rest });
+}
+
+/**
+ * [다른 모델에게 한 번] Transcribe 1이 다시 들어도 못 적은 곳(gapRelisten#rescuePlaces)을 RESCUE_MODEL에 한 곳당 요청 한 번만 보낸다.
+ * 답이 덜 왔거나 실패한 곳은 lines: null — 이어받지 않는다(값이 몇 배로 늘고, 미심쩍은 답은 어차피 안 쓴다).
+ * @returns {Promise<Array<{place, lines: Array|null}>>}
+ */
+export async function askOtherModel(file, apiKey, places, { totalDuration = 0, signal = null } = {}) {
+    if (!places.length) return [];
+    const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
+        model: RESCUE_MODEL,
+        generationConfig: { temperature: 0.2, topP: 0.7, maxOutputTokens: 8192, ...disableThinkingConfig(RESCUE_MODEL) },
+        safetySettings,
+    }, { apiVersion: 'v1beta' });
+    const audioBlob = await extractAudioBlob(file);
+    const out = [];
+    for (const place of places) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const from = Math.max(0, place.start - 0.5);
+        const sec = Math.min(totalDuration || Infinity, place.end + 0.5) - from;
+        let lines = null;
+        try {
+            const part = await blobToGeminiPart(await extractSegmentWav(audioBlob, from, sec), apiKey);
+            lines = await transcribeStream(model, [part, buildStage1Prompt(sec, false)], { segDuration: sec, offset: from, hardLimit: totalDuration, signal });
+        } catch (err) {
+            if (err?.name === 'AbortError') throw err;
+            console.warn(`[다른 모델] ${formatTime(place.start)} 듣기 실패:`, err?.message || err);
+        }
+        console.log(`[다른 모델] ${formatTime(place.start)}~${formatTime(place.end)} → ${lines ? `${lines.length}문장` : '못 받음'}`);
+        out.push({ place, lines });
+    }
+    return out;
 }
 
 /**

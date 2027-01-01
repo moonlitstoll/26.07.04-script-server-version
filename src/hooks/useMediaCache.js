@@ -47,6 +47,8 @@ export const useMediaCache = ({
     stage2AbortRef,
     stage2ActiveRef, // Map<fileId, 실행중 개수> — 분석 중인 대본을 다시 열 때 재시작 방지
     autoSpeechEnds,  // 분석이 끝난 대본을 열 때 대사 끝을 한 번도 안 찾았으면 찾기(useMediaAnalysis)
+    resumeRelisten,  // 빈 곳을 다시 듣다 꺼진 대본이면 남은 곳만 이어 듣는다(useMediaAnalysis). 시작했으면 true
+    stage1RunningId, // (`이름_크기`) → 지금 첫 받아쓰기·빈 곳 다시 듣기가 도는 항목 번호
     filesRef,        // 최신 files 사본(App 소유). setFiles 업데이터 실행 타이밍에 의존하지 않기 위함
     showConfirm,
     showToast,
@@ -384,14 +386,16 @@ export const useMediaCache = ({
             // [중복 항목 방지] 같은 파일이 이미 열려 있으면 새 항목을 추가하지 않고 그 항목을 갱신한다.
             // 예전에는 열 때마다 항목이 쌓였고 그것들이 '같은 blob URL 문자열'을 공유했다 →
             // 그중 하나를 X로 닫으면 removeFile이 그 주소를 회수해 나머지까지 한꺼번에 검은 화면이 됐다.
-            const id = matchingFile ? matchingFile.id : ('cached-' + crypto.randomUUID());
+            // 빈 곳을 다시 듣는 중에는 첫 대본이 이미 저장돼 있어 목록에서 열 수 있다 → 그 실행의 항목에 붙는다(번역·받아쓰기를 또 시작하지 않는다)
+            const runningId = stage1RunningId?.(key.replace(CACHE_PREFIX, '')) || null;
+            const id = runningId || (matchingFile ? matchingFile.id : ('cached-' + crypto.randomUUID()));
 
             const newFileEntry = {
                 id,
                 file: matchingFile ? matchingFile.file : { name: metadata.name, type: metadata.type || 'video/unknown', size: metadata.size },
                 data,
                 url: mediaUrl,
-                isAnalyzing: false,
+                isAnalyzing: !!runningId,
                 // 같은 파일의 전사 실패 항목(오류 카드)에 저장된 대본을 열면 오류를 지운다 — 예전엔 error가 남아
                 // 멀쩡한 대본 위에 "말소리를 찾지 못했어요" 카드가 덮였다(휴대폰 2026-11-22 01:17 화면)
                 error: null,
@@ -435,11 +439,15 @@ export const useMediaCache = ({
             // [재시작 방지] 이미 이 파일의 Stage 2가 돌고 있으면 새로 시작하지 않는다.
             // 시작하면 runStage2 첫 줄의 abort가 진행 중이던 배치를 죽이고 마지막 저장 지점부터
             // 다시 돌아, 날아간 배치(동시 2~3개 × 25문장)를 중복 분석하게 된다.
-            if (stage2Running) {
+            if (runningId) {
+                console.log('[Cache Load] 빈 곳을 다시 듣는 중인 대본 → 그 실행에 붙음');
+            } else if (stage2Running) {
                 console.log('[Cache Load] 이 대본의 분석이 이미 진행 중 → Stage 2 재시작 건너뜀');
             } else if (seamless) {
                 // [저절로 넘어간 대본은 재생만] 누르지 않은 대본에서 유료 요청(남은 분석·대사 끝 찾기)을 시작하지 않는다
                 // (2026-12-28 사용자 결정). 남은 분석은 목록·홈에서 직접 열 때 이어진다.
+            } else if (!(latestEntry && latestEntry.isAnalyzing) && resumeRelisten?.(id, newFileEntry.file, dataForStage2, metadata)) {
+                console.log('[Cache Load] 빈 곳을 다시 듣던 대본 → 남은 곳만 이어서'); // 번역은 이어 듣기가 끝나면 시작한다
             } else if (hasPending && apiKey && newFileEntry.file?.name && runStage2) {
                 console.log(`[Cache Load] ${dataForStage2.filter(d => !d.isAnalyzed).length} pending items detected. Resuming Stage 2...`);
                 runStage2(id, newFileEntry.file, dataForStage2, apiKey, stage2Model);

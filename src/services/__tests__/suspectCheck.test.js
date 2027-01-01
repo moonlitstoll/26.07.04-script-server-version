@@ -1,13 +1,13 @@
 // 딱지 늘리기 (services/suspectCheck.js, 2026-12-13 사용자 결정). 실제 함수에 fetch만 가짜로 넣어 돈 없이 본다.
 // 지키는 것: ①시험(A-① c38)과 같은 요청(모델·지시문·묶음 25 + 앞뒤 5·온도 0.2·생각 low·JSON)
 // ②묶음 밖 번호·못 읽는 답은 버리고, 한도·서버 오류만 다시 보낸다 ③딱지는 '그때 글자'에 붙어 글자가 바뀌면 사라진다
-// ④훅이 받아쓰기 뒤에 검사를 걸고, 두 번 듣기는 1단계가 3.1 Flash Lite일 때만 한다 ⑤번역을 다시 나눠도 딱지가 안 지워진다.
+// ④훅이 받아쓰기 뒤에 검사를 걸고, 두 번 듣기는 1단계가 3.1 Flash Lite나 Transcribe 1일 때만 한다 ⑤번역을 다시 나눠도 딱지가 안 지워진다.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import {
     askBatches, buildAskPrompt, parseAskAnswer, askSuspects, applySuspectMarks, hasSuspectBadge, suspectWordsOf,
-    ASK_MODEL, LISTEN_MODEL, ASK_PROMPT_HEAD,
+    ASK_MODEL, LISTEN_MODEL, listensTwice, ASK_PROMPT_HEAD,
 } from '../suspectCheck';
 import { sanitizeData } from '../../utils/mediaUtils';
 
@@ -133,10 +133,11 @@ describe('훅 배선 (소스 단정 — 훅은 브라우저 의존이라 실행�
         const body = hook.slice(hook.indexOf('const runFullAnalysisInner'), hook.indexOf('const processAnalysisQueue'));
         expect(body).toMatch(/runSuspectCheck\(fileId, sourceFile, fileForAnalysis, data, duration, filled\)/);
     });
-    it('두 번 듣기는 1단계가 3.1 Flash Lite일 때만, 3.1 Flash Lite로, 나눠 받아쓰기 없이', () => {
+    it('두 번 듣기는 1단계가 3.1 Flash Lite나 Transcribe 1일 때만, 3.1 Flash Lite로, 나눠 받아쓰기 없이', () => {
         expect(LISTEN_MODEL).toBe('gemini-3.1-flash-lite');
+        expect(['gemini-3.1-flash-lite', 'gemini-transcribe-1', 'gemini-4-hydrogen', 'gemini-3.8-flash'].map(listensTwice)).toEqual([true, true, false, false]);
         const body = hook.slice(hook.indexOf('const runSuspectCheck'), hook.indexOf('Stage 1 실행 공통 로직'));
-        expect(body).toMatch(/stage1Model !== LISTEN_MODEL \? Promise\.resolve\(\)/);
+        expect(body).toMatch(/!on\.listen \|\| !listensTwice\(stage1Model\) \? Promise\.resolve\(\)/);
         expect(body).toMatch(/extractTranscript\(fileForAnalysis, apiKey, LISTEN_MODEL,/);
         expect(body).toMatch(/chunkEnabled: false/);
         expect(body).toMatch(/listenFlagsCovered\(firstLines, againLines/);

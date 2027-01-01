@@ -301,6 +301,11 @@ const App = () => {
   // 글이 오래 빈 곳 표시: 그 자리(다음 문장 바로 앞)에 얇은 줄. 그사이 문장이 채워지면 저절로 사라진다(services/gapRelisten)
   const gapNotesAt = useMemo(() => gapNotesByIndex(activeFile?.gapNotes, transcriptData), [activeFile?.gapNotes, transcriptData]);
 
+  const gapNoteLine = (n) => (
+    <GapNote key={n.start} note={n} busy={gapBusy.has(`${activeFileId}|${n.start}`)}
+      onListen={() => listenGap(activeFileId, n)} onClose={() => dismissGapNote(activeFileId, n.from)} />
+  );
+
   // [자동 업데이트] 배포된 새 번들 감지 → 새로고침 안내 배너
   const updateReady = useAppUpdate();
 
@@ -454,11 +459,14 @@ const App = () => {
   // 목록에서 대본을 고른 순간의 목록 순서. 대본을 열면 그 대본이 목록 맨 위로 올라가므로(최근 연 순서) 그때그때 세면
   // '바로 아래'가 계속 바뀐다 → 고른 순간의 순서를 지킨다(utils/repeatMode.playlistFor).
   const playlistSnapRef = useRef(null);
+  const stage1RunningIdRef = useRef(null); // 아래에서 만드는 훅의 함수
   const scriptListNow = useCallback(() => {
     const favs = favoritesRef.current;
     const isFav = (id) => favs.includes(id);
     let ids = [];
     try { ids = Object.keys(localStorage).filter(k => k.startsWith('gemini_analysis_')).map(k => k.slice('gemini_analysis_'.length)); } catch { /* 저장소 접근 불가 */ }
+    // 첫 받아쓰기가 아직 안 끝난(빈 곳을 다시 듣는 중인) 대본은 목록에 보여도 아직 틀 수 없다 → 넘어갈 곳에서 뺀다
+    ids = ids.filter(id => !stage1RunningIdRef.current?.(id));
     return { order: orderScripts(ids, isFav, readRecent()), isFav };
   }, []);
   // 다른 대본을 열고 나서 바로 틀 대본 — 위치 복원(아래 useLayoutEffect)이 보고 지운다
@@ -578,7 +586,7 @@ const App = () => {
   // 문장 다시 전사 뒤 '어느 글로 할까요?' 창(2026-12-13). 훅이 고른 결과를 기다린다 — 닫으면 전부 지금 글.
   const [retxChoice, setRetxChoice] = useState(null); // { fileId, items, resolve }
   const chooseRetranscribe = useCallback((payload) => new Promise(resolve => setRetxChoice({ ...payload, resolve })), []);
-  const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, dismissGapNote, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
+  const { autoSpeechEnds, unsavedKeys, retryUnsaved, forgetTranscript, dismissIncomplete, dismissGapNote, listenGap, gapBusy, isDragging, onDragOver, onDragLeave, onDrop, processFiles, runStage2, retryAnalysis, resumeRelisten, stage1RunningId, retranscribeSentences, retranscribeRange, splitSentence, setSpeechEndManual, reanalyzeSentences, recoverGap, deleteSentences, restoreSentences, cancelStage1, stage1Busy, stage2Progress, stage2Paused, resumePaused, detectSpeechEndsForFile, speechDetectBusy } = useMediaAnalysis({
     setFiles, setActiveFileId, setIsSwitchingFile, resetPlayerState,
     refreshCacheKeys: () => refreshCacheKeysRef.current && refreshCacheKeysRef.current(),
     apiKey, claudeApiKey: config.claudeApiKey, stage1Model, stage2Model, stage3Model, temperature, topP, antiRecitation, markerChar, markerInterval, chunkEnabled, chunkMinutes, realignEnabled, speechAutoDetect: config.speechAutoDetect, listenTwiceEnabled: config.listenTwiceEnabled, askSuspectsEnabled: config.askSuspectsEnabled, stage2AbortRef, stage2ActiveRef, filesRef,
@@ -587,6 +595,8 @@ const App = () => {
     onRevealSentence: (fileId, idx, item) => revealSentenceRef.current && revealSentenceRef.current(fileId, idx, item),
     chooseRetranscribe,
   });
+
+  useLayoutEffect(() => { stage1RunningIdRef.current = stage1RunningId; });
 
   // 받아쓰기(다시 전사 포함)·번역이 도는 동안만 화면을 켜 둔다. 끝·실패·중단·인터넷 끊겨 멈춤이면 셋 다 꺼져 풀린다.
   const retranscribing = useMemo(() => files.some(f => (f.data || []).some(d => d.isRetranscribing)), [files]);
@@ -665,7 +675,7 @@ const App = () => {
     loadCache, refreshCacheKeys, cloudItems, cloudStatus, refreshCloud, loadCloud, localVideoIds, cloudDownload } = useMediaCache({
     files, setFiles, setActiveFileId, setShowSettings, setShowCacheHistory, setIsSwitchingFile,
     resetPlayerState, runStage2, apiKey, stage2Model, stage2AbortRef, stage2ActiveRef, filesRef, showConfirm, showToast,
-    onPurge: forgetTranscript, autoSpeechEnds
+    onPurge: forgetTranscript, autoSpeechEnds, resumeRelisten, stage1RunningId
   });
 
   useLayoutEffect(() => { loadCacheRef.current = loadCache; });
@@ -1640,7 +1650,7 @@ const App = () => {
                         const compositeKey = `${activeFileId}-${idx}-${item.seconds}`;
                         return (
                           <Fragment key={compositeKey}>
-                          {gapNotesAt.get(idx)?.map(n => <GapNote key={n.start} note={n} onClose={() => dismissGapNote(activeFileId, n.from)} />)}
+                          {gapNotesAt.get(idx)?.map(gapNoteLine)}
                           <TranscriptItem
                             item={item}
                             idx={idx}
@@ -1672,7 +1682,7 @@ const App = () => {
                           </Fragment>
                         );
                       })}
-                      {gapNotesAt.get(transcriptData.length)?.map(n => <GapNote key={n.start} note={n} onClose={() => dismissGapNote(activeFileId, n.from)} />)}
+                      {gapNotesAt.get(transcriptData.length)?.map(gapNoteLine)}
                     </ErrorBoundary>
                   </div>
                 )}
