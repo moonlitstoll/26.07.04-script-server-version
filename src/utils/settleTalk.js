@@ -214,6 +214,9 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
         if (inClip(word) && alike === 2) unsure(word); // 대본에만 있는 말이 둘 이어지면 지울지 묻는다
         if (text !== mine) cell.own = won.by || say(voters[0], []);
         cell.pin = text === mine && (won.who >= 2 || !says.length);
+        // 둘이 같아 대본을 지켜도, 가장 잘 듣는 모델이 다른 말을 들었으면 표시는 남긴다
+        const top1 = says.find(x => x.v.id === 'best');
+        if (inClip(word) && cell.pin && top1?.text && top1.text !== mine) out.alone.push(word);
         cells.push(cell);
         t = e;
     }

@@ -92,6 +92,13 @@ describe('값싼 모델이 먼저 듣고, 편이 안 모이면 더 잘 듣는 �
         const r = run(A, second, { quick: 'The red lamb sits near my old window.', best: 'The red ramp sits near my old window.' });
         expect(r.data[0].text).toBe('The red lamb sits near my old window.');
     });
+    it('둘이 같아 대본을 지켜도 가장 잘 듣는 모델이 다르게 들었으면 표시는 남긴다', () => {
+        const heard = { quick: A[0], best: 'The red ramp sits near my old window.' };
+        const r = run(A, second, heard);
+        expect(r.data[0].text).toBe(A[0]);
+        expect(r.alone.map(i => r.words[i].raw)).toEqual(['lamp']);
+        expect(run(A, second, { quick: A[0], best: A[0] }).alone).toEqual([]);
+    });
     it('둘째만 들은 말이 두 낱말 넘으면, 대본과 값싼 모델이 함께 안 적었어도 더 묻는다', () => {
         const r = run(A, ['The red lamp sits near by the door my old window.', A[1]], { quick: A[0] });
         expect(r.open).toBe(3); // 들은 낱말 수만큼 급하다
