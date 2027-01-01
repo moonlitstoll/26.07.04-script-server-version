@@ -818,6 +818,9 @@ export const useMediaAnalysis = ({
         if (data.length === 0) throw new Error("Stage 1 extraction returned no valid text data.");
 
         if (gaps?.tailOk) incomplete = null; // 못 받은 뒷부분을 다시 들어 끝까지 확인했다
+        // 일부만 더 받았으면 '여기 뒤를 못 받았어요'의 시각도 그만큼 뒤로 민다(예: 7:37 → 17:36)
+        const tailMiss = (gaps?.notes || []).filter(n => n.why !== 'none' && n.end >= fileDuration - 1).pop();
+        if (incomplete && tailMiss && tailMiss.start > incomplete.at) incomplete = { ...incomplete, at: tailMiss.start };
         const gapMessage = gapToast(gaps?.notes);
         if (incomplete && showToast) {
             showToast({ message: incompleteNotice(incomplete), type: 'error', duration: 12000 });
