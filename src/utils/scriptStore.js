@@ -237,13 +237,13 @@ export function createScriptStore({
             if (act === 'both') report.both.push(key);
             moving.push({ key, was, keepRaw: act === 'both' ? was.raw : null, rec: { key, raw: old, rev: nextRev(), edited: false, src, del: false, at: Date.now() } });
         }
-        for (const m of moving) {
+        await Promise.all(moving.map(async (m) => {
             try {
                 await putIfSame(m.rec, m.was, m.keepRaw);
                 const back = await getRec(m.key);
                 if (back.rev !== m.rec.rev) { // 다른 창이 먼저 옮겼다 → 새 칸 것이 기준
                     if (back.del) mem.delete(m.key); else mem.set(m.key, back);
-                    continue;
+                    return;
                 }
                 if (back.raw !== ls().getItem(m.key)) throw new Error('다시 읽은 글자가 다름');
                 mem.set(m.key, { raw: back.raw, rev: back.rev, src: back.src });
@@ -252,7 +252,7 @@ export function createScriptStore({
                 console.warn('[대본 저장] 못 옮김(옛 칸 것을 계속 쓴다):', m.key, e);
                 report.failed.push(m.key);
             }
-        }
+        }));
         for (const [key, r] of recs) if (!r.del) mem.set(key, { raw: r.raw, rev: r.rev, src: r.src });
         report.matched = oldKeys.filter(k => mem.get(k)?.raw === ls().getItem(k)).length;
         report.total = mem.size;
