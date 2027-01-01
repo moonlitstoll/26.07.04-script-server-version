@@ -248,6 +248,7 @@ Space: 재생/일시정지, Enter: 반복 방식 바꾸기(반복 버튼과 같�
 - 모든 설정은 `useSettings` 훅에서 `config` 객체로 통합 관리
 - localStorage 키는 `miniapp_` 접두사 사용 (예: `miniapp_gemini_key`, `miniapp_stage1_model`, `miniapp_anti_recitation`, `miniapp_chunk_enabled`, `miniapp_chunk_minutes`, `miniapp_loop_active`, `miniapp_playback_rate`). 캐시(`gemini_analysis_*`)만 접두사 없음.
 - 모델 목록은 `constants/models.js` 단일 출처(단계별 `stages`, 시험 근거는 그 파일 머리말). **구글이 옛 이름을 다른 모델로 몰래 이어 붙이므로 실제 모델 ID만 목록에 쓴다**(응답의 `modelVersion`으로 확인). 목록 밖 저장값은 `validModel` — **기본값 자체가 목록 안에 있어야 이 폴백이 성립한다.** 옛 선택은 `migrateModelChoices()`가 한 번만 옮긴다.
+- **1단계 기본값(Transcribe 1, `useSettings.js`)과 `DEFAULT_MODEL_ID`(3.1 Flash Lite, 대사 끝 찾기 등 지시문이 필요한 일)는 다른 값이다 — 같이 바꾸지 말 것.**
 - **새 모델 추가 전 실측 필수** — 오류가 안 나는 것과 쓸 만한 것은 다르다(문장 수·한 줄 최대 단어 수·마지막 시각 비교, 최소 3회). 3.x 모델은 `thinkingLevel`로 가장 낮게.
 - **Claude는 소리를 받지 않는다** → 전사·재전사·대사 감지는 Gemini 고정, Claude는 2단계 분석(`analyzeBatchSentences`)에서만(Sonnet 5.5 하나). 요청은 공식 SDK(`maxRetries: 0`, `timeout` 명시, `thinking: { type: 'between_tools' }`, **temperature·topP를 보내지 않는다**), 지시문·마커·파서는 Gemini와 완전히 같다. 키가 없으면 오류로 멈춘다 — **Gemini로 몰래 바꾸지 않는다**(사용자 결정).
 - `gemini-transcribe-1`은 1단계만(지시문을 안 받아 앱이 단어를 문장으로 묶음). **언어를 지정하지 말 것**(`vi-VN`이면 끝을 빠뜨림).

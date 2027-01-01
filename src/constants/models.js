@@ -45,6 +45,9 @@
 //    (앞 문장 겹침 2·시각 1.3초 이름 1·맞던 단어 틀림 1). 칸 B 시험은 시각만 재고 글자는 안 재서 못 잡았다.
 //    다시 받아쓰기 코드의 받아쓰기 전용 분기(linesForWindow 등)는 남겨 두었다 — 지금은 3단계 목록에 없어 쓰이지 않는다.
 //  - kind: 'words' = 지시문을 안 받고 단어 시각만 주는 모델. 지시문이 필요한 일(대사 끝 찾기)은 promptModelFor가 기본 모델로 돌린다.
+// [2027-01-01 1단계 기본값을 Transcribe 1로 — 사용자 결정] 기본값은 hooks/useSettings.js의 DEFAULTS.stage1Model. 아래 DEFAULT_MODEL_ID는
+//  지시문이 필요한 일(대사 끝 찾기)이 쓰므로 3.1 Flash Lite 그대로 둔다. 잰 값: 두 번 듣기까지 10분 약 70원(3.1 Flash Lite 약 40원).
+//  시험 결과는 docs/작업기록.md 「Transcribe 1을 메인으로 쓰기 전 보완」.
 // 생각 설정 함정: 3.8 Flash·4 계열은 'minimal'이면 400(→'low'), 2.5 계열은 thinkingLevel이면 400.
 
 export const MODELS = [
@@ -53,10 +56,11 @@ export const MODELS = [
         name: 'Gemini 3.1 Flash Lite',
         shortName: '3.1 Flash Lite',
         badge: '추천',
-        stageLabels: { stage3: { badge: '저렴' } }, // 3단계는 4 Hydrogen이 기본, 이건 싼 선택지(문장을 더 빠뜨림)
+        // 1단계는 Transcribe 1, 3단계는 4 Hydrogen이 기본이고 이건 싼 선택지(3단계에선 문장을 더 빠뜨림)
+        stageLabels: { stage1: { badge: '저렴' }, stage3: { badge: '저렴' } },
         stage2Concurrency: 3,
         thinkingLevel: 'minimal', // 실측: minimal에서 생각 토큰 0, 400 오류 없음
-        info: { s1: 'A', s2: 'A', rpm: '?', rpd: '?', desc: '1·2단계 기본값. 싼 모델 중 받아쓰기 1위, 번역은 어감이 조금 밋밋. 다시 받아쓰기는 문장을 더 빠뜨림' },
+        info: { s1: 'A', s2: 'A', rpm: '?', rpd: '?', desc: '2단계 기본값. 싼 모델 중 받아쓰기 1위, 번역은 어감이 조금 밋밋. 다시 받아쓰기는 문장을 더 빠뜨림' },
     },
     {
         id: 'gemini-3.8-flash',
@@ -88,9 +92,10 @@ export const MODELS = [
         name: 'Gemini Transcribe 1',
         shortName: 'Transcribe 1',
         badge: '시각 정확',
-        notice: '약 3.6배', // 기준: 1단계 기본값 3.1 Flash Lite(10분 20원 → 약 73원, 추정)
+        notice: '약 1.8배', // 기준: 3.1 Flash Lite(두 번 듣기까지 10분 약 40원 → 약 70원, 잰 값)
+        stageLabels: { stage1: { badge: '추천', order: 0 } }, // 1단계 기본값(2027-01-01 사용자 결정)
         stage2Concurrency: 2,
-        info: { s1: 'A', s2: '-', rpm: '?', rpd: '?', desc: '받아쓰기 전용. 문장 시작 시각이 가장 정확, 숫자는 아라비아 숫자로 씀' },
+        info: { s1: 'A', s2: '-', rpm: '?', rpd: '?', desc: '1단계 기본값. 받아쓰기 전용. 문장 시작 시각이 가장 정확, 숫자는 아라비아 숫자로 씀' },
     },
     {
         // [2026-10-17 비교 시험] Circle K 25문장 + Gara 25문장 × 3회, 지시문 동일: 실패 0, 빠진 단어 0, 뭉침 0,

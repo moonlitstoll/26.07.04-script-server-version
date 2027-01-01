@@ -13,7 +13,9 @@ const DEFAULTS = {
     // 3.1 Flash Lite는 구간 다시 받아쓰기에서 문장을 두 배 빠뜨림). 사용자 결정. 예전 기본값 'gemini-2.5-flash'는
     // 구글이 3.5 Flash Lite로 몰래 이어 붙여 정답률이 92 → 83%로 떨어졌다. 시험 근거는 constants/models.js 머리말.
     // 한 번 돌린 결과로 기본값을 바꾸지 말 것(영상 여러 개 × 3회 이상).
-    stage1Model: 'gemini-3.1-flash-lite', // 전사(+대사 끝 찾기)
+    // 2027-01-01: 1단계만 Transcribe 1로(사용자 결정). 긴 영상·더빙에서 훨씬 덜 빠뜨린다. 시끄러운 거리·사투리는 더 빠뜨린다.
+    // 대사 끝 찾기처럼 지시문이 필요한 일은 여전히 models.js의 DEFAULT_MODEL_ID(3.1 Flash Lite)가 한다 — 그 값은 같이 바꾸지 말 것.
+    stage1Model: 'gemini-transcribe-1', // 받아쓰기
     stage2Model: 'gemini-3.1-flash-lite', // 분석·재분석
     stage3Model: 'gemini-4-hydrogen', // 다시 받아쓰기(문장·구간·빠진 곳 복구)
     bufferTime: 0.3,
@@ -114,8 +116,26 @@ export function migrateModelChoices() {
     }
 }
 
+// 2027-01-01 1단계 기본값을 Transcribe 1로 바꾸면서 한 번만: 옛 기본값(3.1 Flash Lite)이 저장된 기기만 새 기본값으로 옮긴다.
+// 설정창에서 고르면 기본값도 저장되므로, 이걸 안 하면 쓰던 기기는 옛 기본값에 남는다. 다른 모델을 고른 기기와 2·3단계는 그대로 둔다.
+// 지우기를 먼저 한다: 저장소가 꽉 차 있어도 지운 자리에 표시가 들어간다.
+export const STAGE1_MIGRATION_KEY = 'miniapp_stage1_v20270101';
+const OLD_STAGE1_DEFAULT = 'gemini-3.1-flash-lite';
+export function migrateStage1Default() {
+    try {
+        if (localStorage.getItem(STAGE1_MIGRATION_KEY)) return false;
+        const old = localStorage.getItem(STORAGE_KEYS.stage1Model) === OLD_STAGE1_DEFAULT;
+        if (old) localStorage.removeItem(STORAGE_KEYS.stage1Model);
+        localStorage.setItem(STAGE1_MIGRATION_KEY, '1');
+        return old;
+    } catch {
+        return false;
+    }
+}
+
 export function loadFromStorage() {
     migrateModelChoices();
+    migrateStage1Default();
     return {
         apiKey: localStorage.getItem(STORAGE_KEYS.apiKey) || import.meta.env.VITE_GEMINI_API_KEY || DEFAULTS.apiKey,
         claudeApiKey: localStorage.getItem(STORAGE_KEYS.claudeApiKey) || DEFAULTS.claudeApiKey,
