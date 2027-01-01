@@ -26,8 +26,8 @@ describe('빠진 자리 찾기', () => {
         expect(patchPlaces(W(A), mid('bặq rũn'))).toEqual([]);
     });
     it('빠진 말 속의 한 단어가 우연히 대본과 같아도 한 자리로 본다', () => {
-        const B = [A[0], L(10, 'Fĩx zứzi bặq rũn wỵv tởv sẳm wỵv jợf jose.'), A[2], A[3]];
-        expect(patchPlaces(W(A), B)).toMatchObject([{ words: 5 }]);
+        const B = [A[0], L(10, 'Fĩx zứzi bặq rũn wỵv tởv sẳm jợf jose.'), A[2], A[3]];
+        expect(patchPlaces(W(A), B)).toMatchObject([{ words: 4 }]);
     });
     it('맨 앞·맨 끝에 덧붙은 말, 되풀이 헛말, 숫자를 글자로 푼 것은 자리가 아니다', () => {
         expect(patchPlaces(W(A), [L(0, LOST), ...A])).toEqual([]);
@@ -71,6 +71,8 @@ describe('두 듣기가 같은 말이라고 할 때만 채운다', () => {
         const x = { words: 'a b c d x e f g h'.split(' ').map(w => ({ w })) };
         expect(agreedRun(x, { words: 'a b c d y e f g h'.split(' ').map(w => ({ w })) })).toMatchObject({ from: 0, to: 9, same: 8 });
         expect(agreedRun(x, { words: 'a b c d y z q e f g'.split(' ').map(w => ({ w })) })).toMatchObject({ from: 0, to: 4, same: 4 });
+        // 두 단어마다 하나씩 다르면(넷에 셋만 같음) 같은 말이 아니다
+        expect(agreedRun({ words: 'a b X c d Y e f'.split(' ').map(w => ({ w })) }, { words: 'a b P c d Q e f'.split(' ').map(w => ({ w })) })).toBe(null);
         expect(agreedRun(x, { words: 'a b y z q'.split(' ').map(w => ({ w })) })).toBe(null);
     });
 });
