@@ -45,6 +45,16 @@ describe('지난 시험의 세 문제 — 진짜 답으로', () => {
         const ws = W([['Wow.', 4440, 4440.4], ['Qoxaza', 4457.2, 4457.6], ['èk', 4457.6, 4457.9], ['Ứr', 4458.1, 4458.3], ['Xafaw.', 4458.3, 4458.6]]);
         expect(texts(gapLines(ws, { start: 4390, end: 4458 }, [line(4380, 'Âd zụru.'), line(4458, 'Ứr Xafaw.')]))).toEqual(['Wow.']);
     });
+    it('뒤 이웃 문장이 조금 이른 시각에 또 적히면 넣지 않는다', () => {
+        const ws = W([['Syw', 4450, 4450.3], ['jŷzi.', 4450.3, 4450.6], ['Ứr', 4456.9, 4457.1], ['Xafaw.', 4457.1, 4457.4]]);
+        expect(texts(gapLines(ws, { start: 4390, end: 4458 }, [line(4380, 'Âd zụru.'), line(4458, 'Ứr Xafaw.')]))).toEqual(['Syw jŷzi.']);
+    });
+    it('첫 단어만 10초로 늘어난 문장은 그 단어가 끝나는 때로(걷는 영상 "Ŏ" 30.7~41.46초)', () => {
+        const ws = W([['Ŏ', 30.7, 41.46], ['vyzal', 41.5, 41.7], ['zujỷ', 41.7, 41.9], ['ỉw.', 41.9, 42.2]]);
+        const [l] = gapLines(ws, { start: 10, end: 90 }, [line(5, 'Hello sir.')]);
+        expect(l.seconds).toBeCloseTo(41.16, 2);
+        expect(l.timestamp).toBe('00:41.16'); // 저장할 때는 문자열이 우선이라 같이 바뀌어야 한다
+    });
     it('음악만 있는 곳의 늘어난 헛말("Nein." 97초, "4" 24초)은 빼고, 길게 끈 진짜 말("Wow." 3.9초)은 둔다', () => {
         const ws = W([['Nein.', 200.2, 297.2], ['4', 297.2, 321.4], ['Wow.', 330, 333.9]]);
         expect(texts(gapLines(ws, { start: 199, end: 340 }, [line(0, 'Hello sir.')]))).toEqual(['Wow.']);

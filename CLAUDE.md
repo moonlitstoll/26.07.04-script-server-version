@@ -80,6 +80,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
 - 이어받기는 마지막으로 온전히 받은 줄의 시작부터, 줄바꿈 전 마지막 조각은 버린다. 다시 받은 '버렸던 줄'은 원래 시각을 쓴다(`spliceResume`). 시각이 30초 넘게 거꾸로 가면(`TIMELINE_RESTART_BACK_SEC`) 끊고 이어받기, 구간 시작 1분(`RESUME_REUPLOAD_MIN_SEC`) 안에서 끊기면 처음 요청을 그대로 다시 보낸다.
 - Transcribe 1도 같은 루프(`transcribeWithResume`의 `receive` = `transcribe1.js#wordsReceiver`)로 끝까지 받았는지 본다 — **끝 사유를 기록만 하고 저장하는 길을 새로 만들지 말 것.**
 - 재정렬·구간 재전사/복구는 끊김을 **감지만** 한다(조용히 문장이 빠지지 않게 실패로 알림).
+- 받아쓴 뒤 1분 넘게 빈 곳은 다시 듣는다(`gapRelisten.js`, 기준·한도 상수 두 줄). **있던 문장은 바꾸지 않고, 못 들은 곳은 `gapNotes`로 꼭 알린다.** `onGaps`는 첫 받아쓰기만 넘긴다(두 번 듣기에 넘기면 돈이 두 번).
 
 ### 대용량 파일 — 「대용량 파일 지원 (File API + 청크 분할)」
 
