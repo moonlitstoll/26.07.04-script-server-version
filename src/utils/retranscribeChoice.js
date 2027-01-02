@@ -354,9 +354,14 @@ function putBack(data, rest, keep, m) {
             if (!pair.some(p => p >= 0)) return null;
             continue;
         }
-        fresh.push({ line, lo: mates.length ? Math.min(...mates) : null, hi: mates.length ? Math.max(...mates) : null });
+        // 낱말 절반 이상이 대본과 짝일 때만 그 문장을 다시 들은 줄로 보고 대본의 차례를 따른다. 'xem' 하나가 우연히 같은 새 말까지 따르면 남긴 문장을 앞지른다
+        const same = mates.length * 2 >= own.length, lo = same ? Math.min(...mates) : null, hi = same ? Math.max(...mates) : null;
+        const near = own.filter(k => { const q = pair.indexOf(k); return q >= 0 && Math.abs(a[q].s - b[k].s) <= SAME_TIME_SEC; });
+        // 짝은 많은데 때가 달라 대본의 차례와 들은 시각이 안 나온 문장의 서로 다른 쪽을 가리키면, 비슷한 딴말('Mần răng nghĩa là gì nhỉ?' ↔ 'À mần răng có nghĩa là thế nào?')일 수 있어 못 가른다
+        if (same && near.length * 2 < own.length && walls.some(d => (line.seconds < d.seconds) !== (hi < at(d)))) return null;
+        fresh.push({ line, lo, hi });
     }
-    // 안 나온 문장마다 앞에 올 새 문장의 수. 대본의 문장과 짝인 줄은 대본의 차례로, 새 말은 시각으로 가른다
+    // 안 나온 문장마다 앞에 올 새 문장의 수. 다시 들은 줄은 대본의 차례로, 새 말은 들은 시각으로 가른다
     const merged = [];
     let k = 0;
     for (const d of walls) {

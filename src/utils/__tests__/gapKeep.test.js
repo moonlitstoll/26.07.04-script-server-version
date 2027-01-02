@@ -170,3 +170,30 @@ describe('문장의 일부만 다시 들렸을 때', () => {
         expect(r.texts).toContain('Gabu nolde tirsa wemik.');
     });
 });
+
+describe('새로 들린 문장은 남겨 둔 옛 문장을 앞지르지 않는다(낱말 하나가 다른 문장과 우연히 같아도)', () => {
+    /** 새 문장이 kept 뒤에 오고, 들은 시각에서 1초 넘게 밀리지 않는다 */
+    const inOrder = (data, heard, note, old, said) => {
+        const r = swap(data, heard, note, { start: note.start - 9, end: note.end + 9 });
+        kept(r, old);
+        const line = r.data.find(d => d.text === said.text);
+        expect(line).toBeTruthy();
+        expect(r.data.indexOf(line)).toBeGreaterThan(r.data.indexOf(old));
+        expect(Math.abs(line.seconds - said.seconds)).toBeLessThan(1);
+    };
+    it('베트남어 vnar 6588.9: "xem" 하나가 같은 앞 문장 곁으로 당겨지지 않는다', () => {
+        const act = 'Nếu tôi diễn kịch sẽ để nó lật bụng cho các vị xem.', old = L(6587.2, 'Trên bụng có vết thương không?'), said = H(6588.9, 'Mọi người tự xem.');
+        inOrder([L(6582, 'Cô Lâm có phải cô đang diễn kịch không?'), L(6583.6, 'Diễn kịch.'), L(6584.9, act), old, L(6589.9, 'Thật sự không có vết thương.')],
+            [H(6582.3, 'Cô Lâm có phải cô đang diễn kịch không?'), H(6585.1, act), said, H(6590.2, 'Thật sự không có vết thương.')], { start: 6588.5, end: 6589.9 }, old, said);
+    });
+    it('영어 espeak 1600.5: "Step number one…"이 "step number two…"로 바뀌면서 그 사이 문장 앞으로 가지 않는다', () => {
+        const fix = 'So uh how can we fix this?', end = "When I reduced the the words to these, then everything I read a previous time, I'm not licensed to say because it's not on the slide.";
+        const old = L(1597.86, "That's always distraction."), said = H(1600.52, 'Uh step number two is to get rid of the words.');
+        inOrder([L(1591.06, fix), L(1593.38, 'Step number one is to get rid of the background junk.'), old, L(1603.5, end)],
+            [H(1591.6, 'uh how can we fix this?'), said, H(1603.8, end)], { start: 1600.2, end: 1603.3 }, old, said);
+    });
+    it('베트남어 vhue 566.6: 낱말이 거의 같아도 4초 넘게 떨어졌고 그 사이에 안 나온 문장이 있으면 바꾸지 않는다', () => {
+        const data = [L(558.92, 'Bài này mần răng à?'), L(560.72, 'Mình không biết.'), L(561.88, 'Mần răng nghĩa là gì nhỉ?'), L(563.56, 'Mần răng là làm thế nào?'), L(568.92, 'Tức')];
+        expect(swap(data, [H(558.86, 'Bài này mần răng à?'), H(560.66, 'Mình không biết.'), H(566.58, 'À mần răng có nghĩa là thế nào?'), H(568.86, 'Tức')], { start: 566.8, end: 568.9 }, { start: 557.8, end: 577.9 })).toMatchObject({ old: null, stuck: true });
+    });
+});
