@@ -769,7 +769,7 @@ describe('배선 (소스 단정)', () => {
         expect(hook).toMatch(/if \(saved\?\.done\) saved = await saved\.done;/);
     });
     it('화면은 대본을 다 올린 뒤에 그리고, 새로고침은 적히는 중인 대본을 기다린다', () => {
-        expect(readFileSync('src/main.jsx', 'utf8')).toMatch(/initScriptStore\(\)\.finally\(\(\) => \{\s*createRoot/);
-        expect(readFileSync('src/App.jsx', 'utf8')).toMatch(/flushScripts\(\)\.finally\(\(\) => window\.location\.reload\(\)\)/);
+        expect(readFileSync('src/main.jsx', 'utf8')).toMatch(/allSettled\(\[initScriptStore\(\), initTrashStore\(\)\]\)\.then\(\(\) => \{\s*createRoot/);
+        expect(readFileSync('src/App.jsx', 'utf8')).toMatch(/allSettled\(\[flushScripts\(\), flushTrash\(\)\]\)\.then\(\(\) => window\.location\.reload\(\)\)/);
     });
 });

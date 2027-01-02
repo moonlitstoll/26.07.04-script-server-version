@@ -9,6 +9,7 @@ import { touchRecent, forgetRecent } from '../utils/recentOpen';
 import { listItems as cloudListItems, fetchData as cloudFetchData, deleteItem as cloudDeleteItem, uploadMedia as cloudUploadMedia, saveMeta as cloudSaveMeta, CLOUD_ENABLED } from '../services/cloudSync';
 
 const DELETE_FAILED = '대본을 지우지 못했어요. 앱을 껐다가 켠 뒤 다시 지워 주세요.';
+const TRASH_LEFT = '대본은 지웠는데 지운 문장 휴지통이 남았어요. 같은 영상을 다시 받아쓰면 휴지통에 옛 문장이 보일 수 있어요.';
 
 // Content-Length 기반으로 진행률을 보고하며 Blob 다운로드.
 // 길이를 모르거나 스트림을 못 읽으면 onProgress(null)로 폴백하고 통째로 받는다.
@@ -191,7 +192,7 @@ export const useMediaCache = ({
         }
         // 그 대본의 휴지통도 같이 지운다 — 안 지우면 같은 파일로 대본을 새로 만들었을 때 옛 대본에서 지운 문장이
         // 새 대본의 휴지통에 그대로 나와, 복구하면 새 대본에 옛 문장이 섞인다.
-        if (name) clearTrash(name, size);
+        const trashGone = name ? clearTrash(name, size) : null; // 이것도 맨 끝에서 기다린다
         if (name && onPurge) onPurge(`${name}_${size}`);
         // \ud65c\uc131 \ud30c\uc77c\uc774\uba74 Stage 2 \uc911\ub2e8 \ubc0f \ud30c\uc77c \uc81c\uac70
         if (name) {
@@ -217,7 +218,8 @@ export const useMediaCache = ({
             forgetRecent(`${name}_${size}`);
             setLocalVideoIds(prev => { const n = new Set(prev); n.delete(`${name}_${size}`); return n; });
         }
-        return gone ? await gone : { ok: true };
+        const res = gone ? await gone : { ok: true };
+        return res.ok && trashGone && !(await trashGone).ok ? { ok: false, message: TRASH_LEFT } : res;
     };
 
     // \ud074\ub77c\uc6b0\ub4dc(\uc11c\ubc84) \uc81c\uac70 \u2014 \ud655\uc778\ucc3d \uc5c6\uc74c
@@ -245,7 +247,7 @@ export const useMediaCache = ({
             onConfirm: async () => {
                 let res = null;
                 try { res = await purgeLocal({ name, size, localKey }); } catch (e) { console.warn('[Delete] \ub85c\uceec \uc81c\uac70 \uc2e4\ud328:', e); }
-                if (res && !res.ok) { showToast({ message: DELETE_FAILED, type: 'error' }); return; }
+                if (res && !res.ok) { showToast({ message: res.message === TRASH_LEFT ? TRASH_LEFT : DELETE_FAILED, type: 'error' }); return; }
                 showToast({ message: "\uc774 \uae30\uae30\uc5d0\uc11c \uc0ad\uc81c\ud588\uc2b5\ub2c8\ub2e4", type: "success" });
             }
         });
@@ -278,8 +280,8 @@ export const useMediaCache = ({
                     const all = !CLOUD_ENABLED;
                     const entries = await mediaStore.listEntries();
                     // 지운 대본의 휴지통과 '저장 안 됨' 기록도 같이 지운다 — 안 지우면 방금 지운 대본이 자동 재저장으로 되살아난다
-                    const forget = (id) => { clearTrashById(id); if (onPurge) onPurge(id); };
-                    const gone = []; // 지운 결과
+                    const gone = [], trashGone = []; // 지운 결과
+                    const forget = (id) => { trashGone.push(clearTrashById(id)); if (onPurge) onPurge(id); };
                     for (const e of entries) {
                         if (!all && !cloudIds.has(e.id)) continue;
                         try { await mediaStore.deleteFile(e.name, e.size); } catch { /* noop */ }
@@ -296,6 +298,7 @@ export const useMediaCache = ({
                     setCacheKeys(prev => all ? [] : prev.filter(k => !cloudIds.has(k.replace(CACHE_PREFIX, ''))));
                     await refreshLocalVideos();
                     if ((await Promise.all(gone)).some(r => !r.ok)) { showToast({ message: DELETE_FAILED, type: 'error' }); return; }
+                    if ((await Promise.all(trashGone)).some(r => !r.ok)) { showToast({ message: TRASH_LEFT, type: 'error' }); return; }
                     showToast({ message: CLOUD_ENABLED ? "이 기기 캐시를 비웠습니다 (클라우드 유지)" : "이 기기의 대본과 영상을 전부 지웠습니다", type: "success" });
                 } catch (e) {
                     console.warn('[Cache] \ub85c\uceec \uc77c\uad04 \ube44\uc6b0\uae30 \uc2e4\ud328:', e);
