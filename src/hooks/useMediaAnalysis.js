@@ -2455,10 +2455,12 @@ export const useMediaAnalysis = ({
         }
         // 글이 똑같은 문장은 번역을 이어 쓴다(또 만들지 않는다). 시각은 다시 들은 것으로 — 옛 시각을 두면 창에서 본 순서와 달라질 수 있다
         const left = indicesInRange(before, from, to).map(i => before[i]); // 글이 없어지는 문장
+        const stays = new Set(choice.fresh.filter(l => old.includes(l)).map(lineKey)); // 다시 들은 글에 안 나와 그대로 두는 문장
         const moved = [];
         let lastSec = -Infinity;
         const fresh = choice.fresh.map((l, k) => {
-            const at = left.findIndex(d => d.text === l.text && Math.abs(d.seconds - l.seconds) < 2);
+            if (old.includes(l)) { lastSec = l.seconds; return left.splice(left.findIndex(d => lineKey(d) === lineKey(l)), 1)[0]; }
+            const at = left.findIndex(d => d.text === l.text && Math.abs(d.seconds - l.seconds) < 2 && !stays.has(lineKey(d)));
             if (at < 0) { lastSec = l.seconds; return l; }
             const [same] = left.splice(at, 1);
             // 들을 때마다 생기는 흔들림이면 옛 시각 그대로 — 창에서 본 순서가 달라지지 않을 때만
