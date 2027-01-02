@@ -168,6 +168,35 @@ describe('복구', () => {
         expect(want.join('|')).toContain(seen.join('|'));
         expect(shownChoices[0].hear.end).toBeGreaterThan(105.5); // [소리 듣기]가 창에 보이는 끝 문장까지 들려준다
     });
+    it('다시 들은 글에 옆 문장이 없어도 [바꾸기] 뒤에 글·번역·시각이 그대로 남고(저장본도), 휴지통에도 안 간다. 실행취소하면 처음으로 돌아온다', async () => {
+        pick = () => 'new';
+        const before = app.files[0].data;
+        for (const gone of [[94], [104], [94, 104]]) { // 앞 문장, 뒤 문장, 둘 다
+            answer = () => SAID.filter(l => !gone.includes(l.seconds));
+            shownChoices.length = 0; toasts.length = 0;
+            await press();
+            expect(texts()).toEqual(SAID.map(l => l.text));
+            expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(SAID.map(l => l.text));
+            expect(before.every(b => app.files[0].data.some(d => d.seconds === b.seconds && d.text === b.text && d.translation === b.translation && d.isAnalyzed))).toBe(true);
+            expect(getTrash('v.mp4', 4)).toEqual([]);
+            expect(shownChoices[0].newLines.map(l => line(l.words)).join()).toContain('[Sibu] [rolan] [feku] [mida.]');
+            toasts[0].action.onClick();
+            expect(app.files[0].data.map(d => [d.seconds, d.text, d.translation, d.isAnalyzed])).toEqual(before.map(d => [d.seconds, d.text, d.translation, d.isAnalyzed]));
+            expect(notes()[0]).toEqual([MAYBE, OTHER]);
+        }
+    });
+    it('안 나온 문장의 앞뒤로 새 말이 들리면 그 문장을 번역까지 그대로 가운데 두고, 창에도 그 차례로 보인다', async () => {
+        const note = { ...MAYBE, start: 91, end: 103.5, had: 1 };
+        app.set([{ ...app.files[0], gapNotes: [note, OTHER] }]);
+        answer = () => byTime(SCRIPT[0], L(92, 'Osan deli.'), NEW, SCRIPT[2]); // 94초 문장만 안 들렸다
+        pick = () => 'new';
+        await press(note);
+        const want = ['Osan deli.', 'Hanu keto velim dosa.', 'Sibu rolan feku mida.'];
+        expect(shownChoices[0].newLines.map(l => l.words.map(w => w.text).join(' '))).toEqual(want);
+        expect(texts().slice(1, 4)).toEqual(want);
+        expect(app.files[0].data[2]).toMatchObject({ seconds: 94, translation: '번역 94', isAnalyzed: true });
+        expect(getTrash('v.mp4', 4)).toEqual([]);
+    });
     it('새 말은 들렸는데 넣을 자리가 분명하지 않으면 창 없이 알리고 대본과 줄을 그대로 둔다', async () => {
         // 들은 소리(86.2초부터)의 앞 끝에 긴 문장이 걸쳐 있고, 맞는 말이 하나도 없다
         const long = { ...app.files[0].data[0], seconds: 80, s: '01:20.00', timestamp: '01:20.00', text: Array(18).fill('Nemi').join(' '), o: undefined };
