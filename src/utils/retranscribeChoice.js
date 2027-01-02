@@ -530,6 +530,24 @@ function settle(data, lo, hi, merged) {
 }
 
 /**
+ * 한 낱말짜리 옛 문장("Yeah.")과 같은 때에 한 낱말짜리 딴 줄("Yes.")이 들렸으면 같은 소리를 다르게 적은 것이다 → 옛 글로 들은 것으로 친다.
+ * 안 그러면 그 줄을 새 말로 알고, 빠진 문장까지 못 넣거나 짧은 줄을 하나 더 붙인다. 그 옛 문장이 제대로 들린 줄이 따로 있거나, 들은 말이 다른 옛 문장이면 그대로 둔다
+ */
+function asKnown(data, heard) {
+    const word = (l) => { const w = pieces(l.text).map(norm).filter(Boolean); return w.length === 1 ? w[0] : null; };
+    const has = (ls, key, t) => ls.some(l => word(l) === key && Math.abs(l.seconds - t) <= PAIR_SEC);
+    const off = (l, d) => Math.abs(l.seconds - d.seconds);
+    const out = [...heard];
+    for (const d of data) {
+        const key = word(d);
+        if (!key || has(heard, key, d.seconds)) continue;
+        const l = heard.filter(x => word(x) && off(x, d) <= NEAR_SEC && !has(data, word(x), x.seconds)).sort((x, y) => off(x, d) - off(y, d))[0];
+        if (l && !data.some(x => x !== d && word(x) && off(l, x) <= off(l, d))) out[heard.indexOf(l)] = { ...l, text: d.text };
+    }
+    return out;
+}
+
+/**
  * @param heard 앞뒤까지 넓게 다시 들은 문장들(gemini.js#hearPlace)
  * @param range 실제로 들은 소리 { start, end }. 모르면 비운다(첫 낱말 ~ 끝 낱말만 들은 것으로 보고 더 조심한다)
  * @returns {{ choice: {from, to, old, fresh, oldLines, newLines}|null, stuck: boolean }} choice: old → fresh로 바꾼다.
@@ -538,7 +556,8 @@ function settle(data, lo, hi, merged) {
  */
 export function gapPlan(data, heard, note, range = null) {
     const none = { choice: null, stuck: false }, stuck = { choice: null, stuck: true };
-    let lines = (heard || []).filter(l => pieces(l.text).some(norm));
+    heard = asKnown(data, heard || []);
+    let lines = heard.filter(l => pieces(l.text).some(norm));
     const keep = new Set();
     let rest = data, m = findSwap(rest, lines, note, range);
     // 안 나온 문장을 대본에서 빼고 다시 맞댄다. 빼면 짝이 달라져 안 나온 문장이 더 드러날 수 있어 없어질 때까지 한다

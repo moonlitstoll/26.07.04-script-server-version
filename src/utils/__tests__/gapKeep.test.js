@@ -330,3 +330,27 @@ describe('새로 들린 문장은 남겨 둔 옛 문장을 앞지르지 않는�
         expect(swap(data, [H(558.86, 'Bài này mần răng à?'), H(560.66, 'Mình không biết.'), H(566.58, 'À mần răng có nghĩa là thế nào?'), H(568.86, 'Tức')], { start: 566.8, end: 568.9 }, { start: 557.8, end: 577.9 })).toMatchObject({ old: null, stuck: true });
     });
 });
+
+describe('노란 줄 바로 곁의 한 낱말 문장이 다른 글로 들렸을 때(2027-01-02 "Yeah." → "Yes.")', () => {
+    const note = { start: 10, end: 12 }, range = { start: 1, end: 21 };
+    const sets = { 영어: ['Yeah.', 'Yes.', 'Can you eat them?', 'We grow them out back.', 'They taste like onions.'], 베트남어: ['Dạ.', 'Vâng.', 'Ăn được không em?', 'Nhà mình trồng ở sau vườn.', 'Vị nó giống hành lắm.'] };
+    for (const [lang, [old, said, N, A, Z]] of Object.entries(sets)) {
+        it(`${lang}: 빠진 문장만 들어가고 짧은 옛 문장은 그대로다(뒤·앞 어느 쪽이든)`, () => {
+            let data = [L(6, A), L(12, old), L(14, Z)];
+            let r = swap(data, [HW(6, A), HW(10.2, N), HW(12.3, said), HW(14, Z)], note, range);
+            expect(r.texts).toEqual([A, N, old, Z]);
+            kept(r, ...data);
+            data = [L(6, A), L(9.6, old), L(14, Z)];
+            r = swap(data, [HW(6, A), HW(9.7, said), HW(10.4, N), HW(14, Z)], note, range);
+            expect(r.texts).toEqual([A, old, N, Z]);
+            kept(r, ...data);
+        });
+        it(`${lang}: 옛 짧은 문장이 제대로 들렸거나 때가 멀면, 다르게 들린 짧은 말은 새 말이다 — 말없이 빠지지 않는다`, () => {
+            const data = [L(6, A), L(12, old), L(14, Z)];
+            expect(swap(data, [HW(6, A), HW(11.6, said), HW(12, old), HW(14, Z)], note, range).texts).toEqual([A, said, old, Z]);
+            const far = swap(data, [HW(6, A), HW(10.5, said), HW(14, Z)], note, range);
+            expect(far.stuck || far.texts.includes(said)).toBe(true);
+            kept(far, ...data);
+        });
+    }
+});
