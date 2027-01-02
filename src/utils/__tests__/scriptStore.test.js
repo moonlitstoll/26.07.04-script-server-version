@@ -365,6 +365,23 @@ describe('새 칸이 비워졌을 때 알리기', () => {
         expect((await boot()).lost()).toBe(null); // 남은 둘은 옛 칸에 그대로라 잃은 것이 없다
     });
 
+    it('지우자마자 꺼져 목록에 이름이 남았어도(목록은 늦게 디스크에 적힌다) 없어졌다고 하지 않는다', async () => {
+        const s1 = await boot();
+        await s1.write(K('a'), raw('글', 100));
+        const list = box.m.get(LIST);
+        await s1.remove(K('a'));
+        box.m.set(LIST, list);
+        expect((await boot()).lost()).toBe(null);
+    });
+
+    it('없어진 것을 못 적었으면 목록을 그대로 두어 다음에 켤 때 다시 알아본다', async () => {
+        await (await boot()).write(K('a'), raw('글', 100));
+        wipe();
+        const ls = new Proxy(box.ls, { get: (t, k) => (k === 'setItem' ? (x, v) => { if (x === 'miniapp_script_lost') throw quotaError(); t.setItem(x, v); } : t[k]) });
+        expect((await boot({ ls: () => ls })).lost()).toMatchObject({ gone: ['a.mp4'] });
+        expect((await boot()).lost()).toMatchObject({ gone: ['a.mp4'] });
+    });
+
     it('새 칸을 못 연 날 지운 대본도 세지 않는다', async () => {
         box.m.set(K('a'), raw('글', 100));
         await (await boot()).write(K('a'), raw('고침', 200));
@@ -495,6 +512,21 @@ describe('두 곳에서 따로 고친 글은 묻는다', () => {
         }
         expect(await keptInDb()).toHaveLength(1);
         expect(oldSlots()).toEqual(before);
+    });
+
+    it('먼저 켜 둔 탭이 저장해도, 이미 고른 글을 다시 묻거나 또 더하지 않는다', async () => {
+        box.m.set(K('a'), raw('글', 100));
+        const tab = await boot(); // 옛 칸이 바뀌기 전부터 켜져 있던 탭
+        await tab.write(K('a'), raw('새', 200));
+        (await boot({ idb: () => undefined })).write(K('a'), raw('옛', 300));
+        const s = await boot();
+        expect((await inDb(K('a'))).src).toBe(fingerprint(raw('옛', 300))); // 본 옛 글로 적어 둔다
+        await s.pickAside(s.asides()[0].id, false);
+        await tab.write(K('a'), raw('켜 둔 탭이 고침', 400));
+        const s2 = await boot();
+        expect(s2.read(K('a'))).toBe(raw('켜 둔 탭이 고침', 400));
+        expect(s2.asides().filter(x => !x.done)).toEqual([]);
+        expect(await keptInDb()).toHaveLength(1);
     });
 
     it('지금 글을 고르면 그대로 쓰고, 다시 묻지 않으며, 안 고른 글은 남는다', async () => {
