@@ -27,16 +27,28 @@ function enPlain(text) {
         return m ? [m[1], ...EXPAND[m[2]]] : [SAME[t] || t];
     });
 }
+// 대본에 없는 글자(다른 나라 말)가 든 낱말인가. 영상에 다른 나라 말이 섞이면 들은 글에 그 글자가 온다 — 대본에 넣지 않고 표시만 한다(gapRelisten#rescueLines와 같은 뜻).
+// 실측(2027-01-02): 영어 야시장 영상의 세 문장에 미얀마 글자가 붙었다. 목록에 없는 글자도 대본에 없는 것으로 본다
+const SCRIPTS = ['Latin', 'Hangul', 'Han', 'Hiragana', 'Katakana', 'Thai', 'Lao', 'Khmer', 'Myanmar', 'Cyrillic', 'Greek', 'Arabic', 'Hebrew', 'Devanagari', 'Bengali', 'Tamil', 'Telugu'];
+function foreignTo(texts) {
+    const all = texts.join(' '), known = SCRIPTS.filter(k => new RegExp(`\\p{Script=${k}}`, 'u').test(all));
+    const re = new RegExp(`(?![${['Common', 'Inherited', ...known].map(k => `\\p{scx=${k}}`).join('')}])[\\p{L}\\p{M}\\p{N}]`, 'u');
+    return (raw) => re.test(raw);
+}
+// 말은 문장마다 본다 — 한 덩이로 보면 영어 대본에 café 한 낱말만 있어도 베트남어가 된다
 const pickTok = (texts) => (isVietnameseScript(texts) ? (t) => tokens(t).map(canon) : enPlain);
 const toks = (raws, tok) => raws.flatMap((raw, i) => tok(raw).map(w => ({ w, i })));
 const glue = (list) => list.map(x => x.w).join('');
 
 /** 대본과 둘째 글을 통째로 한 번 맞댄다(둘째 글의 시각은 몇 분씩 어긋나기도 해서 순서로만) */
 export function alignSecond(words, second) {
-    const tok = pickTok([words.map(w => w.raw).join(' ')]);
+    const lines = new Map();
+    for (const w of words) lines.set(w.line, `${lines.get(w.line) || ''} ${w.raw}`);
+    const texts = [...lines.values()], plain = pickTok(texts), foreign = foreignTo(texts);
+    const tok = (raw) => (foreign(raw) ? [raw] : plain(raw)); // 다른 나라 말도 한 낱말로 세야 그 자리를 안다
     const raws = (second || []).flatMap(l => splitWords(l.text));
     const A = toks(words.map(w => w.raw), tok), B = toks(raws, tok);
-    return { tok, A, B, raws, blocks: matchingBlocks(A.map(x => x.w), B.map(x => x.w)) };
+    return { tok, foreign, A, B, raws, blocks: matchingBlocks(A.map(x => x.w), B.map(x => x.w)) };
 }
 
 /** 두 글이 다르게 적은 자리 [{ from, to, size }] — 대본 단어 번호 [from, to). from = to면 둘째 글에만 말이 있는 자리(from 단어 앞) */
@@ -140,6 +152,37 @@ export function seat(A, B) {
     return { at: at.map((x, i) => (lo >= 0 && i >= lo && i <= hi ? x : undefined)), gap: gap.map((x, i) => (lo >= 0 && i > lo && i <= hi ? x : undefined)) };
 }
 
+/**
+ * 다른 나라 말로 들은 자리에서는 그 글이 편을 들지 않게 한다(seat의 답 v를 고친다). 그 글은 거기 낱말을 '안 들었다'가 아니라 다른 말로 들은 것이라,
+ * 둘레의 못 맞춘 칸까지 함께 비워야 대본의 말을 지우는 표가 안 된다.
+ * v.odd = 표시할 대본 낱말 칸 [{ at, gap }] (gap = 그 칸 앞 사이에 낀 말)
+ */
+function hush(v, foreign) {
+    const odd = v.list.map(x => foreign(v.raws[x.i])), n = v.at.length, seen = new Set();
+    v.odd = [];
+    if (!odd.includes(true)) return;
+    const real = (x) => v.at[x] !== undefined && v.at[x] !== null && !odd[v.at[x]];
+    for (let x = 0; x <= n; x++) {
+        let y = x; // 못 맞춘 칸들 [x, y)와 그 앞뒤 사이 칸 x~y
+        while (y < n && v.at[y] !== undefined && !real(y)) y++;
+        const gaps = Array.from({ length: y - x + 1 }, (_, i) => x + i);
+        const nums = gaps.flatMap(g => [...(v.gap[g] || []), ...(g < y && v.at[g] !== null ? [v.at[g]] : [])]);
+        nums.forEach(j => seen.add(j));
+        if (nums.some(j => odd[j])) {
+            if (y > x) for (let g = x; g < y; g++) { v.at[g] = undefined; v.odd.push({ at: g, gap: false }); }
+            else v.odd.push({ at: x, gap: true });
+            for (const g of gaps) {
+                const keep = y > x ? [] : v.gap[g].filter(j => !odd[j]); // 낱말 사이에 낀 말이면 다른 나라 말만 뺀다
+                v.gap[g] = keep.length ? keep : undefined;
+            }
+        }
+        x = y;
+    }
+    // 맞물린 데보다 앞이나 뒤에서만 들은 것
+    const out = odd.flatMap((o, j) => (o && !seen.has(j) ? [j] : [])), on = [...v.at.keys()].filter(real);
+    if (out.length) v.odd.push({ at: on.length && out[0] > v.at[on[0]] ? on[on.length - 1] : on[0] ?? 0, gap: false });
+}
+
 /** 편의 무게. 둘이 같으면 누가 뭐라 해도 그쪽, 다 다르면 가장 잘 듣는 모델, 그 모델이 안 들었으면 대본 그대로 */
 export const VOTE = { first: 1, second: 0.95, quick: 0.9, best: 1.5 };
 // '안 들렸다'는 말했다는 쪽의 절반으로 친다: 잡음·겹친 말은 여러 모델이 함께 놓치지만, 없는 말을 여럿이 똑같이 지어내지는 않는다
@@ -154,7 +197,7 @@ const BLANK_SEC = 3, BLANK_WORDS = 3;
  * @returns {{ edits: {from, to, raws, sure}[], open: number, alone: number[] }} from·to = 대본 단어 번호.
  *   sure = 둘 이상이 그 말을 함. open = 아무도 편이 안 모인 칸 수(더 잘 듣는 모델에게 물을 까닭), alone = 결론을 한 모델만 말한 대본 단어 번호
  */
-export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, blocks }, heard) {
+export function settleClip(words, clip, { tok, foreign, A: all, B, raws: secondRaws, blocks }, heard) {
     const out = { edits: [], open: 0, alone: [] };
     // 못 정한 낱말: 비싼 모델에게 물을 까닭이고, 못 물었으면 표시할 까닭이다
     const unsure = (i, n = 1, mark = i) => { out.open += n; if (!heard?.best) out.alone.push(mark); };
@@ -178,7 +221,14 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
         if (raws.length) voters.unshift({ id, raws, list: toks(raws, tok) }); // 앞쪽일수록 글자를 먼저 빌린다
     }
     if (voters.length < 2) return out;
-    for (const v of voters) Object.assign(v, seat(A, v.list.map(x => x.w)));
+    for (const v of voters) {
+        Object.assign(v, seat(A, v.list.map(x => x.w)));
+        hush(v, foreign);
+        for (const { at, gap } of v.odd) {
+            const i = all[Math.min(t1 - 1, t0 + at)].i;
+            if (inClip(i)) { if (gap) dropped(i); else out.alone.push(i); }
+        }
+    }
     // ① 낱말 칸과 그 앞 사이 칸마다 표를 센다
     const count = (mine, says) => {
         const score = new Map([[mine, { n: VOTE.first * (mine ? 1 : SILENCE), who: 1, by: null }]]);
@@ -211,9 +261,9 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
             if (sum > score.get('').n) cell.gap = closest(some.map(x => ({ ...x, n: VOTE[x.v.id] })));
             else if (inClip(word) && some.some(x => x.nums.length >= DROP_WORDS)) dropped(word);
         }
-        const says = voters.filter(v => v.at[a] !== undefined && v.at[b - 1] !== undefined).map(v => {
+        const says = voters.filter(v => v.at.slice(a, b).every(x => x !== undefined)).map(v => {
             const nums = [];
-            for (let x = a; x < b; x++) { if (x > a) nums.push(...v.gap[x]); if (v.at[x] !== null) nums.push(v.at[x]); }
+            for (let x = a; x < b; x++) { if (x > a) nums.push(...(v.gap[x] || [])); if (v.at[x] !== null) nums.push(v.at[x]); }
             return say(v, nums);
         });
         const score = count(mine, says), [text, won] = top(score);

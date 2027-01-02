@@ -165,6 +165,14 @@ describe('한 모델만 들은 말로 대본을 늘리지 않는다', () => {
         expect(r.data.map(d => d.text)).toEqual(A);
         expect(marked(r)).toContain(0);
     });
+    it('대본을 지키더라도, 그 자리에서 한 모델이 훨씬 긴 말을 들었으면 표시한다', () => {
+        // 가장 잘 듣는 모델은 대본과 같다. 값싼 모델만 'We carry' 자리에서 여덟 낱말을 들었다
+        const long = (quick) => run(A, [A[0], 'Birds they seven plates into the garden.'], { quick: `${A[0]} ${quick} seven plates into the garden.`, best: A.join(' ') });
+        const r = long('tall dogs run past nine green doors above');
+        expect(r.data.map(d => d.text)).toEqual(A);
+        expect(marked(r)).toEqual([1]);
+        expect(marked(long('tall dogs'))).toEqual([]);
+    });
     it('길게 빈 자리 뒤에서 들은 말을 안 넣었으면 그 빈 시간을 가진 앞 문장에도 표시한다', () => {
         const mk = (gap) => {
             const first = [{ seconds: 0, text: A[0] }, { seconds: 2.4 + gap, text: 'Brilliant.' }, { seconds: 3.2 + gap, text: A[1] }];
@@ -175,6 +183,89 @@ describe('한 모델만 들은 말로 대본을 늘리지 않는다', () => {
         };
         expect(mk(6)).toContain(0);
         expect(mk(2)).not.toContain(0);
+    });
+});
+
+describe('대본에 없는 글자(다른 나라 말)는 넣지 않는다', () => {
+    const VI = ['Quán này bán cà phê ngon.', 'Mời bạn quay lại nhé.'], KO = '안녕하세요 커피 주세요';
+    const CAFE = ['This café sells good coffee.', ...A, 'Please come back soon.'];
+    // 빈 곳까지 듣는 앱의 차례 그대로. 문장 사이 8초
+    const go = (first, second, heard) => {
+        const at = (list) => list.map((text, i) => ({ seconds: i * 8, text, o: text }));
+        const lines = at(first), words = wordList(lines, lines.map(l => l.text.split(' ').map((_, i) => [l.seconds + i * 0.3, l.seconds + i * 0.3 + 0.25])), lines.length * 8);
+        const al = alignSecond(words, at(second)), d = disputes(words, al);
+        const r = clipsOf(words, [...d, ...silences(words, d)].sort((x, y) => x.from - y.from)).map(c => settleClip(words, c, al, heard));
+        const alone = r.flatMap(x => x.alone), { data } = applyEdits(lines, lines, words, r.flatMap(x => x.edits), alone);
+        return { text: data.map(l => l.text), marked: [...new Set(alone.map(i => words[i].line))], open: r.reduce((n, x) => n + x.open, 0) };
+    };
+    it('베트남어 대본: 가장 잘 듣는 모델만 들은 한국어', () => {
+        const r = go(VI, VI, { quick: VI.join(' '), best: `${VI[0]} ${KO} ${VI[1]}` });
+        expect(r.text).toEqual(VI);
+        expect(r.marked).toEqual([0]);
+    });
+    it('베트남어 대본: 셋이 똑같이 들은 한국어도', () => {
+        const all = [VI[0], KO, VI[1]];
+        const r = go(VI, all, { quick: all.join(' '), best: all.join(' ') });
+        expect(r.text).toEqual(VI);
+        expect(r.marked).toEqual([0]);
+    });
+    it('영어 대본에 café가 있어도', () => {
+        const all = [...CAFE.slice(0, 3), KO, CAFE[3]];
+        const r = go(CAFE, all, { quick: all.join(' '), best: all.join(' ') });
+        expect(r.text).toEqual(CAFE);
+        expect(r.marked).toContain(2);
+    });
+    it('목록에 없는 나라 글자와, 한 낱말 안에 섞인 글자도', () => {
+        for (const odd of ['ဒီလိုပဲ ကပ်ထားလိုက်။', 'kimchi김치 soup수프']) {
+            const all = [A[0], odd, A[1]];
+            const r = go(A, all, { quick: all.join(' '), best: all.join(' ') });
+            expect(r.text).toEqual(A);
+            expect(r.marked).toContain(0);
+        }
+    });
+    it('대본의 말 자리에서 다른 나라 말을 들었으면 그 말을 지우지도 바꾸지도 않고 표시한다', () => {
+        for (const odd of ['커피', '커피 주세요', '커피 한 잔 좀 주세요']) {
+            const said = VI[0].replace('cà phê ngon.', odd);
+            const r = go(VI, [said, VI[1]], { quick: `${said} ${VI[1]}`, best: `${said} ${VI[1]}` });
+            expect(r.text).toEqual(VI);
+            expect(r.marked).toContain(0);
+        }
+    });
+    it('토막의 맨 앞 낱말을 다른 나라 말로 들었어도 표시한다', () => {
+        const r = go(VI, [VI[0].replace('Quán', '커피'), VI[1]], { quick: VI.join(' ') });
+        expect(r.text).toEqual(VI);
+        expect(r.marked).toEqual([0]);
+    });
+    it('다른 나라 말 옆에서 둘이 같이 들은 말은 넣는다', () => {
+        const all = [VI[0], `${KO} Trà đá rất mát.`, VI[1]];
+        const r = go(VI, all, { quick: all.join(' ') });
+        expect(r.text.join(' ')).toBe(`${VI[0]} Trà đá rất mát. ${VI[1]}`);
+    });
+    it('다른 나라 말뿐인 자리는 비싼 모델에게 더 묻지 않는다', () => {
+        expect(go(VI, VI, { quick: `${VI[0]} ${KO} ${VI[1]}` })).toMatchObject({ text: VI, marked: [0], open: 0 });
+        const said = (w) => [VI[0].replace('cà phê', w), VI[1]];
+        expect(go(VI, said('커피'), { quick: said('주세요').join(' ') })).toMatchObject({ text: VI, marked: [0], open: 0 });
+    });
+    it('여러 낱말로 풀리는 숫자 한가운데서 다른 나라 말을 들어도 터지지 않고 숫자를 지킨다', () => {
+        const first = ['Giá 112 nghìn nhé các bạn.', VI[1]];
+        for (const num of ['một trăm 안녕 mười hai', 'một 안녕 mười hai']) {
+            const said = `Giá ${num} nghìn nhé các bạn.`;
+            const r = go(first, [said, VI[1]], { quick: `${said} ${VI[1]}`, best: `${said} ${VI[1]}` });
+            expect(r.text).toEqual(first);
+            expect(r.marked).toContain(0);
+        }
+    });
+    it('대본에도 있는 글자면 전처럼 넣는다', () => {
+        const mix = [VI[0], 'Cô ấy nói 안녕.', VI[1]], all = [VI[0], KO, ...mix.slice(1)];
+        expect(go(mix, all, { quick: all.join(' ') }).text.join(' ')).toContain(KO);
+    });
+    it('풀어 쓴(NFD) 베트남어는 다른 나라 글자가 아니다', () => {
+        const all = [VI[0], 'Trà đá rất mát.'.normalize('NFD'), VI[1]];
+        expect(go(VI, all, { quick: all.join(' ') }).text).toHaveLength(3);
+    });
+    it('café 한 낱말로 영어 대본을 베트남어로 보지 않는다(줄임말을 푼 것뿐인 차이는 갈린 자리가 아니다)', () => {
+        const words = wordList(L('This café is good.', 'We do not carry it now.', ...A), null, 16);
+        expect(disputes(words, alignSecond(words, L('This café is good.', "We don't carry it now.", ...A)))).toEqual([]);
     });
 });
 
