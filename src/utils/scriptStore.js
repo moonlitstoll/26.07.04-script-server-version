@@ -109,6 +109,7 @@ export function createScriptStore({
     const mem = new Map();     // key → { raw, rev, src } — 지금 대본(지운 것은 없음)
     const pending = new Map(); // key → { rev, raw, del } — 아직 새 칸에 안 적힌 것
     const notes = new Map();   // key → rev — localStorage에 적어 둔 쪽지
+    const carried = new Map(); // key → 지문 — 이 창이 옛 칸 자리에 이어 적은 글(CARRY를 못 적었어도 알아보게)
     const listeners = new Set();
     let kept = [];             // KEPT의 사본 [{ id, key, raw, at, done }]
     let lostNow = null;        // 이번에 켤 때 알아낸 없어진 대본(LOST를 못 적어도 알리려고)
@@ -196,6 +197,14 @@ export function createScriptStore({
         return done;
     };
 
+    // 옛 칸의 그 대본 자리를 덮어도 되나: 비었거나, 이미 본 글(src)이거나, 우리가 이어 적은 글일 때만
+    const canCover = (key, src) => {
+        const old = ls().getItem(key);
+        if (old == null) return true;
+        const is = fingerprint(old);
+        return is === src || is === carried.get(key) || is === readJson(CARRY_PREFIX + key)?.is;
+    };
+
     // 결과: { ok:true } | { ok:true, superseded:true }(그 뒤에 또 저장함 — 그쪽 결과를 보라) | { ok:false, reason, message }
     const commit = async (rec) => {
         const { key, rev, raw, del } = rec;
@@ -223,8 +232,17 @@ export function createScriptStore({
         }
         console.warn('[대본 저장] 새 칸에 못 적음:', err);
         if (writeNote(key, rec)) return { ok: true, held: true };
-        // 쪽지 자리도 없으면 예전처럼 옛 칸의 그 대본 자리에 덮어쓴다(다음에 켤 때 더 최근이라 이쪽을 쓴다)
-        if (!del) try { ls().setItem(key, raw); writeJson(CARRY_PREFIX + key, { is: fingerprint(raw) }); return { ok: true, held: true }; } catch { /* 둘 다 꽉 참 */ }
+        // 쪽지 자리도 없으면 옛 칸의 그 대본 자리에 덮어쓴다(다음에 켤 때 더 최근이라 이쪽을 쓴다).
+        // 그 자리의 글이 아직 KEPT에 못 남긴 '따로 고친 글'이면 하나뿐인 사본이다 → 덮지 않고 실패라고 말한다
+        if (!del) try {
+            if (canCover(key, rec.src)) {
+                ls().setItem(key, raw);
+                const is = fingerprint(raw);
+                carried.set(key, is);
+                writeJson(CARRY_PREFIX + key, { is });
+                return { ok: true, held: true };
+            }
+        } catch { /* 둘 다 꽉 참 */ }
         return { ok: false, reason: isQuotaError(err) ? 'quota' : 'error', message: err?.message || String(err) };
     };
 

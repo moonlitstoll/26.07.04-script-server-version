@@ -617,6 +617,47 @@ describe('두 곳에서 따로 고친 글은 묻는다', () => {
         expect(s2.read(K('a'))).toBe(next);
         expect(s2.asides()).toEqual([]);
     });
+
+    // 새 칸은 꽉 찼고, 옛 칸에는 쪽지(머리말 + 글)는 안 들어가지만 그 대본 자리를 바꿔 적을 만큼은 남았다
+    const tight = (next, key = K('a')) => box.setLimit([...box.m.values()].join('').length + next.length - (box.m.get(key)?.length ?? 0) + (box.m.has(key) ? 60 : 20));
+    it.each([
+        ['더 최근', 300],
+        ['더 오래됨', 150],
+    ])('꽉 차서 따로 고친 글(%s)을 아직 못 남겼으면, 저장할 때 옛 칸 자리를 덮지 않고 실패라고 말한다', async (_, at) => {
+        box.m.set(K('a'), raw('글', 100));
+        await (await boot()).write(K('a'), raw('새', 200));
+        (await boot({ idb: () => undefined })).write(K('a'), raw('옛 칸에서 따로 고침', at));
+        const mine = box.m.get(K('a'));
+        const spy = breakPuts(quotaError);
+        const s = await boot();
+        expect(s.read(K('a'))).toBe(raw('새', 200));
+        const next = raw('꽉 찬 날 고침', 400);
+        tight(next);
+        expect(await s.write(K('a'), next)).toMatchObject({ ok: false, reason: 'quota' });
+        expect(box.m.get(K('a'))).toBe(mine);
+        box.setLimit(Infinity);
+        spy.mockRestore();
+        const s2 = await boot(); // 자리가 생긴 뒤 켜면 묻는다
+        expect(s2.read(K('a'))).toBe(raw('새', 200));
+        expect(s2.asides()).toMatchObject([{ raw: mine, done: false }]);
+    });
+
+    it('꽉 찬 날 잇달아 저장해도, 옛 칸이 비었거나 우리가 이어 적은 글이면 지금처럼 그 자리에 적는다', async () => {
+        box.m.set(K('a'), raw('글', 100));
+        const spy = breakPuts(quotaError);
+        const s = await boot();
+        for (const key of [K('a'), K('b')]) for (const n of [1, 2, 3]) {
+            const next = raw(`이어 고침 ${n}`, 200 + n);
+            tight(next, key);
+            if (n === 2) { // 지문을 적을 자리가 없어도 이 창은 자기가 적은 글을 안다
+                box.m.delete('miniapp_script_carry_' + key);
+                box.setLimit([...box.m.values()].join('').length);
+            }
+            expect(await s.write(key, next)).toEqual({ ok: true, held: true });
+            expect(box.m.get(key)).toBe(next);
+        }
+        spy.mockRestore();
+    });
 });
 
 describe('옛 판으로 되돌렸다가 다시 올 때', () => {
