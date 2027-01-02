@@ -155,6 +155,7 @@ describe('복구', () => {
         expect(app.files[0].data.map(d => [d.seconds, d.text, d.translation, d.isAnalyzed])).toEqual(before.map(d => [d.seconds, d.text, d.translation, d.isAnalyzed]));
         expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(SCRIPT.map(l => l.text));
         expect(notes()[0]).toEqual([WIDE, OTHER]);
+        await new Promise(r => setTimeout(r)); // 대본이 저장된 뒤에 빠진다
         expect(getTrash('v.mp4', 4)).toEqual([]);
     });
     it('새 말이 시각이 밀린 문장 뒤에 들렸으면 옛 문장의 시각은 그대로 두고 새 말을 바로 뒤에 넣는다 — 창에서 본 순서대로', async () => {
@@ -408,7 +409,7 @@ describe('표시 줄', () => {
         expect(a).toMatch(/activeFileRef\.current\?\.id === payload\.fileId\s*\? new Promise\(resolve => setGapPick\(\{ \.\.\.payload, resolve \}\)\) : Promise\.resolve\('away'\)/);
         expect(a).toMatch(/gapPick\.fileId === activeFileId\) return;\n\s*gapPick\.resolve\(null\)/);
         expect(a).toMatch(/\{gapPick && activeFile\?\.id === gapPick\.fileId && \(\s*<GapChoiceDialog/);
-        expect(a).toMatch(/prev\?\.action && !next\?\.action && next\?\.type !== 'error' && !next\?\.answer\) \? prev : next/);
+        expect(a).toMatch(/setToastState\(prev => nextToast\(prev, next\)\)/);
         expect(a).toContain('{toastState && !gapPick && '); // 안내가 창의 글을 가리지 않는다
         expect(a).toMatch(/if \(isPlaying\) stopGapPreview\(\);/);
         expect(a).not.toMatch(/stopGapPreview\(\); \}, \[isPlaying, activeFileId/);

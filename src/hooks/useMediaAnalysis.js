@@ -10,7 +10,8 @@ import { touchRecent } from '../utils/recentOpen';
 import { uploadMedia as cloudUploadMedia, saveMeta as cloudSaveMeta } from '../services/cloudSync';
 import { materializeFile } from '../utils/materializeFile';
 import { getStage2Concurrency, isClaudeModel, isWordsModel } from '../constants/models';
-import { addToTrash, removeFromTrash, sentenceKey, getTrash, withTieHints, mergeRestored } from '../utils/trashUtils';
+import { addToTrash, removeFromTrash, retryTrash, sentenceKey, getTrash, withTieHints, mergeRestored } from '../utils/trashUtils';
+import { scriptSaved } from '../utils/scriptStore';
 import { validSpeechEnd } from '../utils/speechSegments';
 import { selectSpeechEndTargets, withNextStarts, mergeSpeechEnds, applyManualSpeechEnd, unresolvedSpeechEnds, freshSpeechEndTargets, alignSpeechEnds, speechEndMissingSet } from '../utils/speechEndMerge';
 import { incompleteNotice } from '../services/stage1Resume';
@@ -147,6 +148,7 @@ export const useMediaAnalysis = ({
     const abortStage2 = (fileId) => { stage2AbortRef.current.get(fileId)?.abort(); };
     const quotaWarnedRef = useRef(false); // 용량 경고 세션당 1회만(반복 저장 스팸 방지)
     const unsavedRef = useRef(new Map()); // `${name}_${size}` → 저장에 실패한 마지막 내용 { fileInfo, data, status, extra }
+    const leavingRef = useRef(new Map()); // `${name}_${size}` → { file, items }: 대본에 되돌렸지만 아직 저장되지 않아 휴지통에 남겨 둔 문장
     const [unsavedKeys, setUnsavedKeys] = useState(() => new Set()); // 화면 띠 표시용(위 Map의 키)
 
     // saveCacheEntry 래퍼: 저장 실패 시 사용자에게 명시적으로 알림('조용한 실패' 제거).
@@ -239,7 +241,8 @@ export const useMediaAnalysis = ({
     const settleSave = (key, res, stashNow) => {
         if (res && res.ok) {
             quotaWarnedRef.current = false;
-            if (key) markSaved(key, true);
+            if (key) { markSaved(key, true); leaveTrash(key); }
+            retryTrash(); // 자리가 났을 수 있다
             return res;
         }
         if (key && res) markSaved(key, false, stashNow());
@@ -262,18 +265,31 @@ export const useMediaAnalysis = ({
     // 못 남긴 문장은 앱을 끄면 되살릴 길이 실행취소뿐이라, 그 단추를 단 채로 알린다(오류 안내가 앞의 실행취소 안내를 밀어내므로).
     const toTrash = (file, items, undo) => {
         if (!file.name || !items.length) return;
+        // 되돌린 것이 저장되기 전에 다시 지웠다 → 휴지통에서 빼지 않는다
+        const leaving = leavingRef.current.get(`${file.name}_${file.size}`), again = new Set(items.map(sentenceKey));
+        if (leaving) leaving.items = leaving.items.filter(it => !again.has(sentenceKey(it)));
         addToTrash(file.name, file.size, items).then(r => {
             if (!r.ok && showToast) showToast({
                 message: '지운 문장을 휴지통에 남기지 못했어요. 앱을 끄면 되살릴 수 없으니, 필요하면 지금 되돌려 주세요.',
                 type: 'error',
                 action: { label: '실행취소', onClick: undo },
                 duration: 15000,
+                hold: true, // 뒤따르는 '저장하지 못했어요' 안내에 덮이지 않게
             });
         });
         if (onTrashChange) onTrashChange();
     };
+    // 대본이 정말 저장된 뒤에만 뺀다. 먼저 빼면 꽉 찬 날 앱을 끄는 순간 대본에도 휴지통에도 없다. 대본 저장(persistCache)을 부른 다음에 부를 것
     const fromTrash = (file, items) => {
         if (!file.name || !items.length) return;
+        const key = `${file.name}_${file.size}`;
+        leavingRef.current.set(key, { file, items: [...(leavingRef.current.get(key)?.items || []), ...items] });
+        scriptSaved(`gemini_analysis_${key}`).then(r => { if (r.ok && !unsavedRef.current.has(key)) leaveTrash(key); });
+    };
+    const leaveTrash = (key) => {
+        const { file, items } = leavingRef.current.get(key) || {};
+        leavingRef.current.delete(key);
+        if (!items?.length) return;
         removeFromTrash(file.name, file.size, items).then(r => {
             if (!r.ok && showToast) showToast({ message: '휴지통에서 빼지 못했어요. 되살린 문장이 휴지통에 또 보일 수 있어요.', type: 'error', duration: 6000 });
         });
@@ -2577,7 +2593,7 @@ export const useMediaAnalysis = ({
     // 저장에 실패했던 대본을 다시 저장한다. 띠의 [다시 저장]과, 다른 대본을 지워 공간이 생겼을 때(silent) 부른다.
     // 대본이 열려 있으면 지금 대본을, 닫혀 있으면 마지막으로 저장하려던 내용을 쓴다.
     const retryUnsaved = async ({ silent = false } = {}) => {
-        if (unsavedRef.current.size === 0) return;
+        if (unsavedRef.current.size === 0) { retryTrash(); return; } // 대본은 저장됐고 휴지통만 못 적었을 수 있다
         quotaWarnedRef.current = silent; // 직접 눌렀을 때만 실패 안내를 다시 띄운다
         const results = [];
         for (const [key, pending] of [...unsavedRef.current]) {
@@ -2598,6 +2614,7 @@ export const useMediaAnalysis = ({
     const forgetTranscript = (fileKey) => {
         // '저장 안 됨' 기록 — 안 지우면 공간이 생겼을 때 지운 대본을 다시 저장해 되살린다.
         markSaved(fileKey, true);
+        leavingRef.current.delete(fileKey);
         // 도는 딱지 검사도 멈춘다 — 안 멈추면 끝날 때 지운 대본의 저장본을 다시 만든다
         suspectCtrlRef.current.get(fileKey)?.abort();
         suspectCtrlRef.current.delete(fileKey);

@@ -115,6 +115,7 @@ export function createScriptStore({
     const pending = new Map(); // key → { rev, raw, del } — 아직 새 칸에 안 적힌 것
     const notes = new Map();   // key → rev — localStorage에 적어 둔 쪽지
     const carried = new Map(); // key → 지문 — 이 창이 옛 칸 자리에 이어 적은 글(CARRY를 못 적었어도 알아보게)
+    const saving = new Map();  // key → 마지막 저장의 결과(약속)
     const listeners = new Set();
     let kept = [];             // KEPT의 사본 [{ id, key, raw, at, done }]
     let lostNow = null;        // 이번에 켤 때 알아낸 없어진 대본(LOST를 못 적어도 알리려고)
@@ -510,7 +511,9 @@ export function createScriptStore({
             // 휴지통: 지금 옛 칸이 비었으면 '여기까지 봤다'고 적는다 — 방금 비운 것이 옛 칸에서 되살아나도 합치지 않게
             const src = mem.get(key)?.src ?? (merge && ls().getItem(key) == null ? String(Date.now()) : null);
             mem.set(key, { raw, rev, src });
-            return commit({ key, raw, rev, edited: true, src, del: false, at: Date.now() });
+            const done = commit({ key, raw, rev, edited: true, src, del: false, at: Date.now() });
+            saving.set(key, done);
+            return done;
         },
         // 사용자가 지운 대본: 두 칸에서 모두 지우고, 새 칸에는 '지웠음'을 남긴다(옛 칸이 덜 지워져도 되살아나지 않게)
         remove: (key) => {
@@ -536,6 +539,13 @@ export function createScriptStore({
             while (pending.size > 0 && Date.now() < until) await new Promise(r => setTimeout(r, 20));
             holdPending();
         },
+        // 그 대본의 마지막 저장이 끝난 결과. 기다리는 사이 또 저장하면(표시만 바꾼 저장도) 그쪽까지 기다린다
+        saved: async (key) => {
+            for (;;) {
+                const last = saving.get(key), r = await last;
+                if (saving.get(key) === last) return r || { ok: true };
+            }
+        },
         onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
         close: () => { bc?.close(); db?.close(); db = null; },
     };
@@ -547,6 +557,7 @@ export const scriptStoreNotice = store.notice;
 export const readScript = store.read;
 export const scriptKeys = store.keys;
 export const writeScript = store.write;
+export const scriptSaved = store.saved;
 export const removeScript = store.remove;
 export const lostScripts = store.lost;
 export const closeLostScripts = store.closeLost;

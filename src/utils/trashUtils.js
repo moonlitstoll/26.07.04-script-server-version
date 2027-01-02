@@ -118,12 +118,20 @@ export const trashReport = store.report;
 export const trashNotice = () => (store.report().lost || store.report().unreadable.length
     ? '지운 문장 휴지통을 다 읽지 못했어요. 앱을 완전히 껐다가 다시 켜 주세요.' : null);
 
+// 못 적은 휴지통(키). 내용은 메모리에 있으므로 자리가 나면 다시 적는다(retryTrash)
+const unwritten = new Set();
 // 아래 쓰기는 모두 화면에는 바로 반영되고, 다 적힌 결과를 약속(Promise)으로 준다: { ok } — 실패를 말없이 넘기지 말 것.
 const put = (key, list) => {
-    try { return store.write(key, JSON.stringify(list)) ?? Promise.resolve({ ok: true }); }
-    catch (e) { console.warn('[Trash] 저장 실패:', e); return Promise.resolve({ ok: false, reason: isQuotaError(e) ? 'quota' : 'error' }); }
+    let done;
+    try { done = store.write(key, JSON.stringify(list)) ?? Promise.resolve({ ok: true }); }
+    catch (e) { console.warn('[Trash] 저장 실패:', e); done = Promise.resolve({ ok: false, reason: isQuotaError(e) ? 'quota' : 'error' }); }
+    return done.then(r => {
+        if (!r.ok) unwritten.add(key); else if (!r.superseded) unwritten.delete(key);
+        return r;
+    });
 };
 const drop = (key) => {
+    unwritten.delete(key);
     try { return store.remove(key); }
     catch (e) { console.warn('[Trash] 비우기 실패:', e); return Promise.resolve({ ok: false, reason: 'error' }); }
 };
@@ -151,6 +159,9 @@ export const removeFromTrash = (name, size, items) => {
     if (rm.size === 0) return Promise.resolve({ ok: true });
     return put(keyFor(name, size), getTrash(name, size).filter(it => !rm.has(sentenceKey(it))));
 };
+
+// 자리가 났을 때 못 적은 휴지통을 다시 적는다
+export const retryTrash = () => { for (const key of [...unwritten]) put(key, parse(store.read(key)) || []); };
 
 // 휴지통을 두 칸에서 모두 비운다
 export const clearTrash = (name, size) => drop(keyFor(name, size));

@@ -87,6 +87,7 @@ import {
   startLineFor, isFirstStop, isLastStop, REPEAT_NOTICE, NO_FAVORITES_NOTICE,
 } from './utils/repeatMode';
 import { mediaStore } from './utils/MediaStore';
+import { nextToast } from './utils/toastRule';
 import { getTrash, clearTrash, flushTrash, trashNotice } from './utils/trashUtils';
 import { makeRemap, remapIndices } from './utils/lineAnchors';
 import { recoverGate } from './utils/mediaRecover';
@@ -149,14 +150,13 @@ const App = () => {
   });
 
   const showConfirm = useCallback((opts) => setConfirmState(opts), []);
-  // 토스트 자리는 하나. '실행취소' 버튼이 달린 토스트가 떠 있는 동안 뒤따르는 보통 안내(재분석 시작 등)가
-  // 그걸 덮어 실행취소 기회가 사라졌다 → 버튼 달린 토스트는 오류 안내와, 방금 누른 단추의 답(answer)에만 밀린다.
+  // 토스트 자리는 하나. 떠 있는 안내와 새 안내 가운데 무엇을 보일지는 utils/toastRule.
   // _k: 안내마다 다른 번호 → <Toast key>. 없으면 같은 길이의 안내가 이어 뜰 때 앞 안내의 남은 시간을 물려받아
   // 새 '실행취소' 안내가 2~3초 만에 사라졌다(2026-11-19 점검, 화면 재현).
   const toastSeqRef = useRef(0);
   const showToast = useCallback((opts) => {
     const next = opts ? { ...opts, _k: ++toastSeqRef.current } : opts;
-    setToastState(prev => ((prev?.action && !next?.action && next?.type !== 'error' && !next?.answer) ? prev : next));
+    setToastState(prev => nextToast(prev, next));
   }, []);
   // 문장 복사가 안 됐을 때만 안내한다(성공은 카드 아이콘의 체크로 — 2026-12-08 사용자 결정)
   const handleCopyFail = useCallback(() => {
@@ -724,7 +724,7 @@ const App = () => {
   // 저장 공간이 꽉 차 저장 못 한 대본이 있을 때, 다른 대본을 지워 공간이 생기면 바로 다시 저장한다
   const cacheCountRef = useRef(cacheKeys.length);
   useEffect(() => {
-    if (cacheKeys.length < cacheCountRef.current && unsavedKeys.size > 0) retryUnsaved({ silent: true });
+    if (cacheKeys.length < cacheCountRef.current) retryUnsaved({ silent: true });
     cacheCountRef.current = cacheKeys.length;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKeys.length]);
@@ -1213,7 +1213,7 @@ const App = () => {
           type={toastState.type}
           action={toastState.action}
           duration={toastState.duration}
-          onClose={() => setToastState(null)}
+          onClose={() => setToastState(prev => prev?.next ?? null)}
         />
       )}
       {cloudDownload && (
