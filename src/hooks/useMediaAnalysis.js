@@ -258,6 +258,28 @@ export const useMediaAnalysis = ({
         return res;
     };
 
+    // 지운 문장을 휴지통에 남기고, 되돌린 문장을 뺀다(다 적힌 뒤에야 성공을 안다). 못 적으면 말없이 넘어가지 않는다.
+    // 못 남긴 문장은 앱을 끄면 되살릴 길이 실행취소뿐이라, 그 단추를 단 채로 알린다(오류 안내가 앞의 실행취소 안내를 밀어내므로).
+    const toTrash = (file, items, undo) => {
+        if (!file.name || !items.length) return;
+        addToTrash(file.name, file.size, items).then(r => {
+            if (!r.ok && showToast) showToast({
+                message: '지운 문장을 휴지통에 남기지 못했어요. 앱을 끄면 되살릴 수 없으니, 필요하면 지금 되돌려 주세요.',
+                type: 'error',
+                action: { label: '실행취소', onClick: undo },
+                duration: 15000,
+            });
+        });
+        if (onTrashChange) onTrashChange();
+    };
+    const fromTrash = (file, items) => {
+        if (!file.name || !items.length) return;
+        removeFromTrash(file.name, file.size, items).then(r => {
+            if (!r.ok && showToast) showToast({ message: '휴지통에서 빼지 못했어요. 되살린 문장이 휴지통에 또 보일 수 있어요.', type: 'error', duration: 6000 });
+        });
+        if (onTrashChange) onTrashChange();
+    };
+
     /**
      * STAGE 2: FULL BATCH ANALYSIS
      */
@@ -2179,17 +2201,15 @@ export const useMediaAnalysis = ({
         commitData(fileId, newData);
 
         // 휴지통에 보관 (10초 실행취소가 지나도 나중에 복구 가능)
-        if (targetFile.name) {
-            // 같은 시각으로 묶인 문장은 묶음 안 순서를 같이 적어 둔다 → 되살릴 때 제자리(trashUtils#withTieHints)
-            addToTrash(targetFile.name, targetFile.size, withTieHints(prevData, deletedItems, getTrash(targetFile.name, targetFile.size)));
-            if (onTrashChange) onTrashChange();
-        }
+        // 같은 시각으로 묶인 문장은 묶음 안 순서를 같이 적어 둔다 → 되살릴 때 제자리(trashUtils#withTieHints)
+        const undo = makeEditUndo(fileId, targetFile, { removed: deletedItems, before: prevData }, deletedItems, '삭제를 취소했습니다.');
+        toTrash(targetFile, withTieHints(prevData, deletedItems, getTrash(targetFile.name, targetFile.size)), undo);
         persistEdit(targetFile, newData);
 
         if (showToast) showToast({
             message: `${idxSet.size}개 문장 삭제됨`,
             type: 'success',
-            action: { label: '실행취소', onClick: makeEditUndo(fileId, targetFile, { removed: deletedItems, before: prevData }, deletedItems, '삭제를 취소했습니다.') },
+            action: { label: '실행취소', onClick: undo },
             duration: 10000, // 되돌릴 시간 여유
         });
         if (wasAnalyzing && apiKey && newData.some(d => !d.isAnalyzed && !d.analysisFailed)) {
@@ -2221,10 +2241,7 @@ export const useMediaAnalysis = ({
         if (refreshCacheKeys) refreshCacheKeys();
         cloudSaveMeta(targetFile, clean, status, null, 0).catch(e => console.warn('[Cloud] 복구 반영 실패:', e));
 
-        if (targetFile.name) {
-            removeFromTrash(targetFile.name, targetFile.size, items);
-            if (onTrashChange) onTrashChange();
-        }
+        fromTrash(targetFile, items);
         if (showToast) showToast({ message: `${toAdd.length}개 문장 복구됨`, type: 'success' });
         // 분석 없이 보관된 문장(나누기로 잘라낸 조각 등)은 복구 즉시 분석한다 — 안 하면 스피너만 돈다
         if (apiKey && toAdd.some(it => !it.isAnalyzed)) runStage2(fileId, targetFile, clean, apiKey, stage2Model);
@@ -2255,10 +2272,7 @@ export const useMediaAnalysis = ({
         if (pend) for (const a of change.added || []) pend.seconds.delete(a.seconds);
         commitData(fileId, data);
         persistEdit(targetFile, data);
-        if (targetFile.name && trashed.length) {
-            removeFromTrash(targetFile.name, targetFile.size, trashed);
-            if (onTrashChange) onTrashChange();
-        }
+        fromTrash(targetFile, trashed);
         if (showToast) showToast({ message, type: 'success' });
         // 멈춘 재분석에 다른 문장(편집과 무관한 미분석분)이 있었으면 이어서
         if (apiKey && data.some(d => !d.isAnalyzed && !d.analysisFailed)) runStage2(fileId, targetFile, data, apiKey, stage2Model);
@@ -2295,17 +2309,15 @@ export const useMediaAnalysis = ({
         // 자른 조각(정리된 대본 기준 — 시각이 소수 둘째 자리로 맞춰진다)
         const pieceKeys = new Set(sanitizeData(result.changed.map(i => result.data[i]), 0).map(lineKey));
         const pieces = clean.filter(d => pieceKeys.has(lineKey(d)));
-        if (targetFile.name && result.trashed.length) {
-            addToTrash(targetFile.name, targetFile.size, result.trashed);
-            if (onTrashChange) onTrashChange();
-        }
+        const undo = makeEditUndo(fileId, targetFile, { removed: [prevData[idx]], added: pieces, before: prevData }, result.trashed, '자르기를 취소했습니다.');
+        toTrash(targetFile, result.trashed, undo);
         persistEdit(targetFile, clean);
 
         const label = mode === 'dropHead' ? '앞부분을 지웠어요' : mode === 'dropTail' ? '뒷부분을 지웠어요' : '두 문장으로 나눴어요';
         if (showToast) showToast({
             message: `${label}. 다시 분석 중...`,
             type: 'success',
-            action: { label: '실행취소', onClick: makeEditUndo(fileId, targetFile, { removed: [prevData[idx]], added: pieces, before: prevData }, result.trashed, '자르기를 취소했습니다.') },
+            action: { label: '실행취소', onClick: undo },
             duration: 10000,
         });
         // 끝이 잘려 대사 끝이 빈 조각은 다시 찾는다. 예전엔 비운 채로 둬서 '대사만'이 그 뒤를 못 건너뛰었다(2026-11-19 재현).
@@ -2382,15 +2394,13 @@ export const useMediaAnalysis = ({
         const before = live();
         const { data: merged, removed } = replaceRange(before, start, end, fresh);
         const clean = land(merged);
-        if (targetFile.name && removed.length) {
-            addToTrash(targetFile.name, targetFile.size, removed);
-            if (onTrashChange) onTrashChange();
-        }
+        const undo = makeEditUndo(fileId, targetFile, { removed, added: sanitizeData(fresh, duration), before }, removed, '구간 다시 전사를 취소했습니다.');
+        toTrash(targetFile, removed, undo);
         persistEdit(targetFile, clean);
         if (showToast) showToast({
             message: `구간 다시 전사 완료: ${removed.length}개 → ${fresh.length}개 문장. 분석 진행 중...`,
             type: 'success',
-            action: { label: '실행취소', onClick: makeEditUndo(fileId, targetFile, { removed, added: sanitizeData(fresh, duration), before }, removed, '구간 다시 전사를 취소했습니다.') },
+            action: { label: '실행취소', onClick: undo },
             duration: 10000,
         });
         queueFreshSpeechEnds(fileId, targetFile, before, clean, fresh, duration);
@@ -2501,14 +2511,12 @@ export const useMediaAnalysis = ({
         });
         const added = sanitizeData(fresh.filter(l => !before.includes(l)), duration);
         const clean = land(replaceRange(before, from, to, fresh).data);
-        if (targetFile.name && left.length) {
-            addToTrash(targetFile.name, targetFile.size, left);
-            if (onTrashChange) onTrashChange();
-        }
+        const undoEdit = makeEditUndo(fileId, targetFile, { removed: [...left, ...moved], added, before }, left, '바꾸기를 취소했어요.');
+        const undo = () => { undoEdit(); noteBack(); };
+        toTrash(targetFile, left, undo);
         dismissGapNote(fileId, note);
         persistEdit(targetFile, clean);
-        const undo = makeEditUndo(fileId, targetFile, { removed: [...left, ...moved], added, before }, left, '바꾸기를 취소했어요.');
-        tell('다시 들은 글로 바꿨어요.', 'success', () => { undo(); noteBack(); });
+        tell('다시 들은 글로 바꿨어요.', 'success', undo);
         queueFreshSpeechEnds(fileId, targetFile, before, clean, added, duration);
         runStage2(fileId, targetFile, clean, apiKey, stage2Model);
     };

@@ -1,6 +1,10 @@
-// [문장 휴지통] 삭제한 대본 문장을 파일별로 localStorage에 보관해 나중에 복구할 수 있게 한다.
-// 6초 실행취소가 지나도 여기서 개별/전체 복구가 가능하다.
+// [문장 휴지통] 삭제한 대본 문장을 파일별로 보관해 나중에 복구할 수 있게 한다.
+// 실행취소 시간이 지나도 여기서 개별/전체 복구가 가능하다.
 // 키: miniapp_trash_{파일명}_{크기}, 값: 삭제된 문장 객체 배열(최신이 앞).
+// 저장은 대본과 같은 코드(utils/scriptStore)로, 따로 둔 DB에 한다. 예전엔 좁은 localStorage라 꽉 차면 지운 문장이 말없이 안 남았다.
+// 같은 DB에 섞지 않는 까닭: 옛 판으로 되돌리면 휴지통이 대본 목록에 나온다.
+// 경위는 docs/작업기록.md 「휴지통도 새 저장 칸으로 (2027-01-02)」.
+import { createScriptStore, isQuotaError } from './scriptStore';
 
 const TRASH_PREFIX = 'miniapp_trash_';
 const MAX_TRASH = 300; // 파일당 보관 상한(폭주 방지)
@@ -81,49 +85,75 @@ export function mergeRestored(cur, toAdd) {
     return out;
 }
 
+// ── 저장 칸 ──
+const parse = (raw) => { try { const a = JSON.parse(raw); return Array.isArray(a) ? a : null; } catch { return null; } };
+// 옛 칸의 휴지통을 어디까지 봤나 = 그 안에서 가장 나중에 지운 시각
+const stamp = (raw) => String(Math.max(0, ...(parse(raw) || []).map(it => it?._trashedAt || 0)));
+// 옛 칸에 새로 들어온 문장(옛 판 탭, 새 칸을 못 연 날)만 새 칸 휴지통 앞에 더한다. 이미 본 것은 되살렸거나 비운 것일 수 있어 다시 넣지 않는다.
+// 더할 것이 없으면 null
+const mergeTrash = (raw, old, src) => {
+    const cur = parse(raw) || [];
+    const has = new Set(cur.map(sentenceKey));
+    const late = (parse(old) || []).filter(it => (src === null || (it?._trashedAt || 0) > Number(src)) && !has.has(sentenceKey(it)));
+    return late.length ? JSON.stringify([...late, ...cur].slice(0, MAX_TRASH)) : null;
+};
+// 켤 때 정하는 규칙(뜻은 scriptStore#decideScript와 같고, 'ask' 자리에서 묻지 않고 합친다)
+const decideTrash = (old, rec) => {
+    if (!rec) return 'copy';
+    const mine = rec.del ? 'gone' : 'keep';
+    if (old == null || !parse(old)) return mine;
+    if (!rec.edited) return rec.raw === old ? 'keep' : 'copy';
+    return mergeTrash(rec.raw, old, rec.src) === null ? mine : 'ask';
+};
+// 쪽지·표시 이름은 휴지통 접두사(miniapp_trash_)로 시작하면 안 된다 — 휴지통으로 센다
+const store = createScriptStore({ kind: {
+    tag: '휴지통 저장', db: 'MediaSmartTrashDB', channel: 'miniapp_trash', prefix: TRASH_PREFIX,
+    note: 'miniapp_trashbox_wip_', flag: 'miniapp_trashbox_store', stamp, decide: decideTrash, merge: mergeTrash,
+} });
+export const initTrashStore = store.init;
+export const flushTrash = store.flush;
+export const closeTrashStore = store.close;
+export const trashReport = store.report;
+// 켠 직후 사용자에게 알릴 것(없으면 null)
+export const trashNotice = () => (store.report().lost || store.report().unreadable.length
+    ? '지운 문장 휴지통을 다 읽지 못했어요. 앱을 완전히 껐다가 다시 켜 주세요.' : null);
+
+// 아래 쓰기는 모두 화면에는 바로 반영되고, 다 적힌 결과를 약속(Promise)으로 준다: { ok } — 실패를 말없이 넘기지 말 것.
+const put = (key, list) => {
+    try { return store.write(key, JSON.stringify(list)) ?? Promise.resolve({ ok: true }); }
+    catch (e) { console.warn('[Trash] 저장 실패:', e); return Promise.resolve({ ok: false, reason: isQuotaError(e) ? 'quota' : 'error' }); }
+};
+const drop = (key) => {
+    try { return store.remove(key); }
+    catch (e) { console.warn('[Trash] 비우기 실패:', e); return Promise.resolve({ ok: false, reason: 'error' }); }
+};
+
 export const getTrash = (name, size) => {
-    try {
-        const raw = localStorage.getItem(keyFor(name, size));
-        const arr = raw ? JSON.parse(raw) : [];
-        return Array.isArray(arr) ? arr : [];
-    } catch {
-        return [];
-    }
+    try { return parse(store.read(keyFor(name, size))) || []; } catch { return []; }
 };
 
 // 삭제된 문장들을 휴지통에 추가(중복은 건너뜀, 최신이 앞).
 export const addToTrash = (name, size, items) => {
-    if (!items || items.length === 0) return;
     const cur = getTrash(name, size);
     const seen = new Set(cur.map(sentenceKey));
     const add = [];
-    for (const it of items) {
+    for (const it of items || []) {
         const k = sentenceKey(it);
         if (!seen.has(k)) { seen.add(k); add.push({ ...it, _trashedAt: Date.now() }); }
     }
-    if (add.length === 0) return;
-    let next = [...add, ...cur];
-    if (next.length > MAX_TRASH) next = next.slice(0, MAX_TRASH);
-    try { localStorage.setItem(keyFor(name, size), JSON.stringify(next)); }
-    catch (e) { console.warn('[Trash] 저장 실패:', e); }
+    if (add.length === 0) return Promise.resolve({ ok: true });
+    return put(keyFor(name, size), [...add, ...cur].slice(0, MAX_TRASH));
 };
 
 // 복구 등으로 특정 문장들을 휴지통에서 제거.
 export const removeFromTrash = (name, size, items) => {
     const rm = new Set((items || []).map(sentenceKey));
-    if (rm.size === 0) return;
-    const next = getTrash(name, size).filter(it => !rm.has(sentenceKey(it)));
-    try { localStorage.setItem(keyFor(name, size), JSON.stringify(next)); }
-    catch (e) { console.warn('[Trash] 갱신 실패:', e); }
+    if (rm.size === 0) return Promise.resolve({ ok: true });
+    return put(keyFor(name, size), getTrash(name, size).filter(it => !rm.has(sentenceKey(it))));
 };
 
-export const clearTrash = (name, size) => {
-    try { localStorage.removeItem(keyFor(name, size)); }
-    catch (e) { console.warn('[Trash] 비우기 실패:', e); }
-};
+// 휴지통을 두 칸에서 모두 비운다
+export const clearTrash = (name, size) => drop(keyFor(name, size));
 
 // 대본 키(`이름_크기`)로 그 대본의 휴지통을 지운다 — '이 기기의 대본 전부 지우기'용
-export const clearTrashById = (fileKey) => {
-    try { localStorage.removeItem(`${TRASH_PREFIX}${fileKey}`); }
-    catch (e) { console.warn('[Trash] 비우기 실패:', e); }
-};
+export const clearTrashById = (fileKey) => drop(`${TRASH_PREFIX}${fileKey}`);

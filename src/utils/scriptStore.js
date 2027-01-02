@@ -9,16 +9,18 @@
 // [새 칸을 못 쓸 때] init이 mode 'ls'로 끝나고, 예전과 똑같이 localStorage를 바로 읽고 쓴다.
 // [비워짐] 어떤 대본이 있었는지 목록(LIST)을 localStorage에 적어 두고, 켤 때 새 칸에 없으면 알린다(lost).
 // [따로 고친 글] 새 칸과 옛 칸에서 따로 고쳤으면 새 칸 글을 보여 주고, 옛 칸 글은 KEPT에 남겨 어느 것을 쓸지 묻는다(asides·pickAside).
+// [휴지통] 지운 문장의 휴지통도 같은 코드로 따로 둔 DB에 넣는다(utils/trashUtils가 kind를 넘긴다). 대본과 다른 것은 아래 SCRIPT_KIND 설명에.
 // 자세한 경위는 docs/작업기록.md 「대본 저장 칸 (2027-01)」.
 
 export const SCRIPT_PREFIX = 'gemini_analysis_';
-const DB_NAME = 'MediaSmartScriptsDB';
 const STORE = 'scripts'; // { key, raw, rev, edited, src, del, at }
 const KEPT = 'kept';     // 따로 고친 글 { key, raw, at, done } — done이 없으면 아직 안 고른 것. 고른 뒤에도 지우지 않는다
 // 급할 때 적어 두는 쪽지: 새 칸에 다 못 적었는데 앱이 숨거나, 새 칸 쓰기가 실패했을 때. 다음에 켤 때 새 칸에 옮겨 적는다.
 // 접두사가 대본 키와 달라야 한다 — 옛 판이 대본으로 세지 않게.
 const NOTE_PREFIX = 'miniapp_script_wip_';
-const MOVED_FLAG = 'miniapp_script_store'; // 새 칸을 써 본 적이 있는 기기인가
+// 무엇을 담는 칸인지: note = 쪽지 접두사, flag = 새 칸을 써 본 적이 있는 기기인가.
+// 휴지통은 stamp·decide·merge를 더 준다: 두 칸에 따로 들어간 것을 묻지 않고 합친다(merge). 그래서 목록·없어짐 알림·KEPT·이어 적기는 안 쓴다.
+const SCRIPT_KIND = { tag: '대본 저장', db: 'MediaSmartScriptsDB', channel: 'miniapp_scripts', prefix: SCRIPT_PREFIX, note: NOTE_PREFIX, flag: 'miniapp_script_store' };
 const LIST = 'miniapp_script_list'; // 새 칸에 다 적힌 대본 { "{이름}_{크기}": 새 칸에서 고친 글의 savedAt, 옮긴 그대로면 0 }
 const LOST = 'miniapp_script_lost'; // 새 칸이 비워져 없어진 대본(사용자가 안내를 닫을 때까지) { gone: [], back: [] }
 // 새 칸도 쪽지도 꽉 차 옛 칸 자리에 적은 글의 지문. 새 칸 글에서 이어 고친 것이라 '따로 고친 글'로 묻지 않는다
@@ -97,11 +99,14 @@ const txDone = (tx) => new Promise((resolve, reject) => {
 });
 
 export function createScriptStore({
+    kind = SCRIPT_KIND,
     idb = () => globalThis.indexedDB,
     ls = () => globalThis.localStorage,
-    channel = () => (typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('miniapp_scripts')),
+    channel = () => (typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(kind.channel)),
     openMs = 5000, loadMs = 30000, writeMs = 15000,
 } = {}) {
+    const { tag, prefix: PREFIX, note: NOTE, merge } = kind;
+    const { stamp = fingerprint, decide = decideScript } = kind; // stamp = 옛 칸의 것을 어디까지 봤나(src)
     let mode = 'ls';         // 'idb'로 바뀌기 전에는 예전 그대로(시험·새 칸을 못 쓰는 기기)
     let db = null;
     let bc = null;
@@ -122,14 +127,14 @@ export function createScriptStore({
     // ── 쪽지 ──
     const writeNote = (key, { rev, raw, del }) => {
         try {
-            ls().setItem(NOTE_PREFIX + key, `${JSON.stringify({ rev, del: !!del })}\n${raw ?? ''}`);
+            ls().setItem(NOTE + key, `${JSON.stringify({ rev, del: !!del })}\n${raw ?? ''}`);
             notes.set(key, rev);
             return true;
         } catch { return false; }
     };
     const readNote = (key) => {
         try {
-            const s = ls().getItem(NOTE_PREFIX + key);
+            const s = ls().getItem(NOTE + key);
             const cut = s.indexOf('\n');
             const { rev, del } = JSON.parse(s.slice(0, cut));
             return { rev, del, raw: del ? null : s.slice(cut + 1) };
@@ -137,7 +142,7 @@ export function createScriptStore({
     };
     const dropNote = (key) => {
         notes.delete(key);
-        try { ls().removeItem(NOTE_PREFIX + key); } catch { /* 다음에 켤 때 rev를 보고 버린다 */ }
+        try { ls().removeItem(NOTE + key); } catch { /* 다음에 켤 때 rev를 보고 버린다 */ }
     };
 
     // ── 대본 목록(비워졌는지 알아보는 용) ──
@@ -146,6 +151,7 @@ export function createScriptStore({
     const idOf = (key) => key.slice(SCRIPT_PREFIX.length);
     // 새 칸에 다 적힌 뒤에만 부른다 — 먼저 적으면 쓰는 도중 꺼졌을 때 '없어졌다'고 잘못 알린다. 지울 때(at = null)는 먼저 뺀다
     const listScript = (key, at) => {
+        if (merge) return;
         const list = readJson(LIST) || {}, id = idOf(key);
         if (at === null ? !(id in list) : list[id] === at) return;
         if (at === null) delete list[id]; else list[id] = at;
@@ -172,7 +178,7 @@ export function createScriptStore({
 
     // ── 새 칸 ──
     const openDb = () => withTimeout(new Promise((resolve, reject) => {
-        const req = idb().open(DB_NAME, 1);
+        const req = idb().open(kind.db, 1);
         req.onupgradeneeded = () => {
             made = true;
             req.result.createObjectStore(STORE, { keyPath: 'key' });
@@ -230,11 +236,11 @@ export function createScriptStore({
             bc?.postMessage(key);
             return { ok: true };
         }
-        console.warn('[대본 저장] 새 칸에 못 적음:', err);
+        console.warn(`[${tag}] 새 칸에 못 적음:`, err);
         if (writeNote(key, rec)) return { ok: true, held: true };
         // 쪽지 자리도 없으면 옛 칸의 그 대본 자리에 덮어쓴다(다음에 켤 때 더 최근이라 이쪽을 쓴다).
         // 그 자리의 글이 아직 KEPT에 못 남긴 '따로 고친 글'이면 하나뿐인 사본이다 → 덮지 않고 실패라고 말한다
-        if (!del) try {
+        if (!del && !merge) try {
             if (canCover(key, rec.src)) {
                 ls().setItem(key, raw);
                 const is = fingerprint(raw);
@@ -289,7 +295,7 @@ export function createScriptStore({
         try {
             const box = db.transaction(KEPT, 'readwrite').objectStore(KEPT);
             for (const k of open) { k.done = true; box.put({ key, raw: k.raw, at: k.at, done: true }, k.id); }
-        } catch (e) { console.warn('[대본 저장] 지운 대본의 따로 고친 글 표시를 못 바꿈:', e); }
+        } catch (e) { console.warn(`[${tag}] 지운 대본의 따로 고친 글 표시를 못 바꿈:`, e); }
     };
     // 사용자가 고름. useKept면 남겨 둔 글을 쓰고 쓰던 글을 KEPT에 더한다. KEPT에서는 어느 쪽도 지우지 않는다
     const pickAside = async (id, useKept) => {
@@ -328,14 +334,28 @@ export function createScriptStore({
             bc?.postMessage(key);
             return { ok: true };
         } catch (e) {
-            console.warn('[대본 저장] 고른 글을 못 적음(두 글 모두 그대로):', e);
+            console.warn(`[${tag}] 고른 글을 못 적음(두 글 모두 그대로):`, e);
             return fail;
         }
+    };
+    // ── 휴지통: 옛 칸에 따로 들어간 것을 새 칸에 합친다 ──
+    const mergeOld = async (key, old) => {
+        const tx = db.transaction(STORE, 'readwrite', { durability: 'strict' });
+        const done = txDone(tx);
+        done.catch(() => {});
+        let rec = await reqDone(tx.objectStore(STORE).get(key));
+        const raw = merge(rec.del ? null : rec.raw, old, rec.src);
+        if (raw !== null) { // null = 다른 창이 먼저 합쳤다
+            rec = { ...rec, raw, rev: nextRev(), edited: true, src: stamp(old), del: false, at: Date.now() };
+            tx.objectStore(STORE).put(rec);
+        }
+        await done;
+        return rec;
     };
     const getRec = (key) => reqDone(db.transaction(STORE).objectStore(STORE).get(key));
 
     const load = async (usedBefore) => {
-        const list = readJson(LIST); // 새 칸보다 먼저 읽는다 — 나중에 읽으면 그사이 다른 창이 만든 대본을 없어진 것으로 본다
+        const list = merge ? {} : readJson(LIST); // 새 칸보다 먼저 읽는다 — 나중에 읽으면 그사이 다른 창이 만든 대본을 없어진 것으로 본다
         const keys = await reqDone(db.transaction(STORE).objectStore(STORE).getAllKeys());
         const recs = new Map();
         const store = db.transaction(STORE).objectStore(STORE);
@@ -346,33 +366,33 @@ export function createScriptStore({
         });
 
         // 쪽지 먼저: 새 칸보다 나중 것만 적용한다
-        for (const k of lsKeys(NOTE_PREFIX)) {
-            const key = k.slice(NOTE_PREFIX.length);
+        for (const k of lsKeys(NOTE)) {
+            const key = k.slice(NOTE.length);
             const note = readNote(key);
             const was = recs.get(key);
             if (!note || note.rev <= (was?.rev ?? 0)) { dropNote(key); continue; }
             lastRev = Math.max(lastRev, note.rev);
             const old = ls().getItem(key);
-            const rec = { key, raw: note.raw, del: note.del, rev: note.rev, edited: true, src: was?.src ?? (note.del || old == null ? null : fingerprint(old)), at: note.rev };
+            const rec = { key, raw: note.raw, del: note.del, rev: note.rev, edited: true, src: was?.src ?? (note.del || old == null ? null : stamp(old)), at: note.rev };
             recs.set(key, rec);
             notes.set(key, note.rev);
-            try { await putIfSame(rec, was); dropNote(key); } catch (e) { console.warn('[대본 저장] 쪽지를 새 칸에 못 옮김(쪽지는 그대로 둠):', e); }
+            try { await putIfSame(rec, was); dropNote(key); } catch (e) { console.warn(`[${tag}] 쪽지를 새 칸에 못 옮김(쪽지는 그대로 둠):`, e); }
         }
 
         // 목록이 없는데(이 기능 전) 써 본 적이 있는 새 칸이 비어 있었으면, 이름은 몰라도 비워진 것은 안다
         const lost = list ? findLost(list, recs) : (usedBefore && made ? {} : null);
 
         // 옛 칸 → 새 칸. 적고, 다시 읽어 글자까지 견주고, 맞은 것만 새 칸 것을 쓴다
-        const oldKeys = lsKeys(SCRIPT_PREFIX);
+        const oldKeys = lsKeys(PREFIX);
         const moving = [], asking = [];
         for (const key of oldKeys) {
             const old = ls().getItem(key);
-            if (report.unreadable.includes(key)) { mem.set(key, { raw: old, rev: 0, src: fingerprint(old) }); continue; }
+            if (report.unreadable.includes(key)) { mem.set(key, { raw: old, rev: 0, src: stamp(old) }); continue; }
             const was = recs.get(key);
-            const act = decideScript(old, was, was?.edited && readJson(CARRY_PREFIX + key)?.is === fingerprint(old));
+            const act = decide(old, was, was?.edited && readJson(CARRY_PREFIX + key)?.is === fingerprint(old));
             if (act === 'ask') asking.push({ key, old });
             if (act !== 'copy') continue;
-            const src = fingerprint(old);
+            const src = stamp(old);
             mem.set(key, { raw: old, rev: 0, src }); // 확인될 때까지는 옛 칸 것을 쓴다
             recs.delete(key);
             moving.push({ key, was, rec: { key, raw: old, rev: nextRev(), edited: false, src, del: false, at: Date.now() } });
@@ -390,19 +410,22 @@ export function createScriptStore({
                 mem.set(m.key, { raw: back.raw, rev: back.rev, src: back.src });
                 report.copied++;
             } catch (e) {
-                console.warn('[대본 저장] 못 옮김(옛 칸 것을 계속 쓴다):', m.key, e);
+                console.warn(`[${tag}] 못 옮김(옛 칸 것을 계속 쓴다):`, m.key, e);
                 report.failed.push(m.key);
             }
         }));
         for (const { key, old } of asking) {
             // 못 남겨도 옛 칸에 그대로 있다 → 다음에 켤 때 다시 한다
-            try { recs.get(key).src = await setAside(key, old); } catch (e) { console.warn('[대본 저장] 따로 고친 글을 못 남김:', e); }
+            try {
+                if (merge) recs.set(key, await mergeOld(key, old)); else recs.get(key).src = await setAside(key, old);
+            } catch (e) { console.warn(`[${tag}] 따로 고친 글을 못 남김:`, e); }
         }
-        try { await loadKept(); } catch (e) { console.warn('[대본 저장] 따로 고친 글을 못 읽음:', e); }
+        try { await loadKept(); } catch (e) { console.warn(`[${tag}] 따로 고친 글을 못 읽음:`, e); }
         for (const [key, r] of recs) if (!r.del) mem.set(key, { raw: r.raw, rev: r.rev, src: r.src });
         report.matched = oldKeys.filter(k => mem.get(k)?.raw === ls().getItem(k)).length;
         report.total = mem.size;
 
+        if (merge) return;
         // 없어진 것을 적어 둔 뒤에만 목록을 새로 쓴다 — 못 적었으면 다음에 켤 때 다시 알아본다
         if (lost && !saveLost(lost)) return;
         const now = readJson(LIST) || {}; // 그사이 다른 창이 더한 것은 남긴다
@@ -420,7 +443,7 @@ export function createScriptStore({
             if (rec.del) mem.delete(key); else mem.set(key, { raw: rec.raw, rev: rec.rev, src: rec.src });
             await loadKept();
             listeners.forEach(fn => fn());
-        } catch (e) { console.warn('[대본 저장] 다른 창의 변경을 못 읽음:', e); }
+        } catch (e) { console.warn(`[${tag}] 다른 창의 변경을 못 읽음:`, e); }
     };
 
     // 앱이 숨거나 닫힐 때 아직 새 칸에 안 적힌 대본은 쪽지로 남긴다
@@ -429,19 +452,19 @@ export function createScriptStore({
     const init = async () => {
         const t0 = Date.now();
         let usedBefore = false;
-        try { usedBefore = !!ls().getItem(MOVED_FLAG); } catch { /* 저장소 접근 불가 */ }
+        try { usedBefore = !!ls().getItem(kind.flag); } catch { /* 저장소 접근 불가 */ }
         try {
             db = await openDb();
             await withTimeout(load(usedBefore), loadMs, '대본 불러오기');
             mode = 'idb';
             try { bc = channel(); if (bc) bc.onmessage = onOther; } catch { bc = null; }
-            try { ls().setItem(MOVED_FLAG, '1'); } catch { /* 표시일 뿐 */ }
+            try { ls().setItem(kind.flag, '1'); } catch { /* 표시일 뿐 */ }
             if (typeof window !== 'undefined' && window.addEventListener) {
                 window.addEventListener('pagehide', holdPending);
                 document.addEventListener('visibilitychange', () => { if (document.hidden) holdPending(); });
             }
         } catch (e) {
-            console.warn('[대본 저장] 새 칸을 못 써서 옛 칸을 쓴다:', e);
+            console.warn(`[${tag}] 새 칸을 못 써서 옛 칸을 쓴다:`, e);
             mode = 'ls';
             mem.clear();
             db?.close();
@@ -449,7 +472,7 @@ export function createScriptStore({
             report.lost = usedBefore; // 새 칸에 대본이 있는데 못 여는 것일 수 있다 → 화면에 알린다
         }
         report = { ...report, mode, ms: Date.now() - t0 };
-        console.info('[대본 저장]', JSON.stringify({ ...report, failed: report.failed.length, unreadable: report.unreadable.length, asides: kept.filter(k => !k.done).length }));
+        console.info(`[${tag}]`, JSON.stringify({ ...report, failed: report.failed.length, unreadable: report.unreadable.length, asides: kept.filter(k => !k.done).length }));
         return report;
     };
 
@@ -479,12 +502,13 @@ export function createScriptStore({
         asides: () => kept.filter(k => mem.has(k.key) && !sameLines(k.raw, mem.get(k.key).raw)),
         pickAside,
         read: (key) => (mode === 'ls' ? ls().getItem(key) : (mem.get(key)?.raw ?? null)),
-        keys: () => (mode === 'ls' ? lsKeys(SCRIPT_PREFIX) : [...mem.keys()].sort()),
+        keys: () => (mode === 'ls' ? lsKeys(PREFIX) : [...mem.keys()].sort()),
         // 예전 방식(ls)이면 저장 실패를 그 자리에서 던지고 null을 돌려준다. 새 칸이면 다 적힌 뒤의 결과를 약속(Promise)으로 준다.
         write: (key, raw) => {
             if (mode === 'ls') { ls().setItem(key, raw); return null; }
             const rev = nextRev();
-            const src = mem.get(key)?.src ?? null;
+            // 휴지통: 지금 옛 칸이 비었으면 '여기까지 봤다'고 적는다 — 방금 비운 것이 옛 칸에서 되살아나도 합치지 않게
+            const src = mem.get(key)?.src ?? (merge && ls().getItem(key) == null ? String(Date.now()) : null);
             mem.set(key, { raw, rev, src });
             return commit({ key, raw, rev, edited: true, src, del: false, at: Date.now() });
         },
@@ -500,7 +524,7 @@ export function createScriptStore({
             let src = mem.get(key)?.src ?? null;
             try {
                 const old = ls().getItem(key);
-                if (old != null) { src = fingerprint(old); ls().removeItem(key); }
+                if (old != null) { src = stamp(old); ls().removeItem(key); }
             } catch { /* 지운 표시가 대신 막는다 */ }
             mem.delete(key);
             dropAsks(key);

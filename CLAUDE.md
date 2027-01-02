@@ -186,6 +186,7 @@ npx vitest run src/utils/__tests__/speechSegments.test.js   # 파일 하나만
   - **대본을 `localStorage`에서 바로 읽고 쓰지 말 것** — 목록·읽기·쓰기·지우기는 모두 `utils/scriptStore.js`(테스트가 단정). `localStorage`의 대본은 옮기기 전 사본이라 낡았다. 지우거나 덮지 않는다(사용자가 그 대본을 지울 때만 같이).
   - **저장 결과는 `saveCacheEntry(...).done`이 말한다** — `ok: true`만 보고 '저장됨'이라고 알리지 말 것.
   - **새 칸이 비워지면 알리고(`lostScripts`), 두 칸에서 따로 고친 글은 시각으로 고르지 않고 묻는다(`scriptAsides`·`pickScriptAside`).** 대본 목록(`miniapp_script_list`)은 새 칸에 다 적힌 뒤에만 적고, 켤 때는 새 칸보다 먼저 읽는다. 안 고른 글(`kept`)은 지우지 않는다.
+  - **휴지통도 같은 코드로 따로 둔 DB(`MediaSmartTrashDB`)에 넣는다**(「휴지통도 새 저장 칸으로」). 대본 DB에 섞지 말 것. 훅에서는 `toTrash`·`fromTrash`로만 쓴다(못 적으면 알린다).
   - **영상 DB(`MediaSmartAnalyzerDB`)의 버전을 올리지 말 것** — 옛 판으로 되돌리면 영상을 하나도 못 연다.
 - **Media Storage**: IndexedDB (`MediaStore.js`) - 원본 미디어 파일 blob 저장. 캐시 로드 시 미디어 복원에 사용.
 - **순차 분석 큐**: `analysisQueueRef`+`processAnalysisQueue`가 하나씩 끝까지 직렬 처리(`runFullAnalysis({awaitStage2:true})`).

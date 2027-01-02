@@ -87,7 +87,7 @@ import {
   startLineFor, isFirstStop, isLastStop, REPEAT_NOTICE, NO_FAVORITES_NOTICE,
 } from './utils/repeatMode';
 import { mediaStore } from './utils/MediaStore';
-import { getTrash, clearTrash } from './utils/trashUtils';
+import { getTrash, clearTrash, flushTrash, trashNotice } from './utils/trashUtils';
 import { makeRemap, remapIndices } from './utils/lineAnchors';
 import { recoverGate } from './utils/mediaRecover';
 import { lineKey } from './utils/liveMerge';
@@ -144,7 +144,7 @@ const App = () => {
   const [confirmState, setConfirmState] = useState(null);
   // 대본 저장 칸을 못 열었거나 못 읽은 대본이 있으면 켜자마자 알린다(utils/scriptStore)
   const [toastState, setToastState] = useState(() => {
-    const message = scriptStoreNotice();
+    const message = scriptStoreNotice() || trashNotice();
     return message ? { message, type: 'error', duration: 15000 } : null;
   });
 
@@ -870,7 +870,9 @@ const App = () => {
     showConfirm({
       message: '휴지통을 비울까요? 보관된 삭제 문장들이 영구 삭제되어 더는 복구할 수 없습니다.',
       onConfirm: () => {
-        clearTrash(activeFile.file.name, activeFile.file.size);
+        clearTrash(activeFile.file.name, activeFile.file.size).then(r => {
+          if (!r.ok) showToast({ message: '휴지통을 비우지 못했어요. 앱을 껐다가 켠 뒤 다시 비워 주세요.', type: 'error' });
+        });
         setTrashNonce(n => n + 1);
         setShowTrash(false);
       },
@@ -1149,7 +1151,7 @@ const App = () => {
   // '새 버전 새로고침' — 작업 중이면 먼저 묻는다. 예전엔 전사 중에 눌러도 바로 새로고침돼 전사가 처음부터 다시 됐다(비용도 다시).
   // 분석(번역·풀이)만 도는 중이면 묻지 않는다 — 묶음마다 저장되고, 다시 열면 남은 문장을 이어서 분석한다.
   const handleUpdateReload = () => {
-    const reload = () => flushScripts().finally(() => window.location.reload()); // 적히는 중인 대본이 있으면 마저 적고
+    const reload = () => Promise.allSettled([flushScripts(), flushTrash()]).then(() => window.location.reload()); // 적히는 중인 대본·휴지통이 있으면 마저 적고
     const ask = (message) => showConfirm({ message, confirmText: '새로고침', danger: true, onConfirm: reload });
     if (files.some(f => f.isAnalyzing)) {
       ask('지금 받아쓰는 중이에요. 새로고침하면 받아쓰기가 처음부터 다시 되고 비용도 다시 듭니다. 받아쓰기가 끝난 뒤에 눌러도 돼요. 그래도 새로고침할까요?');
