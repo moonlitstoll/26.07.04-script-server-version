@@ -22,7 +22,7 @@ import { isOffline, OFFLINE_MESSAGE } from '../utils/online';
 import { pickLineModels, batchesByModel, stampCarry, usableCarry } from '../utils/lineModels';
 import { missingWordCount, shouldAdoptMissingRetry, isLumpedAnalysis, shouldAdoptSplitRetry } from '../utils/analysisCoverage';
 import { askSuspects, applySuspectMarks, checkFailNotice, listensTwice, LISTEN_MODEL } from '../services/suspectCheck';
-import { applyEdits, fixLeads, marksLeft } from '../utils/settleTalk';
+import { applyEdits, fixLates, fixLeads, marksLeft } from '../utils/settleTalk';
 import { wordList, patchPlaces, quietPlaces, needsNote, applyFills, dropForeign, PATCH_MAX_SEC } from '../utils/patchTalk';
 import { listenFlagsCovered, canCompare } from '../utils/transcriptDiff';
 import { choiceItems, pickedBlocks, gapPlan } from '../utils/retranscribeChoice';
@@ -884,8 +884,10 @@ export const useMediaAnalysis = ({
                 if (comparable) rescued += await patchMissing(firstLines, againLines, fresh, words, clips);
                 // 시각은 맨 끝에 옮긴다(위 단계들은 처음 시각으로 문장을 찾는다)
                 const live = comparable && !signal.aborted ? nowLines() : null;
-                const { data: timed, moved } = live ? fixLeads(live, lines, words, againLines) : { moved: 0 };
-                if (moved) { rescued += moved; landLines(timed, gapNotesNow(idNow(), sourceFile)); }
+                if (live) {
+                    const lead = fixLeads(live, lines, words, againLines), late = fixLates(lead.data, lines, lines.map(spansOf || (() => null)), words, againLines);
+                    if (lead.moved + late.moved) { rescued += lead.moved + late.moved; landLines(late.data, gapNotesNow(idNow(), sourceFile)); }
+                }
             }
             report.failed = null;
         })();

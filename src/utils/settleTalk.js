@@ -146,6 +146,8 @@ export const VOTE = { first: 1, second: 0.95, quick: 0.9, best: 1.5 };
 const SILENCE = 0.5;
 // 한 모델이라도 이만큼 이어서 들은 말을 대본에 안 넣으면, 말없이 버리지 않고 표시한다
 const DROP_WORDS = 5;
+// 글이 이만큼(초) 빈 자리 둘레에서 누가 이만큼 들은 말을 안 넣었으면, 그 빈 시간을 가진 앞 문장에도 표시한다
+const BLANK_SEC = 3, BLANK_WORDS = 3;
 
 /**
  * 한 토막의 결론을 낱말 칸마다 투표로 낸다. aligned = alignSecond의 답, heard = { quick?: 글, best?: 글 }(그 토막만 들은 모델들의 글).
@@ -226,6 +228,7 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
         cells.push(cell);
         t = e;
     }
+    const size = (x) => toks(splitWords(x.text), tok).length;
     // ② 못(대본과 다른 글이 같이 적은 낱말) 사이의 덩이마다 글 하나를 고른다. 칸마다 고른 말을 이은 글도 후보다.
     //   같은 소리를 다르게 적은 두 글이 칸이 어긋나 나란히 들어가는 것을 막는다: 후보마다 모든 글과 얼마나 겹치나를 무게로 더해 가장 큰 것
     for (let n = 0; n < cells.length;) {
@@ -250,22 +253,53 @@ export function settleClip(words, clip, { tok, A: all, B, raws: secondRaws, bloc
                 const win = closest([mine, ...views, mixed]);
                 const who = [mine, ...views].filter(x => x.text === win.text).length;
                 const firm = who >= 2 || (win === mixed && part.every(c => !c.own || [mine, ...views].filter(x => ` ${x.text} `.includes(` ${c.own.text} `)).length >= 2) && !tail && part.every(c => !c.gap));
-                if (win !== mine && win.text !== mine.text) {
+                const { take, hold } = firm || win === mine ? { take: win, hold: false } : unproven(win, { mine, mixed, views, a, b, end: A.length, size });
+                if (hold) dropped(from);
+                else if (win.text !== mine.text) {
                     const raws = win === mixed
                         ? [...part.flatMap(c => [...borrow(c.gap), ...(c.own ? borrow(c.own) : [words[c.word].raw])]), ...borrow(tail)]
-                        : borrow(win);
+                        : borrow(take);
                     out.edits.push({ from, to, raws, sure: firm });
                 }
                 if (!firm) for (let i = from; i < Math.max(to, from + 1); i++) out.alone.push(i);
-                const kept = toks(splitWords(win === mixed ? mixed.text : win.text), tok).length;
+                const kept = size(win);
                 if (views.some(v => v.nums.length - kept >= DROP_WORDS)) dropped(from);
             } else if (part.length && views.length) out.alone.push(...part.map(c => c.word));
         }
         n = m + 1; // 못 앞 사이 칸은 이 덩이가 이미 다뤘다
     }
+    // ③ 길게 빈 자리: 안 넣은 말이 그 둘레에 있으면 빈 시간은 앞 문장의 것이다 → 거기서 [다시 전사]해야 그 말을 듣는다
+    for (let k = Math.max(1, clip.from); k <= Math.min(words.length - 1, clip.to); k++) {
+        if (words[k].s - Math.min(words[k - 1].e, words[k - 1].s + 1.5) < BLANK_SEC) continue;
+        const near = cells.filter(c => Math.abs(c.word - k) <= 3);
+        const placed = new Set(out.edits.filter(e => e.from <= k + 3 && e.to >= k - 3).flatMap(e => e.raws.flatMap(r => tok(r))));
+        const left = (v) => near.reduce((n, c) => n + (v.gap[c.a] || []).filter(x => !placed.has(v.list[x].w)).length, 0);
+        if (voters.some(v => left(v) >= BLANK_WORDS)) out.alone.push(k - 1);
+    }
     out.alone = [...new Set(out.alone)].sort((x, y) => x - y);
     out.edits = out.edits.filter(e => e.raws.join(' ') !== words.slice(e.from, e.to).map(w => w.raw).join(' '));
     return out;
+}
+/**
+ * 한 글만 말한 결론으로 대본의 말이 늘어날 때(없는 말을 넣을 수 있다) 무엇을 넣을지. 실측(2027-01-02, 33편): 세 낱말 넘게 지어낸 말 16 → 10곳, 점수는 그대로.
+ *  - 그 글이 바로 옆 낱말들을 안 들었으면 더 있는 말이 아니라 그 낱말들을 다르게 들은 것이다('lên tiếng hô'를 'lên trên không'으로) → 나란히 넣지 않는다
+ *  - 가장 잘 듣는 모델이 아니면 다른 글도 들은 낱말만 넣는다
+ * @returns {{ take, hold: boolean }} hold = 넣지 않고 표시만
+ */
+function unproven(win, { mine, mixed, views, a, b, end, size }) {
+    const grow = size(win) - size(mine);
+    if (win === mixed || grow <= 0) return { take: win, hold: false };
+    let other = 0;
+    for (let x = b; x < end && win.v.at[x] === null; x++) other++;
+    for (let x = a - 1; x >= 0 && win.v.at[x] === null; x--) other++;
+    if (other && grow <= other + 1) return { take: win, hold: true };
+    if (win.v.id === 'best') return { take: win, hold: false };
+    const own = win.nums.map(n => win.v.list[n].w), shared = new Set();
+    for (const o of [mine, ...views]) {
+        if (o !== win && o.text) for (const [i, , k] of matchingBlocks(own, o.text.split(' '))) for (let q = 0; q < k; q++) shared.add(i + q);
+    }
+    const nums = win.nums.filter((_, i) => shared.has(i));
+    return { take: { ...win, nums }, hold: nums.length <= size(mine) };
 }
 // 고른 낱말들 → 그 글의 글자(한 글자가 낱말 여럿으로 풀렸으면 한 번만)
 const borrow = (x) => (x?.nums || []).map(n => x.v.list[n].i).filter((r, i, all) => r !== all[i - 1]).map(r => x.v.raws[r]);
@@ -428,5 +462,36 @@ export function fixLeads(live, lines, words, second) {
         next[k] = withStart(next[k], Math.round(at * 100) / 100);
         moved++;
     });
+    return { data: next, moved };
+}
+
+const LATE_SEC = 3, TWIN_WORDS = 3;
+const guessed = (sec) => Math.abs(sec * 50 - Math.round(sec * 50)) > 1e-3;
+/**
+ * 몇 초 늦게 찍힌 문장을 당긴다. 받아쓰는 모델이 단어 시각을 못 맞추면 글자 수대로 나눠 찍는데(0.02초 눈금을 벗어난다, 단어의 0.5%), 그때 시작도 4~10초 늦어
+ * 말이 빠진 것처럼 비고 그 문장을 누르면 뒷말이 나왔다. 둘째 글의 시각도 틀릴 때가 있어 다 맞을 때만:
+ *  단어 시각이 어림이고, 바로 앞 문장의 시각이 두 글에서 같고, 둘째 글의 같은 문장이 앞 문장 끝에 바로 붙어 있다. 이어진 문장도 같이 늦었으면 함께 당긴다.
+ * spans = 첫 글 문장마다의 단어 시각(없으면 null), 나머지는 fixLeads와 같다
+ */
+export function fixLates(live, lines, spans, words, second) {
+    const head = (text) => tokens(text).slice(0, TWIN_WORDS).join(' ');
+    const twin = (l) => (tokens(l.text).length < TWIN_WORDS ? null : second.find(s => s.seconds > l.seconds - 15 && s.seconds < l.seconds + 1.5 && head(s.text) === head(l.text)));
+    const lastOf = new Map(words.map(w => [w.line, w]));
+    let next = live, moved = 0, run = 0; // run = 바로 앞 문장이 늦은 초
+    for (let i = 1; i < lines.length; i++) {
+        const l = lines[i], p = lines[i - 1], end = lastOf.get(i - 1), before = run;
+        const marks = spans?.[i] || [], t = marks.filter(([s]) => guessed(s)).length * 2 >= Math.max(1, marks.length) ? twin(l) : null;
+        const late = t ? l.seconds - t.seconds : 0;
+        run = 0;
+        if (late <= LATE_SEC || !end) continue;
+        const pt = twin(p);
+        if (before ? Math.abs(late - before) > 1.5 : !pt || Math.abs(pt.seconds - p.seconds) > 1 || Math.abs(t.seconds - Math.min(end.e, end.s + 1.5)) > 1.5) continue;
+        run = late;
+        const k = next.findIndex(d => d.seconds === l.seconds && splitWords(d.text)[0] === splitWords(l.text)[0]);
+        if (k < 0 || (k > 0 && next[k - 1].seconds >= t.seconds)) continue;
+        if (next === live) next = [...live];
+        next[k] = withStart(next[k], t.seconds);
+        moved++;
+    }
     return { data: next, moved };
 }

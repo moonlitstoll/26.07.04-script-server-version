@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { wordList } from '../patchTalk';
-import { alignSecond, disputes, silences, clipsOf, seat, settleClip, applyEdits, fixLeads, CLIP_MAX_SEC } from '../settleTalk';
+import { alignSecond, disputes, silences, clipsOf, seat, settleClip, applyEdits, fixLeads, fixLates, CLIP_MAX_SEC } from '../settleTalk';
 
 // 대본(첫 글) 줄 → 단어 목록. 문장마다 4초, 문장은 뜻 없는 낱말로 지었다
 const L = (...texts) => texts.map((text, i) => ({ seconds: i * 4, text, o: text, analysis: '옛 분석', speechEnd: i * 4 + 3 }));
@@ -140,6 +140,44 @@ describe('값싼 모델이 먼저 듣고, 편이 안 모이면 더 잘 듣는 �
     });
 });
 
+describe('한 모델만 들은 말로 대본을 늘리지 않는다', () => {
+    const marked = (r) => [...new Set(r.alone.map(i => r.words[i].line))];
+    it('바로 옆 낱말을 안 들은 모델의 말은 그 낱말을 다르게 들은 것이다 — 나란히 넣지 않고 표시한다', () => {
+        // 가장 잘 듣는 모델은 'my old'를 못 듣고 그 자리에서 다른 세 낱말을 들었다. my old는 둘이 같이 들었다
+        const r = run(A, ['The red lamp sits near my bold window.', A[1]], { quick: A[0], best: 'The red lamp sits near tall dark green window. We carry seven' });
+        expect(r.data[0].text).toBe(A[0]);
+        expect(marked(r)).toEqual([0]);
+    });
+    it('가장 잘 듣는 모델이 낱말을 다 들었고 그 사이에 말이 더 있으면 넣는다', () => {
+        const r = run(A, A, 'x');
+        expect(r.edits).toEqual([]);
+        const more = run(A, ['The red lamp sits near by tall door my old window.', A[1]], { quick: A[0], best: 'The red lamp sits near some small green door my old window. We carry seven' });
+        expect(more.data[0].text).toBe('The red lamp sits near some small green door my old window.');
+        expect(more.data[0].suspectMark).toBeTruthy();
+    });
+    it('가장 잘 듣는 모델이 아니면 다른 글도 들은 낱말만 넣는다', () => {
+        const r = run(A, ['The red lamp sits near by the tall green door my old window.', A[1]], { quick: 'The red lamp sits near small green door my old window. We carry seven' });
+        expect(r.data[0].text).toBe('The red lamp sits near green door my old window.');
+        expect(r.data[0].suspectMark).toBeTruthy();
+    });
+    it('문장 사이에서 둘이 서로 다른 말을 들었으면 넣지 않고 앞 문장에 표시한다', () => {
+        const r = run(A, [A[0], 'Green birds sing.', A[1]], { quick: `${A[0]} Blue dogs run. ${A[1]}` });
+        expect(r.data.map(d => d.text)).toEqual(A);
+        expect(marked(r)).toContain(0);
+    });
+    it('길게 빈 자리 뒤에서 들은 말을 안 넣었으면 그 빈 시간을 가진 앞 문장에도 표시한다', () => {
+        const mk = (gap) => {
+            const first = [{ seconds: 0, text: A[0] }, { seconds: 2.4 + gap, text: 'Brilliant.' }, { seconds: 3.2 + gap, text: A[1] }];
+            const words = wordList(first, first.map(l => l.text.split(' ').map((_, i) => [l.seconds + i * 0.3, l.seconds + i * 0.3 + 0.25])), 20);
+            const al = alignSecond(words, L(A[0], 'Brilliant.', 'Green birds sing above.', A[1])), all = [A[0], 'Brilliant.', A[1]].join(' ');
+            const r = clipsOf(words, [...disputes(words, al), ...silences(words, disputes(words, al))].sort((x, y) => x.from - y.from)).map(c => settleClip(words, c, al, { quick: all, best: all }));
+            return [...new Set(r.flatMap(x => x.alone).map(i => words[i].line))];
+        };
+        expect(mk(6)).toContain(0);
+        expect(mk(2)).not.toContain(0);
+    });
+});
+
 describe('들을 토막 묶기', () => {
     const lines = L(...Array.from({ length: 30 }, (_, i) => `a${i} b${i} c${i} d${i}`)), words = wordList(lines, null, 120);
     it('가까운 자리는 한 토막, 먼 자리는 따로', () => {
@@ -252,5 +290,37 @@ describe('채운 말의 줄 나누기와 시각', () => {
         const data = put(4, 'there. Blue blue blue. Green');
         expect(data.map(d => d.text)).toEqual(['The red lamp sits there. Blue blue blue.', 'Green near my old window.', A[1]]);
         expect(data[0].seconds).toBe(0);
+    });
+});
+
+describe('늦게 찍힌 문장 당기기', () => {
+    // 앞 문장은 2.35초에 끝나는데 다음 문장이 9초에 찍혔고, 단어 시각은 글자 수대로 나눈 어림(0.02초 눈금 밖)
+    const lines = [{ seconds: 0, text: A[0] }, { seconds: 9, text: A[1] }, { seconds: 14, text: 'Green birds sing above the tower.' }];
+    const grid = (l) => l.text.split(' ').map((_, i) => [l.seconds + i * 0.3, l.seconds + i * 0.3 + 0.25]);
+    const guess = (l) => l.text.split(' ').map((_, i) => [l.seconds + i * 0.0773, l.seconds + (i + 1) * 0.0773]);
+    const spans = [grid(lines[0]), guess(lines[1]), grid(lines[2])];
+    const second = (t, a = 0) => [{ seconds: a, text: A[0] }, { seconds: t, text: A[1] }, { seconds: 14, text: lines[2].text }];
+    const go = (sp, sec, live = lines) => fixLates(live, lines, sp, wordList(lines, sp, 20), sec);
+    it('둘째 글에서 앞 문장 끝에 바로 붙어 있으면 그 시각으로 당긴다', () => {
+        const { data, moved } = go(spans, second(2.5));
+        expect(moved).toBe(1);
+        expect(data.map(d => d.seconds)).toEqual([0, 2.5, 14]);
+        expect(data[1].s).toBe(data[1].timestamp);
+    });
+    it('단어 시각이 제대로 찍힌 문장은 둘째 글이 달라도 그대로(둘째가 조용한 7초를 건너뛴 실측 사례)', () => {
+        expect(go(spans.map((_, i) => grid(lines[i])), second(2.5)).moved).toBe(0);
+    });
+    it('단어 시각이 없거나, 앞 문장의 시각이 두 글에서 다르거나, 앞 문장 끝에 안 붙었으면 그대로', () => {
+        expect(go([spans[0], null, spans[2]], second(2.5)).moved).toBe(0);
+        expect(go(spans, second(2.5, 1.4)).moved).toBe(0);
+        expect(go(spans, second(5)).moved).toBe(0);
+    });
+    it('이어진 문장도 같은 만큼 늦었으면 함께 당긴다', () => {
+        const sp = [spans[0], spans[1], guess(lines[2])], sec = second(2.5); sec[2].seconds = 7.5;
+        expect(go(sp, sec).data.map(d => d.seconds)).toEqual([0, 2.5, 7.5]);
+    });
+    it('그사이 빈 곳에 말이 채워졌으면 그 앞으로 넘기지 않는다', () => {
+        const live = [lines[0], { seconds: 4, text: 'Wood.' }, lines[1], lines[2]];
+        expect(go(spans, second(2.5), live)).toEqual({ data: live, moved: 0 });
     });
 });
