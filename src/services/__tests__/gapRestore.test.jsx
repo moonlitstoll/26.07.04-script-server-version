@@ -39,6 +39,7 @@ const SCRIPT = [L(90, 'Zoka mivu talen ropi.'), L(94, 'Hanu keto velim dosa.'), 
 const NEW = L(99, 'Sibu rolan feku mida.');
 const SAID = [...SCRIPT, NEW].sort((a, b) => a.seconds - b.seconds);
 const MAYBE = { start: 95.2, end: 104.4, why: 'maybe', had: 0 };
+const WIDE = { ...MAYBE, end: 106, had: 1 }; // 뒤 문장 안까지 덮은 표시
 const OTHER = { start: 200, end: 203, why: 'maybe', had: 0 };
 const KEY = 'gemini_analysis_v.mp4_4';
 
@@ -110,8 +111,8 @@ describe('복구', () => {
         expect(asked).toHaveLength(0);
         const c = shownChoices[0];
         expect(c.fileId).toBe('f');
-        expect(c.oldLines.map(l => [line(l.words), l.sub])).toEqual([['Gabu nolde tirsa wemik.', '번역 104']]);
-        expect(c.newLines.map(l => line(l.words))).toEqual(['[Sibu] [rolan] [feku] [mida.]', 'Gabu nolde tirsa wemik.']);
+        expect(c.oldLines).toEqual([]); // 그대로 두는 옆 문장은 창에 안 나온다
+        expect(c.newLines.map(l => line(l.words))).toEqual(['[Sibu] [rolan] [feku] [mida.]']);
         expect(toasts).toHaveLength(0);
         choose(null); await done;
     });
@@ -130,20 +131,33 @@ describe('복구', () => {
         expect(toasts[0].message).toContain('다시 들은 글로 바꿨어요');
         await vi.waitFor(() => expect(asked.join()).toContain('Sibu rolan feku mida.'));
     });
-    it('잘못 적힌 문장은 다시 들은 글로 바뀌고, 옛 문장은 휴지통에 남는다. 실행취소하면 글·번역·표시가 모두 돌아온다', async () => {
-        answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), NEW, L(104, 'Gabu dralen uske wemik.'));
+    it('뒤 문장이 조금 다르게 들려도 빠진 말만 들어가고 뒤 문장은 글·번역·시각이 그대로다(저장본·휴지통도)', async () => {
+        answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), NEW, L(104, 'Gabu dralen tirsa wemik.'));
         pick = () => 'new';
         const before = app.files[0].data;
         await press();
-        expect(texts()).toEqual(['Zoka mivu talen ropi.', 'Hanu keto velim dosa.', 'Sibu rolan feku mida.', 'Gabu dralen uske wemik.', 'Pari luno bexa wopel girat.', 'Bexa.']);
+        expect(texts()).toEqual(SAID.map(l => l.text));
+        expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(SAID.map(l => l.text));
+        expect(before.every(b => app.files[0].data.some(d => d.seconds === b.seconds && d.text === b.text && d.translation === b.translation && d.isAnalyzed))).toBe(true);
+        expect(getTrash('v.mp4', 4)).toEqual([]);
+        expect(shownChoices[0].oldLines).toEqual([]);
+        expect(shownChoices[0].newLines.map(l => line(l.words))).toEqual(['[Sibu] [rolan] [feku] [mida.]']);
+    });
+    it('빠진 말이 문장 안에 있으면 그 문장이 다시 들은 글로 바뀌고, 옛 문장은 휴지통에 남는다. 실행취소하면 글·번역·표시가 모두 돌아온다', async () => {
+        app.set([{ ...app.files[0], gapNotes: [WIDE, OTHER] }]);
+        answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), NEW, L(104, 'Gabu nolde osan deli ruta tirsa wemik.'));
+        pick = () => 'new';
+        const before = app.files[0].data;
+        await press(WIDE);
+        expect(texts()).toEqual(['Zoka mivu talen ropi.', 'Hanu keto velim dosa.', 'Sibu rolan feku mida.', 'Gabu nolde osan deli ruta tirsa wemik.', 'Pari luno bexa wopel girat.', 'Bexa.']);
         expect(getTrash('v.mp4', 4).map(t => t.text)).toEqual(['Gabu nolde tirsa wemik.']);
         toasts[0].action.onClick();
         expect(app.files[0].data.map(d => [d.seconds, d.text, d.translation, d.isAnalyzed])).toEqual(before.map(d => [d.seconds, d.text, d.translation, d.isAnalyzed]));
         expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(SCRIPT.map(l => l.text));
-        expect(notes()).toEqual([[MAYBE, OTHER], [MAYBE, OTHER]]);
+        expect(notes()[0]).toEqual([WIDE, OTHER]);
         expect(getTrash('v.mp4', 4)).toEqual([]);
     });
-    it('글이 같은 문장의 시각이 밀려 있었으면 번역만 이어 쓰고 시각은 다시 들은 것으로 — 창에서 본 순서대로 들어간다', async () => {
+    it('새 말이 시각이 밀린 문장 뒤에 들렸으면 옛 문장의 시각은 그대로 두고 새 말을 바로 뒤에 넣는다 — 창에서 본 순서대로', async () => {
         answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), L(102.4, 'Gabu nolde tirsa wemik.'), L(103.6, 'Sibu gabu rolan.'));
         pick = () => 'new';
         const before = app.files[0].data;
@@ -151,22 +165,23 @@ describe('복구', () => {
         const got = app.files[0].data.slice(2, 4);
         expect(got.map(d => d.text)).toEqual(['Gabu nolde tirsa wemik.', 'Sibu gabu rolan.']);
         expect(got[0].translation).toBe('번역 104');
-        expect(Math.abs(got[0].seconds - 102.4)).toBeLessThan(0.5);
+        expect(got[0].seconds).toBe(104);
+        expect(got[1].seconds).toBeCloseTo(104.05, 2);
         expect(getTrash('v.mp4', 4)).toEqual([]);
         toasts[0].action.onClick();
         expect(app.files[0].data.map(d => [d.seconds, d.text, d.translation])).toEqual(before.map(d => [d.seconds, d.text, d.translation]));
     });
-    it('끝 문장이 표시 밖에 다르게 들려도 저장본에서 사라지지 않고, 창에 보인 글 그대로 들어간다', async () => {
+    it('끝 문장이 표시 밖에 다르게 들려도 옛 글 그대로 남고, 창에 보인 글 그대로 들어간다', async () => {
         // 표시 끝(104.4) 뒤인 105초에 'wemik'이 'wemika'로 들렸다
         answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), NEW, L(105, 'Gabu nolde tirsa wemika.'));
         pick = () => 'new';
         await press();
-        const want = ['Zoka mivu talen ropi.', 'Hanu keto velim dosa.', 'Sibu rolan feku mida.', 'Gabu nolde tirsa wemika.', 'Pari luno bexa wopel girat.', 'Bexa.'];
+        const want = SAID.map(l => l.text);
         expect(texts()).toEqual(want);
         expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(want);
         const seen = shownChoices[0].newLines.map(l => l.words.map(w => w.text).join(' '));
-        expect(want.join('|')).toContain(seen.join('|'));
-        expect(shownChoices[0].hear.end).toBeGreaterThan(105.5); // [소리 듣기]가 창에 보이는 끝 문장까지 들려준다
+        expect(seen).toEqual(['Sibu rolan feku mida.']);
+        expect(shownChoices[0].hear.end).toBeGreaterThan(100.4); // [소리 듣기]가 창에 보이는 글을 다 들려준다
     });
     it('다시 들은 글에 옆 문장이 없어도 [바꾸기] 뒤에 글·번역·시각이 그대로 남고(저장본도), 휴지통에도 안 간다. 실행취소하면 처음으로 돌아온다', async () => {
         pick = () => 'new';
@@ -304,13 +319,14 @@ describe('복구', () => {
         expect(readCacheMeta(KEY).gapNotes).toEqual([MAYBE, OTHER]);
     });
     it('고르는 사이 그 구간이 바뀌었거나 대본이 닫혔으면 넣지 않는다', async () => {
-        answer = () => SAID;
+        app.set([{ ...app.files[0], gapNotes: [WIDE, OTHER] }]);
+        answer = () => byTime(...SCRIPT.filter(l => l.seconds !== 104), NEW, L(104, 'Gabu nolde osan deli ruta tirsa wemik.'));
         pick = () => { app.set(app.files.map(f => ({ ...f, data: f.data.filter(d => d.seconds !== 104) }))); return 'new'; };
-        await press();
+        await press(WIDE);
         expect(texts()).toEqual(SCRIPT.filter(l => l.seconds !== 104).map(l => l.text));
         expect(toasts.map(t => t.type)).toEqual(['error']);
         pick = () => { app.set([]); return 'new'; };
-        await press();
+        await press(WIDE);
         expect(app.files).toEqual([]);
         expect(parseCacheEntry(KEY).rawData.map(d => d.text)).toEqual(SCRIPT.map(l => l.text));
     });

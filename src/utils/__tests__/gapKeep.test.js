@@ -157,6 +157,138 @@ describe("흐린 점 [다시 전사] → [새 글로 바꾸기]는 고른 문장
     });
 });
 
+describe('빈 곳 바로 뒤의 옛 문장은 글·번역·시각이 그대로다(2027-01-02 사용자 결정 "뒤 문장도 지켜")', () => {
+    /** 뒤 문장이 그대로 남고, 창에는 빠진 말만 나온다 */
+    const only = (data, heard, note, range, want) => {
+        const r = swap(data, heard, note, range);
+        expect(r.stuck).toBe(false);
+        expect([r.old, r.fresh]).toEqual([[], want]);
+        kept(r, ...data);
+        return r;
+    };
+    it('휴대폰: 뒤 문장이 "Indeed, because I didn\'t wonder…" → "It did, because it is known…"으로 다르게 들려도 빠진 문장만 들어간다', () => {
+        const data = [REAPER[0], L(4.44, "Well, well the reaper and binder, binder's a great one, but by god, the one for cutting up the ground and throwing the crop is a powerful one to them."), L(19.8, "Indeed, because I didn't wonder how could it be done at all.")];
+        for (const range of [REAPER_RANGE, null]) {
+            const r = only(data, parse(`impression.@11.33~11.98 ${SAID}`), REAPER_NOTE, range, [MISSING]);
+            expect(r.data.map(d => d.seconds)).toEqual([0.28, 4.44, 13.57, 19.8]);
+        }
+    });
+    it('글이 똑같이 들려도 창에 다시 안 나온다 / 시각이 1초 밀려도 옛 시각 그대로', () => {
+        for (const t of Object.values(SETS)) {
+            const data = [L(94, t.z), L(100, t.A), L(110, t.C), L(114, t.D)], said = [H(94, t.z), H(100, t.A), H(105, t.N), H(110.9, t.C), H(114, t.D)];
+            for (const end of [110, 110.4, 112]) only(data, said, { start: 102.5, end }, { start: 93.5, end: 121 }, [t.N]);
+        }
+    });
+    it('새 말이 뒤 문장과 마침표 없이 한 줄로 붙어 들림: 뒤 문장의 첫 낱말 앞에서 갈라 같은 말이 두 번 나오지 않는다', () => {
+        for (const t of Object.values(SETS)) {
+            const data = [L(94, t.z), L(100, t.A), L(110, t.C), L(114, t.D)], n = t.N.replace('.', '');
+            for (const [glue, c] of [[',', t.C], ['', t.C], ['', t.C.toLowerCase()]]) only(data, [H(94, t.z), H(100, t.A), HW(108, `${n}${glue} ${c}`), H(114, t.D)], { start: 102.5, end: 110 }, { start: 93.5, end: 121 }, [n + glue]);
+        }
+    });
+    it('붙어 들렸는데 뒤 문장의 앞부분까지 다르게 들려 어디서 갈리는지 모르면 바꾸지 않고 안내한다', () => {
+        const t = SETS.영어, data = [L(94, t.z), L(100, t.A), L(110, 'Then the winter came early that year.'), L(114, t.D)];
+        expect(swap(data, [H(94, t.z), H(100, t.A), HW(108, 'Nobody believed him at all when a winter came early that year.'), H(114, t.D)], { start: 102.5, end: 110 }, { start: 93.5, end: 121 })).toMatchObject({ old: null, stuck: true });
+    });
+    it('뒤 문장의 앞이 잘려 있고 빠진 말이 그 안에 있으면 그 문장을 통째로 바꾼다(창에 둘 다 보인다)', () => {
+        for (const [cut, whole] of [['winter came early that year.', 'Nobody believed him when winter came early that year.'], ['đi làm về rất muộn.', 'Hôm nay bố lại đi làm về rất muộn.']]) {
+            const data = [L(100, 'My father bought it.'), L(110, cut), L(114, 'So we sold it.')];
+            const r = swap(data, [H(100, 'My father bought it.'), HW(108.5, whole), H(114, 'So we sold it.')], { start: 102.5, end: 110 }, { start: 93.5, end: 121 });
+            expect([r.old, r.fresh]).toEqual([[cut], [whole]]);
+            kept(r, data[0], data[2]);
+        }
+    });
+    it('뒤 문장이 여러 줄이고 모두 다르게 들려도 하나도 안 바뀐다', () => {
+        for (const t of Object.values(SETS)) {
+            const data = [L(100, t.A), L(110, t.C), L(112.5, t.z), L(115, t.D)], odd = (s) => s.replace(/\S+/, 'Zoka');
+            only(data, [H(100, t.A), H(105, t.N), H(110.2, odd(t.C)), H(112.6, odd(t.z)), H(115.1, odd(t.D))], { start: 102.5, end: 110.4 }, { start: 93.5, end: 121 }, [t.N]);
+        }
+    });
+    it('빈 곳이 대본 맨 끝: 뒤 문장이 없어도 빠진 말만 들어가고, 끝 문장이 다르게 들려도 그대로다', () => {
+        for (const t of Object.values(SETS)) {
+            only([L(94, t.z), L(100, t.A)], [H(94, t.z), H(100, t.A2), H(105, t.N)], { start: 102.5, end: 108 }, { start: 93.5, end: 109 }, [t.N]);
+            only([L(100, t.A), L(110, t.C)], [H(100, t.A), H(105, t.N), H(110.3, t.C2)], { start: 102.5, end: 110 }, { start: 93.5, end: 112 }, [t.N]);
+        }
+    });
+    it('짧고 비슷한 딴말이 다른 때에 들렸으면 뒤 문장으로 치지 않는다(vnar 1396.8 "Cũng không phải." ↔ 2.4초 앞의 "Không phải.")', () => {
+        const data = [L(1391.9, 'Nếu là nó đến bệnh viện có khi nào.'), L(1396.8, 'Cũng không phải.'), L(1399.4, 'Là cả hai họ.')];
+        const r = swap(data, [H(1391.9, data[0].text), H(1394.4, 'Không phải.'), H(1395, 'Là Vãn Tình.'), H(1399.5, 'Là cả hai họ.')], { start: 1394.4, end: 1396.8 }, { start: 1385.4, end: 1405.8 });
+        kept(r, ...data);
+    });
+    it('앞부분이 같은 짧은 새 말이 뒤 문장과 헷갈려도 새 말만 들어간다(eblack 320.2 "A piece of what?"이 두 번 적히던 예)', () => {
+        const data = [L(318.2, 'A wee piece?'), L(319.6, 'A wee piece.'), L(320.6, 'A piece of what?'), L(321.4, 'Piece of piece and cheese.')];
+        const said = [H(318.5, 'A wee piece?'), H(319.9, 'Talen23 wee piece.'), H(320.5, 'A piece.'), H(321, 'A piece of what?'), H(321.8, 'Piece of piece and cheese.')];
+        only(data, said, { start: 320.2, end: 320.6 }, { start: 311.2, end: 329.6 }, ['A piece.']);
+    });
+    it('옛 문장으로 친 말이 많이 다르면 "새로 찾은 말이 없다"고 하지 않고 안내한다(vhue 563.4 "Mần răng là làm thế nào?")', () => {
+        const data = [L(557.2, 'Bài này mần răng.'), L(558.9, 'Bài này mần răng à?'), L(560.7, 'Mình không biết.'), L(561.9, 'Mần răng nghĩa là gì nhỉ?'), L(566.6, 'À mần răng có nghĩa là thế nào?'), L(568.9, 'Tức'), L(569.9, 'tức là Mần răng là làm, mần là làm.')];
+        const said = [H(556.8, data[0].text), H(558.6, data[1].text), H(563.2, 'Mần răng là làm thế nào?'), H(566.3, data[4].text), H(568.6, 'Tức'), H(569.6, data[6].text)];
+        expect(swap(data, said, { start: 563.4, end: 565.7 }, { start: 554.4, end: 574.7 })).toMatchObject({ old: null, stuck: true });
+    });
+    it('새 말의 끝 낱말이 뒤 문장의 낱말과 우연히 이어져도 새 말을 놓치지 않는다(vparty 2341.2 "…over to you." + "What are you…")', () => {
+        const data = [L(2337.9, 'So awesome.'), L(2342.2, 'What are you what are you looking forward to?'), L(2343.7, "Going after that, that's a those are big shoes to fill.")];
+        only(data, [H(2337.8, 'So awesome.'), H(2341, 'Manisha, over to you.'), H(2342.1, 'What are yxu what axe you looking forward to?'), H(2343.6, data[2].text)], { start: 2341.2, end: 2342.2 }, { start: 2332.2, end: 2351.2 }, ['Manisha, over to you.']);
+    });
+    it('뒤 문장이 안 들리고 새 말이 그 문장과 닮았으면, 들은 뒤 문장이 새 말로 한 번 더 적히지 않는다(efilm 3181 "We need you.")', () => {
+        const data = [L(3177, "I'm making more money this week."), L(3181, 'We need you.'), L(3183.2, "Now you're not home because of this company.")];
+        const r = swap(data, [H(3179.6, "We don't need the money."), H(3181.2, 'We neex you.'), H(3183.4, data[2].text)], { start: 3179.1, end: 3181 }, { start: 3170.1, end: 3190 });
+        kept(r, ...data);
+        expect(r.texts.filter(t => /^We nee. you/.test(t))).toHaveLength(1);
+    });
+});
+
+describe('들린 대로 다 넣거나, 못 넣으면 알린다(2027-01-02 검토에서 나온 두 가지)', () => {
+    /** 낱말마다 d초씩 말한 줄 */
+    const HD = (seconds, text, d = 0.2) => { const w = text.split(' '); return { seconds, text, spans: w.map((_, n) => [seconds + n * d, seconds + n * d + d * 0.9]), wordEnd: seconds + w.length * d }; };
+    it('바로 뒤에서 끝말을 되풀이하면 그 말만 들어가고 옛 문장이 두 번 적히지 않는다(vnar 3500 "Đây là ai? / Là ai?")', () => {
+        const data = [L(3499.26, 'Anh dẫn em đi gặp chị ấy.'), L(3509.74, 'Đây là ai?'), L(3511.84, 'Anh hai.'), L(3513.8, 'Chẳng phải anh nói dẫn em đến gặp Tri Dao sao?')];
+        const said = [HD(3496.74, 'Trễ không sao, em đừng kích động, anh dẫn em đi gặp chị ấy.'), HD(3509.74, 'Đây là ai?'), HD(3510.34, 'Là ai?'), HD(3511.7, 'Anh hai.'), HD(3512.82, 'Hai anh em, anh không phải nói dẫn em đi')];
+        for (const end of [3509.74, 3510.4, 3510.9]) {
+            const r = swap(data, said, { start: 3500.06, end }, { start: 3491.06, end: end + 9 });
+            kept(r, ...data);
+            expect(r.texts.filter(t => t === 'Đây là ai?')).toHaveLength(1);
+            expect([r.old, r.fresh]).toEqual([[], ['Là ai?']]);
+        }
+        const en = [L(12, 'We went home early.'), L(20, 'Who is this guy?'), L(25, 'Come with me now.')];
+        const r = swap(en, [HD(12, en[0].text), HD(20, 'Who is this guy?'), HD(20.9, 'This guy?'), HD(25, en[2].text)], { start: 15, end: 20 }, { start: 6, end: 29 });
+        kept(r, ...en);
+        expect([r.old, r.fresh]).toEqual([[], ['This guy?']]);
+    });
+    it('앞 문장의 끝이 덜 들려도 바로 뒤의 짧은 빠진 문장이 앞 문장에 딸려 없어지지 않는다(esub 300 "The other impact is noise.")', () => {
+        const data = [L(92, 'As we add reverberation in a room, that word becomes harder to understand.'), L(97.6, 'Please allow all passengers out of the train.'), L(107.2, 'Please allow all passengers out of the train.')];
+        const r = swap(data, [HD(92, data[0].text, 0.25), HD(97.6, 'Please allow all passengers', 0.25), HD(100.1, 'The other impact is noise.', 0.25), HD(101.9, 'A little bit of noise is okay, but the more noise you have, the more difficult that becomes.'), HD(107.2, data[2].text, 0.25)], { start: 100.1, end: 106.9 }, { start: 91.1, end: 115.9 });
+        kept(r, ...data);
+        expect(r.fresh).toEqual(['The other impact is noise.', 'A little bit of noise is okay, but the more noise you have, the more difficult that becomes.']);
+    });
+    it('노란 줄보다 0.4초 일찍 들린 짧은 말도 창에 나온다(vnar 7078 "Không hoàn toàn.")', () => {
+        const data = [L(69.9, 'Trở về Hổ Cứu tiếp tục làm việc.'), L(76.5, 'Vậy cô coi chương trình này là quảng cáo của Hổ Cứu?'), L(81.7, 'Nhưng suy cho cùng, thứ Hổ Cứu muốn là niềm tin, không phải lưu lượng.')];
+        const r = swap(data, [HD(69.9, data[0].text), HD(76.1, data[1].text, 0.15), HD(78.1, 'Không hoàn toàn.', 0.13), HD(78.8, 'Nó giúp nhiều người nhìn thấy tôi, cũng nhìn thấy Hổ Cứu.'), HD(81.4, 'Deli36 deli39 cho cùng, thứ Hổ Cứu muốn là niềm tin, không phải lưu lượng.')], { start: 78.5, end: 81.7 }, { start: 69.5, end: 90.7 });
+        kept(r, ...data);
+        expect(r.fresh).toEqual(['Không hoàn toàn.', 'Nó giúp nhiều người nhìn thấy tôi, cũng nhìn thấy Hổ Cứu.']);
+    });
+    it('들린 말을 넣지 못하면 나머지만 넣지 않고 안내한다 — 노란 줄이 남는다(efilm 2262 "Taxi!", vnar 2233 "Sao vậy?")', () => {
+        for (const [data, said, note] of [
+            [[L(2260.7, "That's it."), L(2261, 'Get taxi.'), L(2266.5, 'Now give me the keys.')], [HD(2260.7, "That's it."), HD(2261.4, 'Get taxx.'), HD(2263, 'Taxi!'), HD(2264.9, "That's cell phone."), HD(2266.5, 'Now give me the keys.')], { start: 2262.8, end: 2266.5 }],
+            [[L(2227.9, 'Đời thế này tôi không muốn ở thêm một giây.'), L(2230.9, 'Nơi này sao vậy?'), L(2237.3, 'Họ đang mắng chị là hổ.')], [HD(2227.9, 'Đời thế này tôi không muốn ở thêm một giây.'), HD(2230.9, 'Nơi này sxo vậy?'), HD(2233.9, 'Sao vậy?'), HD(2234.3, 'Chị không nhận ra sao?'), HD(2237.3, 'Họ đang mắng chị là hổ.')], { start: 2233.9, end: 2237.3 }],
+        ]) {
+            const r = swap(data, said, note, { start: note.start - 9, end: note.end + 9 });
+            kept(r, ...data);
+            expect(r.stuck || r.fresh?.some(t => t === said[2].text)).toBe(true);
+        }
+    });
+    it('소리 첫머리에 걸린 앞 문장 꼬리는 못 보인 말로 치지 않는다(efilm 1048 "babe?")', () => {
+        const data = [L(1036, 'Who is it now, babe?'), L(1046.2, "I'm not even sure if I have the right address."), L(1050.6, 'We spent a semester abroad together at Oxford.')];
+        const r = swap(data, [HD(1048.1, 'babe?'), HD(1048.2, "I'm looking for an old friend, Lynn Bisset."), HD(1050.7, data[2].text)], { start: 1048.2, end: 1050.6 }, { start: 1039.2, end: 1059.6 });
+        kept(r, ...data);
+        expect(r.fresh).toEqual(["I'm looking for an old friend, Lynn Bisset."]);
+    });
+    it('안 나온 옛 문장이 곁에 있어도 일찍 들린 짧은 말이 말없이 빠지지 않는다', () => {
+        const data = [L(93, 'Uncle Joe drove the truck.'), L(97, 'It was raining hard.'), L(106, 'So we sold it.')];
+        const r = swap(data, [HD(93, data[0].text), HD(100.1, 'Same here.', 0.15), HD(101, 'Nobody believed him at all.'), HD(106, data[2].text)], { start: 100.5, end: 105.5 }, { start: 91.5, end: 114.5 });
+        kept(r, ...data);
+        expect(r.fresh).toEqual(['Same here.', 'Nobody believed him at all.']);
+    });
+});
+
 describe('문장의 일부만 다시 들렸을 때', () => {
     it('긴 문장의 앞 절반이 안 들리고 뒤만 들리면, 옛 문장을 남기고 들린 뒷부분은 넣지 않는다', () => {
         const data = [L(579.2, "See above the urinals, while you're doing your business, you read this and tell me you'll never need anything like it."), L(600.9, "You're back.")];
@@ -186,11 +318,12 @@ describe('새로 들린 문장은 남겨 둔 옛 문장을 앞지르지 않는�
         inOrder([L(6582, 'Cô Lâm có phải cô đang diễn kịch không?'), L(6583.6, 'Diễn kịch.'), L(6584.9, act), old, L(6589.9, 'Thật sự không có vết thương.')],
             [H(6582.3, 'Cô Lâm có phải cô đang diễn kịch không?'), H(6585.1, act), said, H(6590.2, 'Thật sự không có vết thương.')], { start: 6588.5, end: 6589.9 }, old, said);
     });
-    it('영어 espeak 1600.5: "Step number one…"이 "step number two…"로 바뀌면서 그 사이 문장 앞으로 가지 않는다', () => {
+    it('영어 espeak 1600.5: "Step number one…"을 "step number two…"로 바꾸지 않고, 그 사이 문장 앞으로 넣지도 않는다', () => {
         const fix = 'So uh how can we fix this?', end = "When I reduced the the words to these, then everything I read a previous time, I'm not licensed to say because it's not on the slide.";
         const old = L(1597.86, "That's always distraction."), said = H(1600.52, 'Uh step number two is to get rid of the words.');
-        inOrder([L(1591.06, fix), L(1593.38, 'Step number one is to get rid of the background junk.'), old, L(1603.5, end)],
-            [H(1591.6, 'uh how can we fix this?'), said, H(1603.8, end)], { start: 1600.2, end: 1603.3 }, old, said);
+        // 들은 낱말의 8할이 같아도 5초 넘게 떨어졌고 안 나온 문장이 사이에 있어 첫째 말인지 둘째 말인지 모른다 — 바꾸지 않고 안내한다
+        expect(swap([L(1591.06, fix), L(1593.38, 'Step number one is to get rid of the background junk.'), old, L(1603.5, end)],
+            [H(1591.6, 'uh how can we fix this?'), said, H(1603.8, end)], { start: 1600.2, end: 1603.3 }, { start: 1591.2, end: 1612.3 })).toMatchObject({ old: null, stuck: true });
     });
     it('베트남어 vhue 566.6: 낱말이 거의 같아도 4초 넘게 떨어졌고 그 사이에 안 나온 문장이 있으면 바꾸지 않는다', () => {
         const data = [L(558.92, 'Bài này mần răng à?'), L(560.72, 'Mình không biết.'), L(561.88, 'Mần răng nghĩa là gì nhỉ?'), L(563.56, 'Mần răng là làm thế nào?'), L(568.92, 'Tức')];
