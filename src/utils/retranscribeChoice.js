@@ -146,6 +146,30 @@ function pairWords(a, b) {
 }
 
 /**
+ * 옛 문장과 글이 똑같은 줄이 제때 들렸는데 짝이 딴 줄로 갔으면 그 줄로 바로잡는다 → 놓아준 들은 낱말들.
+ * 끝말을 되풀이하면("Đây là ai? / Là ai?") 뒤의 토막과 짝지어, 똑같은 앞줄을 새 말로 알고 한 번 더 넣는다
+ */
+function repairWhole(a, b, pair) {
+    const freed = [], text = (ws) => ws.map(w => w.key).join(' ');
+    const group = (ws) => { const m = new Map(); ws.forEach((w, k) => m.set(w.line, [...(m.get(w.line) || []), k])); return [...m.values()]; };
+    const heard = group(b);
+    for (const at of group(a)) {
+        const mine = at.map(k => pair[k]), rest = mine.filter(p => p >= 0);
+        if (!rest.length) continue;
+        const own = heard.filter(h => h.length === at.length && Math.abs(b[h[0]].s - a[at[0]].s) <= SAME_TIME_SEC && text(h.map(k => b[k])) === text(at.map(k => a[k])))
+            .sort((x, y) => Math.abs(b[x[0]].s - a[at[0]].s) - Math.abs(b[y[0]].s - a[at[0]].s));
+        if (!own.length || own.some(h => h[0] === mine[0] && h.at(-1) === mine.at(-1))) continue;
+        // 앞뒤 문장의 짝을 건드리지 않을 때만
+        const before = Math.max(-1, ...pair.subarray(0, at[0])), after = pair.subarray(at.at(-1) + 1).find(p => p >= 0) ?? b.length;
+        const h = own.find(x => x[0] > before && x.at(-1) < after);
+        if (!h) continue;
+        at.forEach((k, n) => { pair[k] = h[n]; });
+        freed.push(...rest.filter(p => !h.includes(p)));
+    }
+    return freed;
+}
+
+/**
  * 두 글을 함께 자를 수 있는 자리 → [{ i, w, clean }]. 대본은 i번 문장 앞, 들은 글은 w번 낱말 앞에서 자른다.
  * clean = 들은 글도 거기서 문장이 갈린다. 아니면 들은 문장을 낱말 사이에서 자르는 자리로, 양쪽 낱말이 다 맞을 때만 쓴다.
  */
@@ -214,10 +238,10 @@ function linesBetween(heard, b, lo, hi) {
 /**
  * 바꿀 구간의 들은 글을 넣을 줄로 → [{ line, own, i }]. stay = 그대로 둘 옛 문장(번호 → { x, y }): 들은 글의 그 자리에는 옛 문장을 그대로 놓는다(i = 그 번호)
  */
-function linesKeeping({ lines: heard, b, L, R, pair, found }, rest, stay) {
+function linesKeeping({ lines: heard, b, L, R, pair, found, beside }, rest, stay) {
     const lo = L.w, hi = R.w, out = [];
     // 표시 밖의 딴말과, 줄에서 떨어져 나온 낱말 하나('so')는 넣지 않는다
-    const between = (p, q) => linesBetween(heard, b, p, q).filter(({ line, own }) => !stay.size || (own.some(k => found.includes(k) || pair.includes(k)) && (own.length > 1 || heard.includes(line))));
+    const between = (p, q) => linesBetween(heard, b, p, q).filter(({ line, own }) => !stay.size || (own.some(k => found.includes(k) || beside.has(k) || pair.includes(k)) && (own.length > 1 || heard.includes(line))));
     let at = lo;
     for (const [i, { x, y }] of [...stay].sort((p, q) => p[0] - q[0])) {
         out.push(...between(at, x), { line: rest[i], own: Array.from({ length: y - x }, (_, n) => x + n), i });
@@ -365,7 +389,7 @@ function heardAgain(first, last, a, b, pair, found) {
             else if (!lead && p - head >= 2 && (!cut || (missed(head, p) && hit.length === at.length))) { grow(); continue; }
             else if (free(head, p) && !missed(head, p)) x = head; // 표시 밖에서 더 들린 말은 넣지 않는다
         }
-        let y = near(tail).map(d => q + 1 + d).find(k => k <= b.length && heads(k) && free(q + 1, k));
+        let y = near(tail).map(d => q + 1 + d).find(k => k <= b.length && heads(k) && free(q + 1, k) && (k === q + 1 || !heads(q + 1) || !missed(q + 1, k))); // 바로 뒷줄이 통째로 새 말이면 데려오지 않는다
         if (y === undefined) {
             const k = q + 1 + tail;
             let end = q + 1;
@@ -395,7 +419,7 @@ function findSwap(data, lines, note, range) {
     let last = data.length - 1;
     while (last > first && last >= tail && data[last].seconds > b[b.length - 1].e + SAME_TIME_SEC) last--;
     const a = spread(data.slice(first, last + 1), first);
-    const pair = pairWords(a, b);
+    const pair = pairWords(a, b), freed = repairWhole(a, b, pair);
     const known = new Map([...pair].flatMap((p, k) => (p >= 0 ? [[p, k]] : []))); // 들은 낱말 → 짝인 대본 낱말
     const isNew = (k) => k >= 0 && k < b.length && !known.has(k);
     if (b.every((w, k) => w.line > 0 || isNew(k)) && isTailBit(data, lines[0], range)) return findSwap(data, lines.slice(1), note, range);
@@ -410,7 +434,9 @@ function findSwap(data, lines, note, range) {
     // 표시 안에서 새로 들린 말. 없으면 바로 곁까지 보되, 말이 두 낱말 넘게 늘었을 때만
     let found = inside(0);
     if (!found.length) found = inside(NEAR_SEC).filter(k => grown(k) >= 2);
+    if (!found.length) found = freed.filter(k => isNew(k) && b[k].s >= note.start && b[k].s < note.end + SAME_TIME_SEC); // 옛 문장의 끝말을 바로 뒤에서 되풀이한 말
     if (!found.length) return { none: true };
+    const beside = new Set(inside(NEAR_SEC)); // 표시 바로 곁까지의 새 말. 창에서 말없이 빠지면 안 된다
 
     // 표시 안에서 시작한 문장들(from~tail)이 기본이고, 그 양 끝에서 못 자르면 자를 수 있는 자리까지 넓힌다
     const from = data.filter(d => d.seconds < note.start - GAP_LEAD_SEC).length;
@@ -429,7 +455,7 @@ function findSwap(data, lines, note, range) {
     const L = pickFrom(p => left(p) && p.i <= from, p => (from - p.i) * 1e4 - p.w);
     const R = pickFrom(p => right(p) && p.i >= tail, p => p.i * 1e4 + p.w);
     const unheard = unheardLines(L ? L.i : first, R ? R.i : last + 1, a, b, pair, L ? L.w : 0, R ? R.w : b.length).map(i => data[i]);
-    return { stuck: !L || !R, L, R, a, b, pair, found, lines, unheard, again };
+    return { stuck: !L || !R, L, R, a, b, pair, found, beside, lines, unheard, again };
 }
 
 /**
@@ -437,7 +463,7 @@ function findSwap(data, lines, note, range) {
  * 새 말이 안 나온 문장과 같은 때에 들렸으면 그 문장을 다르게 들은 것일 수 있어 null.
  */
 function putBack(data, rest, keep, m, stay) {
-    const { L, R, a, b, pair, found } = m;
+    const { L, R, a, b, pair, found, beside } = m;
     const at = (d) => (d ? data.indexOf(d) : -1);
     const lo = at(rest[L.i - 1]) + 1, hi = rest[R.i] ? at(rest[R.i]) : data.length;
     const walls = keep.filter(d => at(d) >= lo && at(d) < hi);
@@ -454,7 +480,7 @@ function putBack(data, rest, keep, m, stay) {
             const e = endOf(d), over = Math.min(e, end) - Math.max(d.seconds, line.seconds);
             return over > 0.5 || over > Math.min(e - d.seconds, end - line.seconds) / 2;
         });
-        const asked = own.some(k => found.includes(k));
+        const asked = own.some(k => found.includes(k) || beside.has(k));
         if (mates.length * 2 < own.length && clash.length && (asked || mates.length)) return null;
         if (!asked && !mates.length) { // 표시 밖의 딴말은 넣지 않는다. 대본과 맞는 곳이 하나도 없으면 들은 글을 믿지 않는다
             if (!pair.some(p => p >= 0)) return null;
@@ -559,6 +585,7 @@ export function gapPlan(data, heard, note, range = null) {
         const far = ([i, { x, y }]) => likeness(spread([rest[i]]).map(w => w.key), m.b.slice(x, y).map(w => w.key)) < 0.6;
         return [...stay].some(far) ? stuck : none;
     }
+    if (unseen(data, heard, put.fresh, note, range)) return stuck;
     const { old, fresh, next } = put;
     const diff = wordDiff(joinText(old), joinText(fresh));
     const to = next ? next.seconds : Infinity;
@@ -603,6 +630,26 @@ function mixedUp(rest, m, stay) {
         const old = spread([d.line]).map(w => w.key);
         return likeness(old, keys(l.own)) > likeness(old, keys(d.own));
     }));
+}
+
+/**
+ * 노란 줄 자리에서 들렸는데 창에도 옛 대본에도 없는 줄이 있나 — 그대로 바꾸면 그 말은 말없이 빠지고 노란 줄까지 없어진다.
+ * 토막이라도 창에 보이는 것과, 제때의 옛 문장을 조금 다르게 들은 것은 아니다
+ */
+function unseen(data, heard, fresh, note, range) {
+    const keys = (l) => spread([l]).map(w => w.key);
+    return heard.some((l, n) => {
+        const t = lettersOf(l.text);
+        if (!t || l.seconds < note.start - NEAR_SEC || l.seconds >= note.end + NEAR_SEC || (!n && isTailBit(data, l, range))) return false;
+        if (fresh.some(f => { const x = lettersOf(f.text); return x.includes(t) || (!data.includes(f) && t.includes(x)); })) return false;
+        return !data.some(d => {
+            const x = lettersOf(d.text), off = Math.abs(l.seconds - d.seconds);
+            // 시각이 몇 초 밀렸어도 글이 똑같고, 그 문장이 더 가까이에서 또 들리지 않았으면 그 문장이다
+            if (x === t && off <= PAIR_SEC && !heard.some(h => h !== l && lettersOf(h.text) === t && Math.abs(h.seconds - d.seconds) < off)) return true;
+            return l.seconds > d.seconds - SAME_TIME_SEC && l.seconds < d.seconds + pieces(d.text).length * QUICK_WORD_SEC + SAME_TIME_SEC
+                && (x.includes(t) || t.includes(x) || likeness(keys(d), keys(l)) >= 0.45);
+        });
+    });
 }
 
 /** 창에 보여 줄 것만. 새로 찾은 말이 없거나 안전하게 바꿀 수 없으면 null */
