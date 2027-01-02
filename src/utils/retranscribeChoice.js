@@ -211,6 +211,21 @@ function linesBetween(heard, b, lo, hi) {
     return out;
 }
 
+/**
+ * 바꿀 구간의 들은 글을 넣을 줄로 → [{ line, own, i }]. stay = 그대로 둘 옛 문장(번호 → { x, y }): 들은 글의 그 자리에는 옛 문장을 그대로 놓는다(i = 그 번호)
+ */
+function linesKeeping({ lines: heard, b, L, R, pair, found }, rest, stay) {
+    const lo = L.w, hi = R.w, out = [];
+    // 표시 밖의 딴말과, 줄에서 떨어져 나온 낱말 하나('so')는 넣지 않는다
+    const between = (p, q) => linesBetween(heard, b, p, q).filter(({ line, own }) => !stay.size || (own.some(k => found.includes(k) || pair.includes(k)) && (own.length > 1 || heard.includes(line))));
+    let at = lo;
+    for (const [i, { x, y }] of [...stay].sort((p, q) => p[0] - q[0])) {
+        out.push(...between(at, x), { line: rest[i], own: Array.from({ length: y - x }, (_, n) => x + n), i });
+        at = y;
+    }
+    return [...out, ...between(at, hi)];
+}
+
 /** 넣을 문장들의 시각이 남는 앞뒤 문장을 넘지 않게 — 넘으면 창에서 본 순서와 다르게 들어간다 */
 function keepBetween(lines, prev, next) {
     const lo = prev ? prev.seconds : -Infinity, hi = next ? next.seconds : Infinity;
@@ -248,6 +263,28 @@ function alike(p, q) {
     return 1 - row[y.length] / Math.max(x.length, y.length) >= 0.6;
 }
 
+/** 대본 낱말 at마다 짝인 들은 낱말의 번호 또는 -1. 짝이 없으면 앞뒤 짝 사이에서 비슷하게 들린 낱말을 찾아 used에 더한다 */
+function matesOf(at, a, b, pair, used) {
+    return at.map(k => {
+        if (pair[k] >= 0) return pair[k];
+        let p = k - 1, n = k + 1;
+        while (p >= 0 && pair[p] < 0) p--;
+        while (n < a.length && pair[n] < 0) n++;
+        for (let j = p < 0 ? 0 : pair[p] + 1; j < (n < a.length ? pair[n] : b.length); j++) {
+            if (!used.has(j) && Math.abs(b[j].s - a[k].s) <= PAIR_SEC && alike(a[k].key, b[j].key)) { used.add(j); return j; }
+        }
+        return -1;
+    });
+}
+
+/** 시각과 상관없이 이어진 글로 찾은 짝 → 낱말마다 들은 낱말의 번호 또는 -1. 70%를 못 찾으면 null */
+function elsewhere(at, free, a, b) {
+    const mate = at.map(() => -1);
+    for (const [i, j, n] of matchingBlocks(at.map(k => a[k].key), free.map(k => b[k].key))) for (let q = 0; q < n; q++) mate[i + q] = free[j + q];
+    const same = mate.filter(k => k >= 0);
+    return same.length >= at.length * 0.7 && same.every(k => b[k].line === b[same[0]].line || at.length >= LOST_RUN) ? mate : null;
+}
+
 /**
  * 대본의 [lo, hi)번 문장 가운데 다시 들은 글에 안 나온 것의 번호: 낱말 절반 넘게 짝이 없거나, LOST_RUN 넘게 이어서 통째로 빠졌다.
  * 조금 다르게 적힌 낱말과, 시각이 크게 어긋났지만 글이 그대로인 문장(elong 9369.7초 ↔ 9359.7초)은 나온 것으로 본다.
@@ -258,16 +295,7 @@ function unheardLines(lo, hi, a, b, pair, from, to) {
     for (let i = lo; i < hi; i++) {
         const at = a.flatMap((w, k) => (w.line === i ? [k] : []));
         if (!at.length) continue;
-        const mate = at.map(k => {
-            if (pair[k] >= 0) return pair[k];
-            let p = k - 1, n = k + 1;
-            while (p >= 0 && pair[p] < 0) p--;
-            while (n < a.length && pair[n] < 0) n++;
-            for (let j = p < 0 ? 0 : pair[p] + 1; j < (n < a.length ? pair[n] : b.length); j++) {
-                if (!used.has(j) && Math.abs(b[j].s - a[k].s) <= PAIR_SEC && alike(a[k].key, b[j].key)) { used.add(j); return j; }
-            }
-            return -1;
-        });
+        const mate = matesOf(at, a, b, pair, used);
         // 들은 줄이 거의 새 말인데 낱말 한둘만 우연히 맞은 것은('What?' ↔ 'Oh god, look at that.') 나온 것이 아니다. 둘이 같은 말로 시작했으면 나온 것이다
         const begins = pair[at[0]] >= 0 && (pair[at[0]] === 0 || b[pair[at[0]]].line !== b[pair[at[0]] - 1].line) && Math.abs(b[pair[at[0]]].s - a[at[0]].s) <= SAME_TIME_SEC;
         const real = (j) => {
@@ -279,11 +307,79 @@ function unheardLines(lo, hi, a, b, pair, from, to) {
         if (hit * 2 >= at.length && worst < LOST_RUN) continue;
         // 시각과 상관없이 이어진 글로 찾는다
         const free = b.flatMap((_, k) => (k >= from && k < to && (!used.has(k) || mate.includes(k)) ? [k] : []));
-        const same = matchingBlocks(at.map(k => a[k].key), free.map(k => b[k].key)).flatMap(([, j, n]) => free.slice(j, j + n));
-        if (same.length >= at.length * 0.7 && same.every(k => b[k].line === b[same[0]].line || at.length >= LOST_RUN)) same.forEach(k => used.add(k));
+        const same = elsewhere(at, free, a, b)?.filter(k => k >= 0);
+        if (same) same.forEach(k => used.add(k));
         else { out.push(i); mate.forEach((j, n) => { if (j >= 0 && pair[at[n]] < 0) used.delete(j); }); }
     }
     return out;
+}
+
+/**
+ * 다시 들린 옛 문장이 들은 글의 어디부터 어디까지인가 → Map(문장 번호 → { x, y } 또는 { grown }). 없는 번호 = 가를 수 없다
+ * x·y = 그 문장의 첫 낱말과 끝 다음 낱말. 여기만 빼면 빠진 말만 남아 옛 문장을 그대로 둘 수 있다.
+ * grown = 빠진 말이 그 문장 안에 있다(가운데가 비었거나 앞이 잘린 문장). 이때만 문장을 통째로 다시 들은 글로 바꾼다
+ */
+function heardAgain(first, last, a, b, pair, found) {
+    const used = new Set([...pair].filter(p => p >= 0)), out = new Map(), said = new Map(), owner = new Map();
+    const heads = (k) => k <= 0 || k >= b.length || b[k].line !== b[k - 1].line;
+    const big = (raw) => /^\P{L}*\p{Lu}/u.test(raw);
+    const stops = (k) => /[,.;:?!…]["'”’)]*$/.test(b[k].raw); // k번 낱말 뒤에서 말이 끊긴다
+    const fresh = (k) => big(b[k].raw) && !/^I\b/.test(b[k].raw); // k번 낱말에서 새로 시작한다
+    for (let i = first; i <= last; i++) {
+        const at = a.flatMap((w, k) => (w.line === i ? [k] : []));
+        let mate = matesOf(at, a, b, pair, used);
+        if (at.length && mate.filter(j => j >= 0).length < at.length * 0.8) mate = elsewhere(at, b.flatMap((_, k) => (!used.has(k) || mate.includes(k) ? [k] : [])), a, b) || mate;
+        // 이어진 짝끼리 묶는다. 제 문장과 떨어진 곳에서 우연히 같은 낱말 한둘('The study…'의 'the')은 그 문장이 아니다
+        const runs = [];
+        mate.forEach((j, n) => {
+            if (j < 0) return;
+            const run = runs.at(-1), was = run?.at(-1);
+            const split = heads(j) && run?.length < 3; // 앞 줄 끝의 낱말 한둘('…over to you.'의 'you')이 우연히 이어진 것
+            if (run && !split && j - mate[was] - (n - was) < 2) run.push(n); else runs.push([n]);
+        });
+        const main = runs.reduce((x, y) => (y.length > x.length ? y : x), []);
+        const apart = (r) => { const [lo, hi] = r[0] < main[0] ? [mate[r.at(-1)], mate[main[0]]] : [mate[main.at(-1)], mate[r[0]]]; for (let k = lo + 1; k <= hi; k++) if (heads(k) || stops(k - 1) || fresh(k)) return true; return false; };
+        const whole = (r) => r.length * 2 > b.filter(w => w.line === b[mate[r[0]]].line).length; // 그 낱말들만으로 한 줄이면 우연이 아니라 이 문장의 일부다
+        const hit = runs.filter(r => r === main || r.length > 2 || !apart(r) || whole(r)).flat();
+        if (!hit.length || hit.length * 2 < at.length) continue;
+        // 다른 때에 들린 말은 글이 거의 같아야 그 문장이다('Không phải.' ↔ 2.4초 뒤의 'Cũng không phải.'는 딴말이다)
+        const heard = b.filter(w => w.line === b[mate[main[0]]].line).length;
+        if (Math.abs(b[mate[main[0]]].s - a[at[main[0]]].s) > SAME_TIME_SEC && hit.length < Math.max(at.length, main.length < 3 ? heard : 0) * 0.8) continue;
+        said.set(i, { at, mate, hit });
+        hit.forEach(n => owner.set(mate[n], i));
+    }
+    for (const [i, { at, mate, hit }] of said) {
+        const lead = hit[0], tail = at.length - 1 - hit.at(-1), p = mate[lead], q = mate[hit.at(-1)];
+        const free = (lo, hi) => { for (let k = lo; k < hi; k++) if (owner.has(k) && owner.get(k) !== i) return false; return true; };
+        const missed = (lo, hi) => found.some(k => k >= lo && k < hi);
+        const full = at.length - hit.length <= Math.max(1, at.length * 0.2); // 옛 낱말이 거의 다 들렸다 — 아니면 통째로 바꿀 때 사라지는 말이 있다
+        const grow = () => { if (full) out.set(i, { grown: true }); };
+        if (hit.some((n, h) => h && mate[n] - mate[hit[h - 1]] - (n - hit[h - 1]) >= 2 && missed(mate[hit[h - 1]] + 1, mate[n]))) { grow(); continue; }
+        // 다르게 들린 첫(끝) 낱말 수만큼 물러난 자리에 가까운 것부터. 앞뒤에 한 낱말이 더 붙어 들린 것까지는 같은 문장으로 본다
+        const near = (n) => Array.from({ length: n + 2 }, (_, d) => d).sort((c, d) => Math.abs(c - n) - Math.abs(d - n));
+        let x = near(lead).map(d => p - d).find(k => k >= 0 && heads(k) && free(k, p) && (k === p || !heads(p) || !missed(k, p))); // 바로 앞 줄이 통째로 새 말이면 데려오지 않는다
+        if (x === undefined) { // 앞말과 한 줄로 붙어 들렸다
+            const k = p - lead, head = b.findIndex(w => w.line === b[p].line), begins = [1, 2].every(n => mate[n] === p + n);
+            const cut = !/^\P{L}*\p{Ll}/u.test(a[at[0]].raw); // 소문자로 시작하면 앞이 잘린 문장이다
+            if (k > head && free(k, p) && cut && (stops(k - 1) || fresh(k) || (!lead && (owner.has(k - 1) || (begins && k - head > 3))))) x = k;
+            else if (!lead && p - head >= 2 && (!cut || (missed(head, p) && hit.length === at.length))) { grow(); continue; }
+            else if (free(head, p) && !missed(head, p)) x = head; // 표시 밖에서 더 들린 말은 넣지 않는다
+        }
+        let y = near(tail).map(d => q + 1 + d).find(k => k <= b.length && heads(k) && free(q + 1, k));
+        if (y === undefined) {
+            const k = q + 1 + tail;
+            let end = q + 1;
+            while (!heads(end)) end++;
+            if (k < b.length && free(q + 1, k) && (stops(k - 1) || fresh(k) || (!tail && owner.has(k)))) y = k;
+            else if (end - k >= 2 && free(q + 1, end) && missed(k, end)) { grow(); continue; } // 뒤가 잘린 문장
+            else if (free(q + 1, end) && !missed(q + 1, end)) y = end;
+        }
+        if (x !== undefined && y !== undefined && free(x, y)) out.set(i, { x, y });
+    }
+    // 두 문장이 같은 낱말을 제 것이라고 하면 둘 다 가를 수 없다
+    const segs = [...out].filter(([, s]) => s.y > 0);
+    for (const [i, s] of segs) for (const [j, t] of segs) if (i < j && s.y > t.x) { out.delete(i); out.delete(j); }
+    return { again: out, owner };
 }
 
 /**
@@ -319,19 +415,28 @@ function findSwap(data, lines, note, range) {
     // 표시 안에서 시작한 문장들(from~tail)이 기본이고, 그 양 끝에서 못 자르면 자를 수 있는 자리까지 넓힌다
     const from = data.filter(d => d.seconds < note.start - GAP_LEAD_SEC).length;
     const places = cutPlaces(data, first, last, a, b, pair, lines, range);
+    // 다시 들린 옛 문장을 그대로 남길 수 있으면 그 문장의 바로 앞(뒤)에서 자른다
+    const { again, owner } = heardAgain(first, last, a, b, pair, found);
+    const apart = (i) => i <= 0 || i >= data.length || data[i - 1].seconds < data[i].seconds;
+    const fits = (i, w) => [...owner].every(([p, line]) => (line < i) === (p < w));
+    for (const [i, s] of again) {
+        if (s.grown) continue;
+        if (apart(i) && fits(i, s.x)) places.push({ i, w: s.x, clean: true });
+        if (apart(i + 1) && fits(i + 1, s.y)) places.push({ i: i + 1, w: s.y, clean: true });
+    }
     const pickFrom = (ok, far) => places.filter(ok).sort((x, y) => (y.clean - x.clean) || far(x) - far(y))[0];
     const left = (p) => p.side !== 'R' && p.w <= found[0], right = (p) => p.side !== 'L' && p.w > found[found.length - 1];
     const L = pickFrom(p => left(p) && p.i <= from, p => (from - p.i) * 1e4 - p.w);
     const R = pickFrom(p => right(p) && p.i >= tail, p => p.i * 1e4 + p.w);
     const unheard = unheardLines(L ? L.i : first, R ? R.i : last + 1, a, b, pair, L ? L.w : 0, R ? R.w : b.length).map(i => data[i]);
-    return { stuck: !L || !R, L, R, a, b, pair, found, lines, unheard };
+    return { stuck: !L || !R, L, R, a, b, pair, found, lines, unheard, again };
 }
 
 /**
  * 안 나온 문장(keep)을 뺀 대본으로 잡은 자리 m에, 그 문장들을 제자리에 그대로 되돌린다 → { old, fresh, next } 또는 null(가를 수 없다).
  * 새 말이 안 나온 문장과 같은 때에 들렸으면 그 문장을 다르게 들은 것일 수 있어 null.
  */
-function putBack(data, rest, keep, m) {
+function putBack(data, rest, keep, m, stay) {
     const { L, R, a, b, pair, found } = m;
     const at = (d) => (d ? data.indexOf(d) : -1);
     const lo = at(rest[L.i - 1]) + 1, hi = rest[R.i] ? at(rest[R.i]) : data.length;
@@ -341,7 +446,8 @@ function putBack(data, rest, keep, m) {
     if (walls.some(twin)) return null; // 같은 시각의 문장끼리는 시각으로 못 가른다
 
     const fresh = [];
-    for (const { line, own } of linesBetween(m.lines, b, L.w, R.w)) {
+    for (const { line, own, i } of linesKeeping(m, rest, stay)) {
+        if (i !== undefined) { fresh.push({ line, lo: at(line), hi: at(line) }); continue; }
         const mates = own.flatMap(k => { const q = pair.indexOf(k); return q >= 0 ? [at(rest[a[q].line])] : []; });
         const end = b[own[own.length - 1]].e;
         const clash = walls.filter(d => {
@@ -371,6 +477,12 @@ function putBack(data, rest, keep, m) {
         merged.push(d);
     }
     merged.push(...fresh.slice(k).map(f => f.line));
+    return settle(data, lo, hi, merged);
+}
+
+/** data의 [lo, hi)를 merged로 바꾼다 → { old, fresh, prev, next } 또는 null. merged에 든 옛 문장은 글·번역·시각을 그대로 둔다 */
+function settle(data, lo, hi, merged) {
+    const at = (d) => data.indexOf(d), stays = new Set(data.slice(lo, hi));
     // 양 끝에 그대로 남는 문장은 창에도 넣지 않는다
     let old = data.slice(lo, hi), out = merged;
     while (old.length && out.length && old[0] === out[0]) { old = old.slice(1); out = out.slice(1); }
@@ -380,10 +492,12 @@ function putBack(data, rest, keep, m) {
     const prev = data[headAt - 1], next = data[headAt + old.length];
     const set = [];
     for (let n = 0; n < out.length;) {
-        if (walls.includes(out[n])) { set.push(out[n++]); continue; }
+        if (stays.has(out[n])) { set.push(out[n++]); continue; }
         let q = n;
-        while (q < out.length && !walls.includes(out[q])) q++;
-        set.push(...keepBetween(out.slice(n, q), set.at(-1) ?? prev, out[q] ?? next));
+        while (q < out.length && !stays.has(out[q])) q++;
+        const put = keepBetween(out.slice(n, q), set.at(-1) ?? prev, out[q] ?? next);
+        if (put.some((l, k) => Math.abs(l.seconds - out[n + k].seconds) > SAME_TIME_SEC)) return null; // 들은 때와 너무 멀어진다 — 남긴 문장이 그 문장이 아닐 수 있다
+        set.push(...put);
         n = q;
     }
     return { old, fresh: set, prev, next };
@@ -426,19 +540,27 @@ export function gapPlan(data, heard, note, range = null) {
     if (m.none) return none;
     if (m.stuck) return stuck;
 
-    let old, fresh, prev, next;
-    if (keep.size) {
-        const put = putBack(data, rest, [...keep].sort((x, y) => data.indexOf(x) - data.indexOf(y)), m);
-        if (!put) return stuck;
-        ({ old, fresh, prev, next } = put);
-    } else {
-        old = data.slice(m.L.i, m.R.i);
-        prev = data[m.L.i - 1]; next = data[m.R.i];
-        fresh = keepBetween(linesBetween(m.lines, m.b, m.L.w, m.R.w).map(x => x.line), prev, next);
+    // 다시 들린 옛 문장도 그대로 둔다. 빠진 말만 사이에 넣는다(2027-01-02 사용자 결정 "뒤 문장도 지켜")
+    const walls = [...keep].sort((x, y) => data.indexOf(x) - data.indexOf(y));
+    const make = (stay) => (walls.length ? putBack(data, rest, walls, m, stay) : settle(data, m.L.i, m.R.i, linesKeeping(m, rest, stay).map(x => x.line)));
+    const isNew = ({ old, fresh }) => !sameWords(joinText(old), joinText(fresh)) && wordDiff(joinText(old), joinText(fresh)).new.some(w => w.diff && norm(w.text));
+    const stay = staying(rest, m);
+    // 표시 밖의 앞뒤 문장이 새 말과 어디서 갈리는지 모르면 바꾸지 않는다
+    const inside = (i) => rest[i].seconds >= note.start - GAP_LEAD_SEC && rest[i].seconds < note.end - NEAR_SEC;
+    for (let i = m.L.i; i < m.R.i; i++) if (!inside(i) && !stay.has(i) && !m.again.get(i)?.grown) return stuck;
+    if (mixedUp(rest, m, stay)) return stuck;
+    let put = make(stay);
+    if (put && !isNew(put)) { // 빠진 말이 없다. 표시 안의 문장이 다르게 들린 것뿐이면 그것을 보여 준다
+        const textOf = ({ x, y }) => m.b.slice(x, y).map(w => w.key).join('');
+        put = make(new Map([...stay].filter(([i, s]) => !inside(i) || lettersOf(rest[i].text) === textOf(s))));
     }
-    const oldText = joinText(old), newText = joinText(fresh);
-    const diff = wordDiff(oldText, newText);
-    if (sameWords(oldText, newText) || !diff.new.some(w => w.diff && norm(w.text))) return none;
+    if (!put) return stuck;
+    if (!isNew(put)) { // 그대로 둔 문장과 많이 다르게 들렸으면 빠진 딴말일 수 있다 — '없다'고 하지 않는다
+        const far = ([i, { x, y }]) => likeness(spread([rest[i]]).map(w => w.key), m.b.slice(x, y).map(w => w.key)) < 0.6;
+        return [...stay].some(far) ? stuck : none;
+    }
+    const { old, fresh, next } = put;
+    const diff = wordDiff(joinText(old), joinText(fresh));
     const to = next ? next.seconds : Infinity;
     const starts = [...old, ...fresh].map(d => d.seconds);
     return {
@@ -450,6 +572,37 @@ export function gapPlan(data, heard, note, range = null) {
             newLines: lineGroups(fresh, diff.new),
         },
     };
+}
+
+/** 바꿀 구간 안에서 그대로 둘 옛 문장 → Map(번호 → { x, y }) */
+function staying(rest, { L, R, again }) {
+    const stay = new Map([...again].filter(([i, s]) => i >= L.i && i < R.i && s.x >= L.w && s.y <= R.w));
+    // 같은 시각의 문장은 시각으로 못 가르므로 함께 남길 때만 남긴다
+    for (const i of stay.keys()) for (const j of [i - 1, i + 1]) {
+        if (rest[j]?.seconds === rest[i].seconds && (!stay.has(j) || (j > i ? stay.get(j).x !== stay.get(i).y : stay.get(j).y !== stay.get(i).x))) { stay.delete(i); break; }
+    }
+    return stay;
+}
+
+/** 두 낱말 묶음이 닮은 정도(0~1). 차례대로 비슷하게 들린 낱말을 센다 */
+function likeness(p, q) {
+    const row = new Uint16Array(q.length + 1);
+    for (const w of p) for (let j = 1, diag = 0; j <= q.length; j++) {
+        const was = row[j];
+        row[j] = w === q[j - 1] || alike(w, q[j - 1]) ? diag + 1 : Math.max(was, row[j - 1]);
+        diag = was;
+    }
+    return 2 * row[q.length] / (p.length + q.length);
+}
+
+/** 그대로 둘 문장의 바로 곁에 넣을 새 말이 그 문장과 더 닮았나 — 짝을 잘못 지은 것이라 넣으면 같은 말이 두 번 적힌다 */
+function mixedUp(rest, m, stay) {
+    const keys = (own) => own.map(k => m.b[k].key), items = linesKeeping(m, rest, stay);
+    return items.some((d, n) => d.i !== undefined && [items[n - 1], items[n + 1]].some(l => {
+        if (!l || l.i !== undefined) return false;
+        const old = spread([d.line]).map(w => w.key);
+        return likeness(old, keys(l.own)) > likeness(old, keys(d.own));
+    }));
 }
 
 /** 창에 보여 줄 것만. 새로 찾은 말이 없거나 안전하게 바꿀 수 없으면 null */

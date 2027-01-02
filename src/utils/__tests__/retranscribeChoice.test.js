@@ -99,12 +99,16 @@ describe('gapChoice — 노란 줄 구간의 지금 대본 ↔ 다시 들은 글
     const data = [L(10, 'Zoka mivu talen ropi.', '가'), L(20, 'Hanu keto.', '나'), L(26, 'Gabu nolde tirsa.', '다'), L(30, 'Pari luno bexa wopel.', '라')];
     const note = { start: 20.4, end: 28 };
     const show = (c) => c && { old: c.old.map(l => l.text), fresh: c.fresh.map(l => [l.seconds, l.text]) };
-    it('표시 시작 0.5초 앞부터 끝까지에서 시작한 문장만 견준다', () => {
+    it('앞 문장에 쉼표로 붙어 들린 새 말만 떼어 보여 준다(옛 문장은 창에도 안 나온다)', () => {
         const c = gapChoice(data, [L(10, 'Zoka sibu.'), L(20, 'Hanu keto, sibu rolan.'), L(26.1, 'Gabu nolde tirsa.'), L(30, 'Pari feku.')], note);
-        expect(show(c)).toEqual({ old: ['Hanu keto.', 'Gabu nolde tirsa.'], fresh: [[20, 'Hanu keto, sibu rolan.'], [26.1, 'Gabu nolde tirsa.']] });
-        expect(c.oldLines.map(l => l.sub)).toEqual(['나', '다']);
+        expect(show(c)).toEqual({ old: [], fresh: [[21, 'sibu rolan.']] });
         expect(marked(c.newLines[0].words)).toEqual(['sibu', 'rolan.']);
-        expect(marked(c.newLines[1].words)).toEqual([]);
+    });
+    it('문장 안에 빠진 말이 있으면 그 문장만 견준다(옛 번역도 보인다)', () => {
+        const c = gapChoice(data, [L(20, 'Hanu sibu rolan feku keto.'), L(26.1, 'Gabu nolde tirsa.')], note);
+        expect(show(c)).toEqual({ old: ['Hanu keto.'], fresh: [[20, 'Hanu sibu rolan feku keto.']] });
+        expect(c.oldLines.map(l => l.sub)).toEqual(['나']);
+        expect(marked(c.newLines[0].words)).toEqual(['sibu', 'rolan', 'feku']);
     });
     it('새로 나온 말이 없으면 null: 같은 글, 말이 줄기만 한 글, 구간 밖만 다른 글', () => {
         expect(gapChoice(data, [L(20, 'hanu keto'), L(26, 'Gabu nolde tirsa!')], note)).toBeNull();
@@ -115,21 +119,20 @@ describe('gapChoice — 노란 줄 구간의 지금 대본 ↔ 다시 들은 글
     it('시각만 밀려 들어온 이웃 문장은 뺀다(두 번 적히지 않게). 같은 말을 정말 또 한 것은 둔다', () => {
         const late = [L(9, 'x'), L(19, 'Nolde wemik dosa velim.'), ...data.slice(1).map(d => ({ ...d, seconds: d.seconds + 1.5 }))];
         const c = gapChoice(late, [L(20.2, 'Dosa velim.'), L(21.5, 'Hanu keto sibu.'), L(27.4, 'Gabu nolde tirsa.'), L(27.9, 'Pari luno.')], { start: 20.4, end: 28.4 });
-        expect(c.old.map(l => l.text)).toEqual(['Hanu keto.', 'Gabu nolde tirsa.']);
-        expect(c.fresh.map(l => l.text)).toEqual(['Hanu keto sibu.', 'Gabu nolde tirsa.', 'Pari luno.']); // 다음 문장(31.5초)보다 한참 앞 = 또 한 말
-        expect(gapChoice(data, [L(20, 'Hanu keto.'), L(23, 'Zoka mivu talen.'), L(26, 'Gabu nolde tirsa.')], note).fresh).toHaveLength(3);
-        expect(gapChoice(data, [L(20, 'Hanu keto sibu.'), L(26, 'Gabu nolde tirsa.'), L(27.9, 'Gabu nolde.')], note).fresh).toHaveLength(3);
-        expect(show(gapChoice([...data.slice(0, 3), L(28.6, 'Pari luno bexa.')], [L(20, 'Hanu keto sibu.'), L(26, 'Gabu nolde tirsa.'), L(27.8, 'Pari luno bexa.')], note)).fresh).toHaveLength(2);
+        expect(show(c)).toEqual({ old: [], fresh: [[27.9, 'Pari luno.']] }); // 다음 문장(31.5초)보다 한참 앞 = 또 한 말
+        expect(show(gapChoice(data, [L(20, 'Hanu keto.'), L(23, 'Zoka mivu talen.'), L(26, 'Gabu nolde tirsa.')], note))).toEqual({ old: [], fresh: [[23, 'Zoka mivu talen.']] });
+        expect(show(gapChoice(data, [L(20, 'Hanu keto.'), L(26, 'Gabu nolde tirsa.'), L(27.9, 'Gabu nolde.')], note))).toEqual({ old: [], fresh: [[27.9, 'Gabu nolde.']] });
+        expect(gapChoice([...data.slice(0, 3), L(28.6, 'Pari luno bexa.')], [L(20, 'Hanu keto.'), L(26, 'Gabu nolde tirsa.'), L(27.8, 'Pari luno bexa.')], note)).toBeNull();
     });
-    it('구간 끝 문장이 살짝 밖에 찍혔으면 데려와 사라지지 않게 한다', () => {
+    it('구간 끝 문장이 밖에 찍혔어도(2초 넘게도) 옛 문장은 그대로고 새 말만 그 앞에 들어간다', () => {
         const c = gapChoice(data, [L(19.6, 'Hanu keto.'), L(23, 'Sibu rolan feku.'), L(28.3, 'Gabu nolde tirsa.')], { start: 20.4, end: 28 });
-        expect(show(c).fresh).toEqual([[19.6, 'Hanu keto.'], [23, 'Sibu rolan feku.'], [28.3, 'Gabu nolde tirsa.']]); // 2초 넘게 밀려도 같은 말이면 남는다
+        expect(show(c)).toEqual({ old: [], fresh: [[23, 'Sibu rolan feku.']] });
         const d = gapChoice(data, [L(19.6, 'Hanu keto.'), L(23, 'Sibu rolan feku.'), L(27, 'Gabu nolde tirsa.')], { start: 20.4, end: 26.5 });
-        expect(show(d).fresh).toEqual([[19.6, 'Hanu keto.'], [23, 'Sibu rolan feku.'], [27, 'Gabu nolde tirsa.']]);
-        // 남는 다음 문장보다 늦게 찍혔으면 그 앞으로 당긴다 — 안 그러면 순서가 바뀐다
-        const e = gapChoice(data, [L(20, 'Hanu keto.'), L(23, 'Sibu rolan feku.'), L(30.4, 'Gabu nolde tirsa.'), L(30.9, 'Pari luno bexa wopel.')], note);
-        expect(show(e).fresh.at(-1)).toEqual([29.95, 'Gabu nolde tirsa.']);
-        expect(e.fresh.at(-1).timestamp).toBe('00:29.95');
+        expect(show(d)).toEqual({ old: [], fresh: [[23, 'Sibu rolan feku.']] });
+        // 새 말이 남는 다음 문장보다 늦게 찍혔으면 그 앞으로 당긴다 — 안 그러면 순서가 바뀐다
+        const e = gapChoice(data, [L(20, 'Hanu keto.'), L(26.5, 'Sibu rolan feku.'), L(27.2, 'Gabu nolde tirsa.'), L(30.9, 'Pari luno bexa wopel.')], note);
+        expect(show(e)).toEqual({ old: [], fresh: [[25.95, 'Sibu rolan feku.']] });
+        expect(e.fresh[0].timestamp).toBe('00:25.95');
     });
     it('창: 지금 대본이 위, 다시 들은 글이 아래, 단추 둘과 소리 듣기', () => {
         const c = gapChoice(data, [L(20, 'Hanu keto sibu.'), L(26, 'Gabu nolde tirsa.')], note);
