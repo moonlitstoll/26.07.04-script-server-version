@@ -160,7 +160,7 @@ const EmptyState = ({
                                 <p className="text-sm font-bold text-slate-700 dark:text-slate-200">처음이세요? 이렇게 시작해요</p>
                                 <ol className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-1.5 list-decimal list-inside">
                                     <li>오른쪽 위 톱니(설정)에서 <b>Gemini API 키</b>를 넣어요. 구글에서 무료로 받을 수 있어요.</li>
-                                    <li>위의 <b>'영상·소리 파일 올리기'</b>로 파일을 올려요. 받아쓰기와 번역에 <b>몇 분</b> 걸리고, 10분 영상에 <b>100원 안팎</b>의 요금이 들어요.</li>
+                                    <li>위의 <b>'영상·소리 파일 올리기'</b>로 파일을 올려요. 받아쓰기와 번역에 <b>몇 분</b> 걸리고, 10분 영상에 <b>200원대</b>의 요금이 들어요.</li>
                                     <li>끝나면 대본이 여기 저장돼요. 문장을 탭하면 그 자리부터 들리고, 아래 플레이어로 반복해요.</li>
                                 </ol>
                             </div>

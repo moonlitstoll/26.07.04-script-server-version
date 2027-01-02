@@ -456,7 +456,7 @@ const SettingsModal = ({ config, updateField, onLockVault, onClose }) => {
                                 <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                                     받아쓴 뒤 3.1 Flash Lite가 소리를 한 번 더 듣고, 다르게 들린 문장에 흐린 점을 찍어요. 11분 영상에 약 23원.
                                     <span className="block">• 1단계가 3.1 Flash Lite나 Transcribe 1일 때만 해요.</span>
-                                    <span className="block">• 1단계가 Transcribe 1이면 빠진 말도 찾아 줘요. 못 들은 곳이 있으면 값이 조금 더 들어요.</span>
+                                    <span className="block">• 1단계가 Transcribe 1이면 빠진 말도 찾고, 다르게 들린 말도 가려 줘요. 10분에 약 30~46원 더 들어요.</span>
                                 </span>
                             </div>
                             <button

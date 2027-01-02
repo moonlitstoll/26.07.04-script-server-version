@@ -46,7 +46,8 @@
 //    다시 받아쓰기 코드의 받아쓰기 전용 분기(linesForWindow 등)는 남겨 두었다 — 지금은 3단계 목록에 없어 쓰이지 않는다.
 //  - kind: 'words' = 지시문을 안 받고 단어 시각만 주는 모델. 지시문이 필요한 일(대사 끝 찾기)은 promptModelFor가 기본 모델로 돌린다.
 // [2027-01-01 1단계 기본값을 Transcribe 1로 — 사용자 결정] 기본값은 hooks/useSettings.js의 DEFAULTS.stage1Model. 아래 DEFAULT_MODEL_ID는
-//  지시문이 필요한 일(대사 끝 찾기)이 쓰므로 3.1 Flash Lite 그대로 둔다. 잰 값: 두 번 듣기까지 10분 약 70원(3.1 Flash Lite 약 40원).
+//  지시문이 필요한 일(대사 끝 찾기)이 쓰므로 3.1 Flash Lite 그대로 둔다. 그때 잰 값: 두 번 듣기까지 10분 약 70원(3.1 Flash Lite 약 40원).
+//  갈린 말 가리기(utils/settleTalk, 1단계가 Transcribe 1일 때만)가 들어간 지금은 10분 110~160원(번역 빼고, 2027-01-02).
 //  시험 결과는 docs/작업기록.md 「Transcribe 1을 메인으로 쓰기 전 보완」.
 // 생각 설정 함정: 3.8 Flash·4 계열은 'minimal'이면 400(→'low'), 2.5 계열은 thinkingLevel이면 400.
 
@@ -92,7 +93,7 @@ export const MODELS = [
         name: 'Gemini Transcribe 1',
         shortName: 'Transcribe 1',
         badge: '시각 정확',
-        notice: '약 1.8배', // 기준: 3.1 Flash Lite(두 번 듣기까지 10분 약 40원 → 약 70원, 잰 값)
+        notice: '10분 약 110~160원', // 갈린 말 가리기까지, 번역 빼고(2027-01-02 잰 값). 3.1 Flash Lite의 지금 값은 잰 것이 없어 몇 배인지는 안 적는다
         stageLabels: { stage1: { badge: '추천', order: 0 } }, // 1단계 기본값(2027-01-01 사용자 결정)
         stage2Concurrency: 2,
         info: { s1: 'A', s2: '-', rpm: '?', rpd: '?', desc: '1단계 기본값. 받아쓰기 전용. 문장 시작 시각이 가장 정확, 숫자는 아라비아 숫자로 씀' },

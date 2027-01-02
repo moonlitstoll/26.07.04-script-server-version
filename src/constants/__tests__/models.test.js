@@ -95,8 +95,8 @@ describe('받아쓰기 전용 모델(Transcribe 1)', () => {
         expect(promptModelFor('gemini-4-hydrogen')).toBe('gemini-4-hydrogen');
         expect(isWordsModel(DEFAULT_MODEL_ID)).toBe(false); // 바꿔 간 곳이 또 받아쓰기 전용이면 안 된다
     });
-    it('표시: 1단계 추천, 값은 3.1 Flash Lite의 약 1.8배(두 번 듣기까지 10분 약 70원 대 40원)', () => {
+    it('표시: 1단계 추천, 값은 잰 그대로(10분 110~160원, 번역 빼고. 2027-01-02)', () => {
         const t = MODELS.find(m => m.id === 'gemini-transcribe-1');
-        expect(labelFor(t, 'stage1')).toEqual({ badge: '추천', notice: '약 1.8배' });
+        expect(labelFor(t, 'stage1')).toEqual({ badge: '추천', notice: '10분 약 110~160원' });
     });
 });
