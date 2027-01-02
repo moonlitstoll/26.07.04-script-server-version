@@ -393,7 +393,7 @@ describe('표시 줄', () => {
         expect(a).toMatch(/gapPick\.fileId === activeFileId\) return;\n\s*gapPick\.resolve\(null\)/);
         expect(a).toMatch(/\{gapPick && activeFile\?\.id === gapPick\.fileId && \(\s*<GapChoiceDialog/);
         expect(a).toMatch(/prev\?\.action && !next\?\.action && next\?\.type !== 'error' && !next\?\.answer\) \? prev : next/);
-        expect(a).toContain('{toastState && !gapPick && ('); // 안내가 창의 글을 가리지 않는다
+        expect(a).toContain('{toastState && !gapPick && '); // 안내가 창의 글을 가리지 않는다
         expect(a).toMatch(/if \(isPlaying\) stopGapPreview\(\);/);
         expect(a).not.toMatch(/stopGapPreview\(\); \}, \[isPlaying, activeFileId/);
     });

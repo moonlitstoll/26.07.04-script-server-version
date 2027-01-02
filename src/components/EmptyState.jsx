@@ -16,7 +16,9 @@ const EmptyState = ({
     config, updateField, onLockVault,
     cacheKeys, loadCache, deleteLocal, deleteServer, clearLocalCache, localVideoIds = new Set(),
     isFavorite = () => false, toggleFavorite = () => {},
-    cloudItems = [], cloudStatus = null, loadCloud
+    cloudItems = [], cloudStatus = null, loadCloud,
+    notice = null, // 저장 칸 안내(ScriptNotices)
+    keptCount = 0, onShowKept, // 따로 고쳤다가 고르지 않아 남겨 둔 글
 }) => {
     // 즐겨찾기 우선 정렬: 별표한 항목을 맨 위로. 각 묶음 안에서는 마지막으로 열었거나 별을 누른 영상이 맨 위.
     const recent = readRecent();
@@ -124,6 +126,8 @@ const EmptyState = ({
                     </button>
                 )}
 
+                {notice}
+
                 <div className="group relative flex items-center gap-3.5 px-5 py-3.5 rounded-2xl border-2 border-dashed transition-all duration-300 cursor-pointer border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-white dark:hover:bg-slate-700 bg-white/60 dark:bg-slate-800/60 text-left">
                     <input type="file" multiple aria-label="파일 올리기" className="absolute inset-0 opacity-0 cursor-pointer z-10" onChange={(e) => processFiles(e.target.files)} accept="audio/*,video/*" />
                     <div className="shrink-0 p-2.5 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 rounded-xl group-hover:scale-110 transition-transform">
@@ -175,6 +179,15 @@ const EmptyState = ({
                             </>
                         )}
                     </div>
+                    {keptCount > 0 && (
+                        <button
+                            type="button"
+                            onClick={onShowKept}
+                            className="mb-2 text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors block mx-auto"
+                        >
+                            남겨 둔 글 {keptCount}개 보기
+                        </button>
+                    )}
                     {cacheKeys.length > 0 && clearLocalCache && (
                         <button
                             onClick={clearLocalCache}

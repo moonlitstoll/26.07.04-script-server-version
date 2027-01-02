@@ -78,7 +78,7 @@ import NoActiveFile from './components/NoActiveFile';
 import ShortcutsHelp from './components/ShortcutsHelp';
 import TrashModal from './components/TrashModal';
 import { LoopPopover, DrillPopover } from './components/ToolbarPopovers';
-import { RetranscribeDialog, SplitDialog, SpeechEndDialog, RetranscribeChoiceDialog, GapChoiceDialog } from './components/SentenceEditDialogs';
+import { RetranscribeDialog, SplitDialog, SpeechEndDialog, RetranscribeChoiceDialog, GapChoiceDialog, ScriptPickDialog } from './components/SentenceEditDialogs';
 import { getPassphrase, setPassphrase as persistPassphrase, CLOUD_ENABLED } from './services/cloudSync';
 import { getLastPos, setLastPos, getLastLine, setLastLine } from './utils/viewPosition';
 import { readRecent } from './utils/recentOpen';
@@ -93,7 +93,9 @@ import { recoverGate } from './utils/mediaRecover';
 import { lineKey } from './utils/liveMerge';
 import { shouldRestartLine } from './utils/prevRestart';
 import { parseCacheEntry, shouldShowStaleNotice, dismissCacheStale, dismissCacheNoise } from './utils/cacheUtils';
-import { SCRIPT_PREFIX, scriptKeys, scriptStoreNotice, flushScripts } from './utils/scriptStore';
+import { SCRIPT_PREFIX, scriptKeys, scriptStoreNotice, flushScripts, readScript, lostScripts, closeLostScripts, scriptAsides, pickScriptAside } from './utils/scriptStore';
+import ScriptNotices from './components/ScriptNotices';
+import { getCacheDisplayName } from './utils/cacheStatus';
 import { noiseWarningOf } from './utils/noiseWarning';
 
 
@@ -691,6 +693,34 @@ const App = () => {
 
   useLayoutEffect(() => { loadCacheRef.current = loadCache; });
 
+  // 저장 칸 안내(첫 화면): 비워져 없어진 대본 알리기, 두 곳에서 따로 고친 대본은 어느 글을 쓸지 묻기(utils/scriptStore)
+  const [asksHidden, setAsksHidden] = useState(false); // [나중에] — 이번에만 숨긴다. 다시 켜면 또 묻는다
+  const [scriptPick, setScriptPick] = useState(null); // { ids, at, busy } — 차례로 보일 따로 고친 글
+  const atHome = files.length === 0;
+  const asides = atHome ? scriptAsides() : [];
+  const openAsks = asides.filter(a => !a.done);
+  const keptAsides = asksHidden ? asides : asides.filter(a => a.done);
+  const pickAt = scriptPick ? scriptPick.ids.findIndex((id, i) => i >= scriptPick.at && asides.some(a => a.id === id)) : -1;
+  const pickNow = pickAt >= 0 ? asides.find(a => a.id === scriptPick.ids[pickAt]) : null;
+  const showPicks = (list) => setScriptPick({ ids: list.map(a => a.id), at: 0, busy: false });
+  const finishPick = async (choice) => {
+    if (!choice) { setScriptPick(null); return; }
+    const id = pickNow.key.slice(SCRIPT_PREFIX.length);
+    // 받아쓰는 중이거나 저장 못 한 변경이 남은 대본은 그 결과가 곧 덮는다 → 끝난 뒤에 고르게 한다
+    if (stage1RunningId(id) || unsavedKeys.has(id)) {
+      setScriptPick(null);
+      showToast({ message: '이 대본은 지금 받아쓰거나 저장하는 중이에요. 끝난 뒤에 골라 주세요.', type: 'error', duration: 6000 });
+      return;
+    }
+    setScriptPick(p => p && { ...p, busy: true });
+    const { ok } = await pickScriptAside(pickNow.id, choice === 'kept');
+    refreshCacheKeys();
+    setScriptPick(p => (ok && p && pickAt + 1 < p.ids.length ? { ...p, at: pickAt + 1, busy: false } : null));
+    showToast(ok
+      ? { message: choice === 'kept' ? '고른 글로 바꿨어요. 쓰던 글도 남겨 뒀어요.' : '지금 글을 그대로 써요. 다른 글도 남겨 뒀어요.', type: 'success', duration: 4000, answer: true }
+      : { message: '고른 글을 저장하지 못했어요. 두 글 모두 그대로 있어요. 앱을 껐다가 켠 뒤 다시 골라 주세요.', type: 'error', duration: 7000 });
+  };
+
   // 저장 공간이 꽉 차 저장 못 한 대본이 있을 때, 다른 대본을 지워 공간이 생기면 바로 다시 저장한다
   const cacheCountRef = useRef(cacheKeys.length);
   useEffect(() => {
@@ -1174,7 +1204,7 @@ const App = () => {
         />
       )}
       {/* 고르는 창이 떠 있는 동안은 숨긴다 — 앞 줄의 '실행취소' 안내가 들은 글의 끝을 가렸다. 닫으면 다시 보인다 */}
-      {toastState && !gapPick && (
+      {toastState && !gapPick && !pickNow && (
         <Toast
           key={toastState._k}
           message={toastState.message}
@@ -1214,6 +1244,18 @@ const App = () => {
             setDrillView(DRILL_VIEW_START);
           }}
           onClose={closeToolbarPopover}
+        />
+      )}
+      {pickNow && (
+        <ScriptPickDialog
+          key={pickNow.id}
+          name={getCacheDisplayName(pickNow.key).replace(/\.[^.]+$/, '')}
+          nowRaw={readScript(pickNow.key)}
+          keptRaw={pickNow.raw}
+          asked={!pickNow.done}
+          step={scriptPick.ids.length > 1 ? `${pickAt + 1} / ${scriptPick.ids.length}` : ''}
+          busy={scriptPick.busy}
+          onDone={finishPick}
         />
       )}
       {showShortcuts && <ShortcutsHelp onClose={() => setShowShortcuts(false)} />}
@@ -1263,6 +1305,17 @@ const App = () => {
         cloudItems={cloudItems}
         cloudStatus={cloudStatus}
         loadCloud={loadCloud}
+        notice={(
+          <ScriptNotices
+            lost={lostScripts()}
+            asks={asksHidden ? [] : openAsks}
+            onPick={() => showPicks(openAsks)}
+            onCloseLost={() => { closeLostScripts(); refreshCacheKeys(); }}
+            onCloseAsks={() => setAsksHidden(true)}
+          />
+        )}
+        keptCount={keptAsides.length}
+        onShowKept={() => showPicks(keptAsides)}
       />
       {overlays}
       </>

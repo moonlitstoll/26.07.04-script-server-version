@@ -6,6 +6,7 @@ import {
     formatStamp, splitWords, sentenceEndOf, estimateSplitTime, splitTimeBounds, splitKeepsGroupTime,
     rangeFromSelection, indicesInRange, clampRange, LONG_RANGE_WARN_SEC,
 } from '../utils/sentenceEdit';
+import { compareScripts } from '../utils/scriptCompare';
 import { speechEndEditBounds, initialSpeechEnd, speechEndSkipInfo, defaultSpeechEndMode } from '../utils/speechEndMerge';
 
 const STEPS = [0.5, 0.1]; // 조정 단위(큰 이동, 미세 조정)
@@ -420,6 +421,52 @@ const GapSide = ({ label, mine, lines, empty, note }) => (
         </div>
     </div>
 );
+const SPOTS_SHOWN = 10;
+const whenSaved = (at) => (at ? `${new Date(at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })} 저장` : '저장한 때 모름');
+/**
+ * 두 곳에서 따로 고친 대본의 '어느 글로 할까요?' (2027-01-02). 위 [복구] 창과 같은 모양으로, 글이나 번역이 다른 곳만 보인다.
+ * asked = 켤 때 묻는 것, 아니면 첫 화면의 '남겨 둔 글 보기'로 연 것. onDone('kept' 바꾸기 | 'now' 그대로 두기 | null 고르지 않고 닫기)
+ */
+export function ScriptPickDialog({ name, nowRaw, keptRaw, asked, step = '', busy = false, onDone }) {
+    const [all, setAll] = useState(false);
+    const { now, kept, spots, quiet } = useMemo(() => compareScripts(nowRaw, keptRaw), [nowRaw, keptRaw]);
+    const other = asked ? '따로 고친 글' : '남겨 둔 글';
+    const shown = all ? spots : spots.slice(0, SPOTS_SHOWN);
+    return (
+        <Shell
+            title={<span className="flex flex-col min-w-0">어느 글로 할까요?<small className="text-xs font-medium text-slate-500 dark:text-slate-400">노란 글자가 서로 다른 곳이에요</small></span>}
+            icon={<AudioLines size={18} className="text-indigo-600 dark:text-indigo-400 shrink-0" />}
+            aside={step && <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">{step}</span>}
+            onClose={() => onDone(null)}
+            footer={<>
+                <button type="button" data-pick="now" disabled={busy} onClick={() => onDone('now')}
+                    className="flex-1 py-2.5 text-sm text-slate-600 dark:text-slate-300 font-bold rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50">지금 글<br />그대로 두기</button>
+                <button type="button" data-pick="kept" disabled={busy} onClick={() => onDone('kept')}
+                    className="flex-1 py-2.5 text-sm text-white font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50">{other}로<br />바꾸기</button>
+            </>}
+        >
+            <div className="text-xs text-slate-500 dark:text-slate-400 leading-snug space-y-0.5">
+                <p className="text-sm font-bold break-words text-slate-800 dark:text-slate-200">{name}</p>
+                <p><b>지금 글</b> {whenSaved(now.savedAt)} · {now.count}문장</p>
+                <p><b>{other}</b> {whenSaved(kept.savedAt)} · {kept.count}문장</p>
+                <p>고르지 않은 글도 지우지 않고 남겨 둬요.</p>
+            </div>
+            {shown.map((s, i) => (
+                <div key={i} data-spot className="space-y-1.5">
+                    <p className="font-mono text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">{formatStamp(s.at)}</p>
+                    <GapSide label="지금 글" lines={s.now} empty="이 글에는 없는 문장이에요" />
+                    <GapSide mine label={other} lines={s.kept} empty="이 글에는 없는 문장이에요" />
+                </div>
+            ))}
+            {spots.length > shown.length && (
+                <button type="button" onClick={() => setAll(true)}
+                    className="w-full py-2 text-sm font-bold rounded-xl border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-700">다른 곳 {spots.length - shown.length}곳 더 보기</button>
+            )}
+            {quiet > 0 && <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">{spots.length > 0 ? '이 밖에 ' : ''}글과 번역은 같고 단어 풀이나 시각만 다른 문장이 {quiet}개 있어요.</p>}
+        </Shell>
+    );
+}
+
 export function GapChoiceDialog({ oldLines, newLines, preview, sound, onDone }) {
     const finish = (pick) => { preview.stop(); onDone(pick); };
     return (
